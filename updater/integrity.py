@@ -13,7 +13,7 @@ from typing import Any
 # Default official MarwanaOS Release Verification Public Key (Ed25519 hex-encoded)
 # Generated offline for production release signing.
 OFFICIAL_RELEASE_PUBLIC_KEY = (
-    "b0a431c5342075c5f013025fbf6672f8cc21cfd5dd129c921eda97db58becb6e"
+    "df6e24e5f596d4ddecdb133f23afccbfceaf99dfeeb070aa955e576dfd67092f"
 )
 
 
