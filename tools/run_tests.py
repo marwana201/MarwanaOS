@@ -30,9 +30,17 @@ def main() -> int:
     for test in tests:
         print(f"== {test.name}", flush=True)
         start = time.monotonic()
+        # Wrap each test so faulthandler dumps all thread stacks shortly
+        # before the hard timeout — this pinpoints hangs in CI logs.
+        wrapper = (
+            "import faulthandler, runpy, sys;"
+            f"faulthandler.dump_traceback_later({TIMEOUT_SECONDS - 30}, exit=True);"
+            f"sys.argv=[{str(test)!r}];"
+            f"runpy.run_path({str(test)!r}, run_name='__main__')"
+        )
         try:
             result = subprocess.run(
-                [sys.executable, str(test)],
+                [sys.executable, "-c", wrapper],
                 cwd=TEST_DIR.parent,
                 env=env,
                 timeout=TIMEOUT_SECONDS,

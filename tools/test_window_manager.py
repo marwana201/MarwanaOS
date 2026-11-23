@@ -34,6 +34,12 @@ class TestWindowManager(unittest.TestCase):
         self.frame = ctk.CTkFrame(self.win)
         self.frame.pack(fill="both", expand=True)
         self.win.geometry("800x600+100+100")
+        # On headless/slow CI displays geometry() can lag behind the request;
+        # pump events until Tk reports the requested size before registering.
+        for _ in range(50):
+            self.win.update()
+            if self.win.geometry().startswith("800x600"):
+                break
         self.win.update_idletasks()
         self.win.update()
         register_window(self.win, "Test Tool")

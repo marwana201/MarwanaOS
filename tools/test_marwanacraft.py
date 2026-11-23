@@ -41,16 +41,32 @@ def main():
         pid = 1234
         def poll(self): return None
     original_process, original_popen = launcher._process, launcher.subprocess.Popen
+    original_messagebox = launcher.messagebox
     calls = []
+
+    class _SilentMessagebox:
+        @staticmethod
+        def showinfo(*args, **kwargs):
+            calls.append(("info", args))
+
+        @staticmethod
+        def showerror(*args, **kwargs):
+            calls.append(("error", args))
+
     try:
         launcher._process = None
         launcher.subprocess.Popen = lambda command, **kwargs: (calls.append((command, kwargs)) or Process())
+        # The "already running" path opens a modal tkinter dialog that would
+        # block forever on a headless CI runner; stub it out.
+        launcher.messagebox = _SilentMessagebox
         first = launcher.open_marwanacraft(None)
         second = launcher.open_marwanacraft(None)
-        assert first is second and len(calls) == 1
+        assert first is second and len(calls) == 2
         assert calls[0][0][0] == sys.executable
+        assert calls[1][0] == "info"
     finally:
-        launcher._process, launcher.subprocess.Popen = original_process, original_popen
+        launcher._process, launcher.subprocess.Popen, launcher.messagebox = (
+            original_process, original_popen, original_messagebox)
     print("MarwanaCraft storage and hidden registry tests passed")
 
 
