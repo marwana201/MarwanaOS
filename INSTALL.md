@@ -56,7 +56,6 @@ C:\Users\<YourUsername>\AppData\Local\MarwanaOS\
 ```
 
 Your data is **separate from the application folder**, so you can:
-- Update MarwanaOS by replacing the application folder
 - Move the application folder without losing your data
 - Run MarwanaOS from a USB drive on different computers (each computer
   maintains its own data)
@@ -66,7 +65,17 @@ Your data is **separate from the application folder**, so you can:
 MarwanaOS checks for updates automatically at startup. You can also check
 manually in **Settings → Check for Updates**.
 
-To update manually:
+To update:
+1. When an update is available, **Settings → Check for Updates** shows the
+   new version and release notes. Choose **INSTALL UPDATE**.
+2. MarwanaOS closes and `MarwanaOS-Updater.exe` downloads the signed,
+   SHA-256-verified package, backs up your current version, installs the
+   update, and restarts MarwanaOS. If anything fails, the previous version
+   is restored automatically.
+3. Updates require the signed `updater_manifest.json`; the unsigned
+   `version.json` file is used only to notify you that a check is possible.
+
+To update manually (fallback):
 1. Download the new release ZIP.
 2. Close MarwanaOS.
 3. Replace the contents of your MarwanaOS folder with the new files.

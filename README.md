@@ -101,10 +101,14 @@ HTTPS update checks from GitHub.
 ## Updates
 
 MarwanaOS checks for updates automatically at startup and can be checked
-manually via **Settings → Check for Updates**. When a signed release manifest
-is published, update metadata is verified with Ed25519 signatures and release
-packages are validated against SHA-256 digests. For this beta, installing an
-update is a manual file replacement — see [INSTALL.md](INSTALL.md).
+manually via **Settings → Check for Updates**. Signed releases are verified
+with Ed25519 signatures, and update packages are validated against SHA-256
+digests before installation. Installing an update launches the separate
+`MarwanaOS-Updater.exe`, which backs up the current version, swaps files,
+and rolls back automatically on failure. Your data in
+`%LOCALAPPDATA%\MarwanaOS` is always preserved. See
+[INSTALL.md](INSTALL.md) for details and [docs/release_pipeline.md](docs/release_pipeline.md)
+for the release process.
 
 ## Bug Reports
 
