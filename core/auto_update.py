@@ -21,7 +21,11 @@ from core.notification_service import (
 from core.updater import compare_versions, get_latest_version
 from core.version import get_version, parse_semver
 from updater.manifest import ReleaseManifest
-from updater.release_provider import GitHubReleaseProvider, ReleaseProviderError
+from updater.release_provider import (
+    GitHubReleaseProvider,
+    ManifestNotFoundError,
+    ReleaseProviderError,
+)
 from updater.update_checker import UpdateChecker, UpdateResult
 
 logger = get_logger("AutoUpdateService")
@@ -110,6 +114,11 @@ class AutoUpdateService:
         # back to the unsigned version-pointer check below.
         try:
             signed_status = self._check_signed_manifest(current_ver)
+        except ManifestNotFoundError:
+            # Expected until the first signed manifest is published; the
+            # unsigned version.json check below stays notification-only.
+            logger.info("Signed release manifest not published yet; using notification fallback.")
+            signed_status = None
         except Exception as err:
             logger.warning("Signed update manifest check failed: %s", err)
             signed_status = None

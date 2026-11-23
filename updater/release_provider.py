@@ -1,6 +1,7 @@
 """Replaceable release metadata providers; GitHub Releases is one provider."""
 
 import json
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from .manifest import ReleaseManifest
@@ -8,6 +9,10 @@ from .manifest import ReleaseManifest
 
 class ReleaseProviderError(RuntimeError):
     pass
+
+
+class ManifestNotFoundError(ReleaseProviderError):
+    """The signed manifest URL returned 404 — it has not been published yet."""
 
 
 class GitHubReleaseProvider:
@@ -30,5 +35,13 @@ class GitHubReleaseProvider:
                     json.loads(response.read().decode("utf-8")),
                     public_key_hex=self.public_key_hex,
                 )
+        except HTTPError as error:
+            if error.code == 404:
+                raise ManifestNotFoundError(
+                    "Signed release manifest has not been published yet."
+                ) from error
+            raise ReleaseProviderError(
+                f"Could not retrieve release manifest: HTTP {error.code}"
+            ) from error
         except (OSError, ValueError, json.JSONDecodeError) as error:
             raise ReleaseProviderError(f"Could not retrieve release manifest: {error}") from error

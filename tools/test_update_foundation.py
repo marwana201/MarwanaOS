@@ -4,11 +4,18 @@ import hashlib
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
+from urllib.error import HTTPError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import updater.release_provider as provider_module
 from updater.integrity import verify_sha256
 from updater.manifest import ManifestError, ReleaseManifest
+from updater.release_provider import (
+    GitHubReleaseProvider,
+    ManifestNotFoundError,
+    ReleaseProviderError,
+)
 from updater.rollback import create_backup, restore_backup
 from updater.update_checker import UpdateChecker, newer_than, normalized_architecture
 
@@ -65,6 +72,27 @@ def main():
         (installation / "app.txt").write_text("damaged")
         restore_backup(backup, installation)
         assert (installation / "app.txt").read_text() == "old"
+
+    # A 404 on the signed manifest is "not published yet", not a hard error.
+    original_urlopen = provider_module.urlopen
+    try:
+        provider_module.urlopen = lambda *a, **k: (_ for _ in ()).throw(
+            HTTPError("https://example.com/m.json", 404, "Not Found", {}, None))
+        try:
+            GitHubReleaseProvider("https://example.com/m.json").get_manifest()
+            raise AssertionError("404 must raise ManifestNotFoundError")
+        except ManifestNotFoundError:
+            pass
+
+        provider_module.urlopen = lambda *a, **k: (_ for _ in ()).throw(
+            HTTPError("https://example.com/m.json", 500, "Server Error", {}, None))
+        try:
+            GitHubReleaseProvider("https://example.com/m.json").get_manifest()
+            raise AssertionError("HTTP 500 must raise ReleaseProviderError")
+        except ReleaseProviderError as err:
+            assert not isinstance(err, ManifestNotFoundError)
+    finally:
+        provider_module.urlopen = original_urlopen
 
     print("Update foundation tests passed")
 

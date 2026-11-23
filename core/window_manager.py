@@ -11,6 +11,7 @@ Responsible for:
 from __future__ import annotations
 
 import enum
+from tkinter import TclError
 from typing import Any
 
 import customtkinter as ctk
@@ -28,6 +29,43 @@ logger = get_logger("WindowManager")
 OPEN_WINDOWS: dict[Any, dict[str, Any]] = {}
 _taskbar: Any = None
 _active_window: Any = None
+
+
+def _window_alive(window: Any) -> bool:
+    """Return True only while the Tk window path still exists.
+
+    ``winfo_exists()`` itself is safe on destroyed widgets, but other Tk
+    calls (``withdraw``, ``geometry``, ...) raise ``TclError`` with
+    "bad window path name" once the underlying window is gone.
+    """
+    try:
+        return bool(window.winfo_exists())
+    except TclError:
+        return False
+
+
+def _discard_window(window: Any) -> None:
+    """Remove a destroyed window from the registry and release its resources."""
+    info = OPEN_WINDOWS.pop(window, None)
+    if info is None:
+        return
+    if info.get("focus_job"):
+        try:
+            window.after_cancel(info["focus_job"])
+        except TclError:
+            pass
+    info["animation"].shutdown()
+    button = info.get("taskbar_button")
+    if button is not None:
+        try:
+            button.destroy()
+        except TclError:
+            pass
+    event_bus.publish(
+        WindowEvents.CLOSED,
+        data={"title": info["title"]},
+        publisher="WindowManager",
+    )
 
 
 class SnapPosition(enum.Enum):
@@ -89,11 +127,16 @@ def register_window(window: Any, title: str) -> None:
     }
 
     def _sync_initial_geometry() -> None:
-        if window in OPEN_WINDOWS:
+        if window not in OPEN_WINDOWS:
+            return
+        try:
             geom = window.geometry()
-            # If previous_geometry was the uninitialized 160x160 default, update it
-            if OPEN_WINDOWS[window]["previous_geometry"].startswith("160x160") and not geom.startswith("160x160"):
-                OPEN_WINDOWS[window]["previous_geometry"] = geom
+        except TclError:
+            _discard_window(window)
+            return
+        # If previous_geometry was the uninitialized 160x160 default, update it
+        if OPEN_WINDOWS[window]["previous_geometry"].startswith("160x160") and not geom.startswith("160x160"):
+            OPEN_WINDOWS[window]["previous_geometry"] = geom
 
     try:
         window.after_idle(_sync_initial_geometry)
@@ -158,7 +201,7 @@ def _bind_window_controls(window: Any) -> None:
 
 
 def _bring_to_front(window: Any) -> None:
-    if window in OPEN_WINDOWS and window.winfo_exists():
+    if window in OPEN_WINDOWS and _window_alive(window):
         try:
             window.lift()
             safe_focus(window, force=True)
@@ -169,17 +212,17 @@ def _bring_to_front(window: Any) -> None:
 def get_active_window() -> Any | None:
     """Return currently focused managed window."""
     global _active_window
-    if _active_window in OPEN_WINDOWS and _active_window.winfo_exists():
+    if _active_window in OPEN_WINDOWS and _window_alive(_active_window):
         return _active_window
     for w in OPEN_WINDOWS:
-        if w.winfo_exists():
+        if _window_alive(w):
             return w
     return None
 
 
 def snap_window(window: Any, position: SnapPosition) -> None:
     """Snap a window to a defined screen region (half or quadrant)."""
-    if window not in OPEN_WINDOWS or not window.winfo_exists():
+    if window not in OPEN_WINDOWS or not _window_alive(window):
         return
 
     data = OPEN_WINDOWS[window]
@@ -215,7 +258,12 @@ def snap_window(window: Any, position: SnapPosition) -> None:
         restore_window_geometry(window)
         return
 
-    window.geometry(f"{w}x{h}+{x}+{y}")
+    try:
+        window.geometry(f"{w}x{h}+{x}+{y}")
+    except TclError:
+        _discard_window(window)
+        update_taskbar()
+        return
     data["snap_position"] = position
     data["maximized"] = False
     data["minimized"] = False
@@ -252,7 +300,7 @@ def restore_or_minimize(window: Any) -> None:
 
 def maximize_window(window: Any) -> None:
     """Maximize window to cover the complete work area."""
-    if window not in OPEN_WINDOWS or not window.winfo_exists():
+    if window not in OPEN_WINDOWS or not _window_alive(window):
         return
 
     data = OPEN_WINDOWS[window]
@@ -262,7 +310,12 @@ def maximize_window(window: Any) -> None:
             data["previous_geometry"] = current_geom
 
     left, top, width, height = get_work_area(window)
-    window.geometry(f"{width}x{height}+{left}+{top}")
+    try:
+        window.geometry(f"{width}x{height}+{left}+{top}")
+    except TclError:
+        _discard_window(window)
+        update_taskbar()
+        return
     data["maximized"] = True
     data["snap_position"] = SnapPosition.NONE
     data["minimized"] = False
@@ -277,13 +330,19 @@ def maximize_window(window: Any) -> None:
 
 def restore_window_geometry(window: Any) -> None:
     """Restore window to its pre-snapped / pre-maximized dimensions."""
-    if window not in OPEN_WINDOWS or not window.winfo_exists():
+    if window not in OPEN_WINDOWS or not _window_alive(window):
         return
 
     data = OPEN_WINDOWS[window]
     prev_geom = data.get("previous_geometry")
-    if prev_geom:
-        window.geometry(prev_geom)
+    try:
+        if prev_geom:
+            window.geometry(prev_geom)
+        restored_geom = window.geometry()
+    except TclError:
+        _discard_window(window)
+        update_taskbar()
+        return
 
     data["maximized"] = False
     data["snap_position"] = SnapPosition.NONE
@@ -291,7 +350,7 @@ def restore_window_geometry(window: Any) -> None:
 
     event_bus.publish(
         WindowEvents.RESTORED,
-        data={"title": data["title"], "geometry": window.geometry()},
+        data={"title": data["title"], "geometry": restored_geom},
         publisher="WindowManager",
     )
     update_taskbar()
@@ -311,6 +370,10 @@ def toggle_maximize(window: Any, master: Any | None = None) -> None:
 def close_managed_window(window: Any) -> None:
     """Close window with safe animation and deregistration."""
     if window not in OPEN_WINDOWS:
+        return
+    if not _window_alive(window):
+        _discard_window(window)
+        update_taskbar()
         return
 
     data = OPEN_WINDOWS[window]
@@ -357,11 +420,21 @@ def minimize_window(window: Any) -> None:
     """Minimize window to taskbar."""
     if window not in OPEN_WINDOWS:
         return
-    OPEN_WINDOWS[window]["minimized"] = True
-    window.withdraw()
+    if not _window_alive(window):
+        _discard_window(window)
+        update_taskbar()
+        return
+    data = OPEN_WINDOWS[window]
+    data["minimized"] = True
+    try:
+        window.withdraw()
+    except TclError:
+        _discard_window(window)
+        update_taskbar()
+        return
     event_bus.publish(
         WindowEvents.MINIMIZED,
-        data={"title": OPEN_WINDOWS[window]["title"]},
+        data={"title": data["title"]},
         publisher="WindowManager",
     )
     update_taskbar()
@@ -371,9 +444,19 @@ def restore_window(window: Any) -> None:
     """Restore a minimized window."""
     if window not in OPEN_WINDOWS:
         return
-    OPEN_WINDOWS[window]["minimized"] = False
-    window.deiconify()
-    window.lift()
+    if not _window_alive(window):
+        _discard_window(window)
+        update_taskbar()
+        return
+    data = OPEN_WINDOWS[window]
+    data["minimized"] = False
+    try:
+        window.deiconify()
+        window.lift()
+    except TclError:
+        _discard_window(window)
+        update_taskbar()
+        return
     safe_focus(window, force=True)
     update_taskbar()
 
@@ -381,6 +464,10 @@ def restore_window(window: Any) -> None:
 def toggle_window(window: Any) -> None:
     """Toggle between minimized and active states from taskbar clicks."""
     if window not in OPEN_WINDOWS:
+        return
+    if not _window_alive(window):
+        _discard_window(window)
+        update_taskbar()
         return
     if OPEN_WINDOWS[window]["minimized"]:
         restore_window(window)
@@ -391,15 +478,21 @@ def toggle_window(window: Any) -> None:
 def update_taskbar() -> None:
     """Refresh active window tabs in the desktop taskbar."""
     taskbar = globals().get("_taskbar")
-    if taskbar is None or not taskbar.winfo_exists():
+    if taskbar is None or not _window_alive(taskbar):
         return
+
+    # Prune windows that were destroyed outside close_managed_window so
+    # stale taskbar callbacks can never reach a dead Tk path again.
+    for window in list(OPEN_WINDOWS):
+        if not _window_alive(window):
+            _discard_window(window)
 
     for widget in taskbar.winfo_children():
         if getattr(widget, "_marwana_window_button", False):
             widget.destroy()
 
     for window, data in OPEN_WINDOWS.items():
-        if not window.winfo_exists():
+        if not _window_alive(window):
             continue
 
         button = ctk.CTkButton(
