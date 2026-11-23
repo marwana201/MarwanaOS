@@ -18,7 +18,15 @@ Download the latest release from the
 
 ## Installation
 
-MarwanaOS is a **portable application** — no installer is needed.
+### Option A: Installer (recommended)
+
+Run `MarwanaOS-Setup-1.0.0-beta.1-win-x64.exe` and follow the wizard.
+MarwanaOS installs to `C:\Program Files\MarwanaOS` (admin) or offers a
+per-user install. Start Menu and optional desktop shortcuts are created.
+
+### Option B: Portable ZIP
+
+MarwanaOS is also available as a **portable application** — no installer is needed.
 
 1. **Extract** the downloaded ZIP file to any folder:
    - Your Desktop

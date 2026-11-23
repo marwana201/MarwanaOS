@@ -38,5 +38,6 @@ test_import.py
 
 # Locally built release artifacts
 release/
+installer/output/
 *.zip
 *.sha256
