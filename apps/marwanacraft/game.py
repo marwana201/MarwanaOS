@@ -13,7 +13,11 @@ from core.config import APP_DATA_DIR
 # Gebaseerd op het oorspronkelijke Pygame-project
 # =========================================================
 
-pygame.init()
+# Initialize only the modules this game uses. pygame.init() also probes
+# joystick/gamecontroller hardware, which can stall indefinitely on some
+# Windows machines (known SDL2 joystick-enumeration hang).
+pygame.display.init()
+pygame.font.init()
 
 # ---------------------------------------------------------
 # CONFIGURATIE

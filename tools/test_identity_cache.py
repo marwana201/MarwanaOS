@@ -4,6 +4,7 @@ This test catches the cache-invalidation bug where a second call returned the
 full 8 KB document instead of the compact runtime identity (~600 tokens).
 """
 from pathlib import Path
+import os
 import sys
 import tempfile
 
@@ -60,6 +61,11 @@ def main():
             padding = "\n".join(f"Sectie {i}: " + "x" * 200 for i in range(30))
             custom += "\n" + padding
             lab.IDENTITY_FILE.write_text(custom, encoding="utf-8")
+            # Filesystems/VMs with coarse timestamp granularity can give the
+            # rapid second write the same st_mtime_ns; force a distinct mtime
+            # so the cache-invalidation path is actually exercised.
+            st = lab.IDENTITY_FILE.stat()
+            os.utime(lab.IDENTITY_FILE, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
             refreshed = lab.load_ai_identity()
             assert "CUSTOM" not in first, "first call must not contain CUSTOM"
             # The refreshed identity must contain the user supplement.
