@@ -53,7 +53,7 @@ def open_terminal(app):
 
     terminal.insert(
         "end",
-        "MarwanaOS Terminal v0.4\n"
+        "MarwanaOS Terminal v1.0\n"
         "=======================\n\n"
         "System online.\n\n"
         "marwana@marwanaos:~$ "

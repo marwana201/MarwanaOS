@@ -1,2 +1,42 @@
+# Python
 __pycache__/
-*.pyc
+*.py[cod]
+*$py.class
+*.bak
+
+# Virtual Environments
+.venv/
+venv/
+ENV/
+
+# PyInstaller Build & Dist Artifacts
+build/
+build-*/
+dist/
+dist-*/
+*.spec.bak
+
+# Local User Data, Logs & Security (NEVER commit user secrets)
+security/
+*.token
+*.tmp
+logs/
+*.mbak
+backups/
+*.key
+*.pem
+
+# OS artifacts
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Stray local backup files (never part of the source tree)
+Backmainup.py
+main - backup.py
+test_import.py
+
+# Locally built release artifacts
+release/
+*.zip
+*.sha256

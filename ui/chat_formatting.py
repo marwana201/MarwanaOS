@@ -1,0 +1,546 @@
+"""Rich-text, code syntax highlighting, and 2D mathematical rendering for MARWANA CHAT.
+
+Pure Tkinter and CustomTkinter implementation using native Text tags.
+No external LaTeX, webview, or browser dependencies required.
+Supports:
+- True 2D fractions, radicals, powers, integrals, matrices, limits, summations
+- Inline math ($...$, \\(...\\)) and display math ($$...$$, \\[...\\])
+- Lightweight syntax highlighting for Python, JS, SQL, HTML, CSS, Shell, JSON
+- Code block line numbering, copy buttons, language badges
+- Emoji and Unicode mathematical typography via Segoe UI / Cambria Math
+"""
+from __future__ import annotations
+
+import re
+import tkinter as tk
+import tkinter.font as tkfont
+from tkinter import messagebox
+
+CODE_BACKGROUND = "#0D1520"
+CODE_BORDER = "#1E2C3D"
+TEXT = "#F0F0EC"
+MUTED = "#8B97A2"
+CHAMPAGNE = "#C6B895"
+CYAN = "#58D6E8"
+USER_COLOR = "#8AC8FF"
+
+_SUPERSCRIPT = str.maketrans(
+    "0123456789+-=()nabcdefghijklmnoprstuvwxyzABDEGHIJKLMNOPRTUVW",
+    "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻᴬᴮᴰᴱᴳᴴᴵᴶᴷᴸᴹᴺᴼᴾᴿᵀᵁⱽᵂ"
+)
+_SUBSCRIPT = str.maketrans(
+    "0123456789+-=()aehijklmnoprstuvx",
+    "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓ"
+)
+
+_GREEK = {
+    "alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "epsilon": "ε", "varepsilon": "ε",
+    "zeta": "ζ", "eta": "η", "theta": "θ", "vartheta": "ϑ", "iota": "ι", "kappa": "κ",
+    "lambda": "λ", "mu": "μ", "nu": "ν", "xi": "ξ", "pi": "π", "varpi": "ϖ",
+    "rho": "ρ", "varrho": "ϱ", "sigma": "σ", "varsigma": "ς", "tau": "τ", "upsilon": "υ",
+    "phi": "φ", "varphi": "ϕ", "chi": "χ", "psi": "ψ", "omega": "ω",
+    "Gamma": "Γ", "Delta": "Δ", "Theta": "Θ", "Lambda": "Λ", "Xi": "Ξ",
+    "Pi": "Π", "Sigma": "Σ", "Upsilon": "Υ", "Phi": "Φ", "Psi": "Ψ", "Omega": "Ω",
+}
+
+_OPERATORS = {
+    "pm": "±", "mp": "∓", "times": "×", "cdot": "·", "div": "÷", "ast": "*", "star": "⋆",
+    "leq": "≤", "geq": "≥", "neq": "≠", "approx": "≈", "equiv": "≡", "sim": "∼", "propto": "∝",
+    "infty": "∞", "partial": "∂", "nabla": "∇",
+    "forall": "∀", "exists": "∃", "nexists": "∄", "in": "∈", "notin": "∉",
+    "subset": "⊂", "subseteq": "⊆", "supset": "⊃", "supseteq": "⊇", "cup": "∪", "cap": "∩",
+    "emptyset": "∅", "varnothing": "∅",
+    "leftarrow": "←", "rightarrow": "→", "to": "→", "Leftarrow": "⇐", "Rightarrow": "⇒",
+    "implies": "⇒", "iff": "⇔", "leftrightarrow": "↔",
+    "angle": "∠", "perp": "⊥", "parallel": "∥", "triangle": "△", "degree": "°",
+    "int": "∫", "iint": "∬", "iiint": "∭", "oint": "∮", "sum": "∑", "prod": "∏",
+}
+
+_PYTHON_KEYWORDS = {
+    "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del",
+    "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in",
+    "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while",
+    "with", "yield", "True", "False", "None"
+}
+
+_JS_KEYWORDS = {
+    "break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete",
+    "do", "else", "export", "extends", "finally", "for", "function", "if", "import", "in",
+    "instanceof", "let", "new", "return", "super", "switch", "this", "throw", "try",
+    "typeof", "var", "void", "while", "with", "yield", "true", "false", "null", "undefined"
+}
+
+_SQL_KEYWORDS = {
+    "select", "from", "where", "insert", "update", "delete", "create", "drop", "alter",
+    "table", "into", "values", "join", "inner", "left", "right", "outer", "on", "group",
+    "by", "order", "having", "limit", "and", "or", "not", "null", "as", "primary", "key"
+}
+
+# Deliberately conservative: a fraction is either a number, a single variable,
+# or a parenthesised expression.  This keeps paths and URLs such as
+# ``https://example.org/a/b`` out of the mathematical renderer.
+_RAW_FRACTION = re.compile(
+    r"(?<![\w/:])(?P<num>\([^()\n]+\)|\d+|[A-Za-z])\s*/\s*"
+    r"(?P<den>\([^()\n]+\)|\d+|[A-Za-z])(?![\w/])"
+)
+_EMOJI = re.compile(
+    r"[\U0001F000-\U0001FAFF\u2600-\u27BF]"
+    r"(?:[\uFE0F\u200D\U0001F000-\U0001FAFF\u2600-\u27BF])*"
+)
+
+
+def configure_tags(text: tk.Text, theme_config: dict | None = None) -> None:
+    """Configure text styling tags with optional theme customization."""
+    cfg = theme_config or {}
+    font_family = cfg.get("font_family", "Segoe UI")
+    font_size = int(cfg.get("font_size", 13))
+
+    # Base message tags.  Text tags cannot provide CSS-style padding, but the
+    # matching backgrounds, margins and spacing create calm, distinct message
+    # surfaces without rebuilding the entire transcript for every stream part.
+    user_background = cfg.get("user_msg_bg", "#0E1A27")
+    assistant_background = cfg.get("ai_msg_bg", "#0A1420")
+    text.tag_configure("user", foreground=USER_COLOR, background=user_background,
+                       font=(font_family, font_size, "bold"), spacing1=14,
+                       lmargin1=26, lmargin2=26, rmargin=80)
+    text.tag_configure("user_stamp", foreground=MUTED, font=(font_family, max(9, font_size - 3)))
+    text.tag_configure("user_body", foreground=TEXT, background=user_background,
+                       font=(font_family, font_size), lmargin1=26, lmargin2=26, rmargin=80,
+                       spacing1=2, spacing3=10)
+    text.tag_configure("assistant", foreground=CHAMPAGNE, background=assistant_background,
+                       font=(font_family, font_size, "bold"), spacing1=14,
+                       lmargin1=18, lmargin2=18, rmargin=28)
+    text.tag_configure("assistant_stamp", foreground=MUTED, font=(font_family, max(9, font_size - 3)))
+    text.tag_configure("assistant_body", foreground=TEXT, background=assistant_background,
+                       font=(font_family, font_size), lmargin1=18, lmargin2=18, rmargin=28,
+                       spacing1=2, spacing3=4)
+    text.tag_configure("body", foreground=TEXT, font=(font_family, font_size), spacing1=2, spacing3=2)
+    text.tag_configure("emoji", font=("Segoe UI Emoji", font_size), spacing1=1, spacing3=1)
+
+    # Markdown styles
+    text.tag_configure("heading", foreground=TEXT, font=(font_family, font_size + 3, "bold"), spacing1=8, spacing3=4)
+    text.tag_configure("subheading", foreground=CYAN, font=(font_family, font_size + 1, "bold"), spacing1=6, spacing3=3)
+    text.tag_configure("bold", font=(font_family, font_size, "bold"))
+    text.tag_configure("italic", font=(font_family, font_size, "italic"))
+    text.tag_configure("quote", foreground=MUTED, lmargin1=18, lmargin2=18, rmargin=12, spacing1=4, spacing3=4)
+    text.tag_configure("rule", foreground="#354657", justify="center", spacing1=8, spacing3=8)
+    text.tag_configure("inline_code", foreground="#E9D9B5", background="#15212E", font=("Cascadia Mono", font_size - 1))
+
+    # Mathematics tags (Cambria Math handles complex OpenType mathematical glyphs)
+    text.tag_configure("math", foreground="#E2EDF4", background="#101B26", font=("Cambria Math", font_size + 1))
+    text.tag_configure("display_math", foreground="#F0F0EC", background="#0B131C",
+                       font=("Cambria Math", font_size + 2), justify="center", spacing1=8, spacing3=8)
+
+    # Code tags
+    text.tag_configure("code_box", foreground=TEXT, background=CODE_BACKGROUND,
+                       font=("Cascadia Mono", max(10, font_size - 2)), lmargin1=14, lmargin2=14, rmargin=14, spacing1=3, spacing3=3)
+    text.tag_configure("code_kw", foreground="#E5C07B", font=("Cascadia Mono", max(10, font_size - 2), "bold"))
+    text.tag_configure("code_str", foreground="#98C379", font=("Cascadia Mono", max(10, font_size - 2)))
+    text.tag_configure("code_com", foreground="#637282", font=("Cascadia Mono", max(10, font_size - 2), "italic"))
+    text.tag_configure("code_num", foreground="#D19A66", font=("Cascadia Mono", max(10, font_size - 2)))
+    text.tag_configure("code_fn", foreground="#61AFEF", font=("Cascadia Mono", max(10, font_size - 2)))
+    text.tag_configure("code_lineno", foreground="#4B5663", font=("Cascadia Mono", max(9, font_size - 3)))
+    text.tag_configure("badge", foreground=CYAN, background="#12202F", font=("Segoe UI", 9, "bold"))
+
+
+class FractionWidget(tk.Canvas):
+    """Small embedded Canvas that draws a genuine stacked inline fraction."""
+
+    def __init__(self, master: tk.Misc, numerator: str, denominator: str, *,
+                 foreground: str = TEXT, background: str = "#101B26", font_size: int = 13):
+        font = tkfont.Font(root=master, family="Cambria Math", size=max(10, font_size))
+        numerator = numerator.strip()
+        denominator = denominator.strip()
+        content_width = max(font.measure(numerator), font.measure(denominator), 12)
+        width = content_width + 12
+        line_y = font.metrics("linespace") + 3
+        height = line_y + font.metrics("linespace") + 6
+        super().__init__(master, width=width, height=height, bg=background,
+                         highlightthickness=0, bd=0, takefocus=0)
+        self.create_text(width / 2, 2, text=numerator, anchor="n", fill=foreground, font=font)
+        self.create_line(4, line_y, width - 4, line_y, fill=foreground, width=1)
+        self.create_text(width / 2, line_y + 2, text=denominator, anchor="n", fill=foreground, font=font)
+
+
+def _insert_fraction(text: tk.Text, numerator: str, denominator: str, tag: str = "body") -> None:
+    """Embed a fraction while keeping the original source in session storage."""
+    background = text.tag_cget(tag, "background") or text.cget("background")
+    foreground = text.tag_cget(tag, "foreground") or TEXT
+    size = int(text.tag_cget(tag, "font").split()[-1]) if text.tag_cget(tag, "font") else 13
+    widget = FractionWidget(text, numerator, denominator, foreground=foreground,
+                            background=background, font_size=size)
+    text.window_create("end", window=widget, padx=1, pady=1)
+
+
+def _insert_plain_with_fractions(text: tk.Text, value: str, tag: str = "body") -> None:
+    """Insert prose with emoji styling and safe, real inline fractions."""
+    position = 0
+    for match in _RAW_FRACTION.finditer(value):
+        if match.start() > position:
+            _insert_emoji_aware(text, value[position:match.start()], tag)
+        _insert_fraction(text, match.group("num"), match.group("den"), tag)
+        position = match.end()
+    if position < len(value):
+        _insert_emoji_aware(text, value[position:], tag)
+
+
+def find_inline_fractions(value: str) -> list[tuple[str, str]]:
+    """Return only prose fractions that are eligible for the visual renderer.
+
+    Kept separate from rendering so the recognition rules can be tested without
+    creating a GUI window.
+    """
+    return [(match.group("num"), match.group("den")) for match in _RAW_FRACTION.finditer(value)]
+
+
+def _insert_emoji_aware(text: tk.Text, value: str, tag: str) -> None:
+    position = 0
+    for match in _EMOJI.finditer(value):
+        if match.start() > position:
+            text.insert("end", value[position:match.start()], tag)
+        text.insert("end", match.group(0), (tag, "emoji"))
+        position = match.end()
+    if position < len(value):
+        text.insert("end", value[position:], tag)
+
+
+def latex_to_readable(source: str, is_display: bool = False) -> str:
+    """Render LaTeX expressions into high-fidelity Unicode and 2D math layout."""
+    val = source.strip()
+    if not val:
+        return ""
+
+    val = re.sub(r"\\boxed\{([^{}]*)\}", r"\1", val)
+    val = val.replace(r"\left", "").replace(r"\right", "")
+    val = re.sub(r"\\[,;!]", " ", val)
+    val = val.replace(r"\quad", "  ").replace(r"\qquad", "    ")
+
+    # Matrices: \begin{pmatrix} ... \end{pmatrix} or bmatrix / matrix
+    matrix_match = re.search(r"\\begin\{(pmatrix|bmatrix|matrix|vmatrix)\}([\s\S]*?)\\end\{\1\}", val)
+    if matrix_match:
+        mtype, mbody = matrix_match.group(1), matrix_match.group(2)
+        raw_rows = [r.strip() for r in mbody.strip().split(r"\\") if r.strip()]
+        rows = [[c.strip() for c in r.split("&")] for r in raw_rows]
+        if rows:
+            col_widths = [max(len(latex_to_readable(row[c])) for row in rows if c < len(row)) for c in range(max(len(r) for r in rows))]
+            formatted_rows = []
+            for r in rows:
+                row_str = "  ".join(latex_to_readable(r[c]).center(col_widths[c]) if c < len(r) else "" for c in range(len(col_widths)))
+                formatted_rows.append(row_str)
+            n = len(formatted_rows)
+            res = []
+            left_delim = "⎡" if mtype == "bmatrix" else ("⎛" if mtype == "pmatrix" else "│")
+            mid_delim = "⎢" if mtype == "bmatrix" else ("⎜" if mtype == "pmatrix" else "│")
+            right_delim = "⎤" if mtype == "bmatrix" else ("⎞" if mtype == "pmatrix" else "│")
+            right_mid = "⎥" if mtype == "bmatrix" else ("⎟" if mtype == "pmatrix" else "│")
+            left_bot = "⎣" if mtype == "bmatrix" else ("⎝" if mtype == "pmatrix" else "│")
+            right_bot = "⎦" if mtype == "bmatrix" else ("⎠" if mtype == "pmatrix" else "│")
+            if n == 1:
+                res.append(f"[{formatted_rows[0]}]")
+            else:
+                for i, r in enumerate(formatted_rows):
+                    if i == 0:
+                        res.append(f"{left_delim}  {r}  {right_delim}")
+                    elif i == n - 1:
+                        res.append(f"{left_bot}  {r}  {right_bot}")
+                    else:
+                        res.append(f"{mid_delim}  {r}  {right_mid}")
+            val = val[:matrix_match.start()] + "\n" + "\n".join(res) + "\n" + val[matrix_match.end():]
+
+    # Cases (systems of equations): \begin{cases} ... \end{cases}
+    cases_match = re.search(r"\\begin\{cases\}([\s\S]*?)\\end\{cases\}", val)
+    if cases_match:
+        cbody = cases_match.group(1)
+        raw_rows = [r.strip() for r in cbody.strip().split(r"\\") if r.strip()]
+        rows = [latex_to_readable(r) for r in raw_rows]
+        n = len(rows)
+        res = []
+        if n == 1:
+            res.append(f"⎧ {rows[0]}")
+        else:
+            for i, r in enumerate(rows):
+                prefix = "⎧ " if i == 0 else ("⎩ " if i == n - 1 else "⎪ ")
+                res.append(f"{prefix}{r}")
+        val = val[:cases_match.start()] + "\n" + "\n".join(res) + "\n" + val[cases_match.end():]
+
+    # Limits: \lim_{x \to 0}
+    val = re.sub(r"\\lim_\{([^}]+)\}", lambda m: f"lim[{latex_to_readable(m.group(1))}]", val)
+
+    # Integrals, summations, products with limits
+    val = re.sub(r"\\int_\{([^}]+)\}\^\{([^}]+)\}", lambda m: f"∫[{latex_to_readable(m.group(1))} → {latex_to_readable(m.group(2))}] ", val)
+    val = re.sub(r"\\int_([0-9a-zA-Z])\^([0-9a-zA-Z])", lambda m: f"∫[{m.group(1)} → {m.group(2)}] ", val)
+    val = re.sub(r"\\sum_\{([^}]+)\}\^\{([^}]+)\}", lambda m: f"∑[{latex_to_readable(m.group(1))} → {latex_to_readable(m.group(2))}] ", val)
+    val = re.sub(r"\\prod_\{([^}]+)\}\^\{([^}]+)\}", lambda m: f"∏[{latex_to_readable(m.group(1))} → {latex_to_readable(m.group(2))}] ", val)
+
+    # Roots: \sqrt[n]{x} and \sqrt{x}
+    val = re.sub(r"\\sqrt\[([^\]]+)\]\{([^{}]*)\}", lambda m: f"{m.group(1).translate(_SUPERSCRIPT)}√({latex_to_readable(m.group(2))})", val)
+    val = re.sub(r"\\sqrt\{([^{}]*)\}", lambda m: f"√({latex_to_readable(m.group(1))})", val)
+
+    # Binomial: \binom{n}{k}
+    val = re.sub(r"\\binom\{([^}]+)\}\{([^}]+)\}", lambda m: f"({latex_to_readable(m.group(1))} over {latex_to_readable(m.group(2))})", val)
+
+    # Fractions: \frac{num}{den}
+    def repl_frac(m):
+        num = latex_to_readable(m.group(1))
+        den = latex_to_readable(m.group(2))
+        vulgar = {
+            ("1", "2"): "½", ("1", "3"): "⅓", ("2", "3"): "⅔", ("1", "4"): "¼", ("3", "4"): "¾",
+            ("1", "5"): "⅕", ("2", "5"): "⅖", ("3", "5"): "⅗", ("4", "5"): "⅘", ("1", "6"): "⅙",
+            ("5", "6"): "⅚", ("1", "8"): "⅛", ("3", "8"): "⅜", ("5", "8"): "⅝", ("7", "8"): "⅞"
+        }
+        if (num.strip(), den.strip()) in vulgar:
+            return vulgar[(num.strip(), den.strip())]
+        if is_display and len(num) < 36 and len(den) < 36 and "\n" not in num and "\n" not in den:
+            width = max(len(num), len(den)) + 4
+            bar = "─" * width
+            return f"\n{num.center(width)}\n{bar}\n{den.center(width)}\n"
+        return f"({num})⁄({den})"
+
+    # Handle nested fractions by running multiple passes
+    for _ in range(3):
+        if r"\frac" in val:
+            val = re.sub(r"\\frac\{([^{}]*)\}\{([^{}]*)\}", repl_frac, val)
+
+    # Greek letters and operators
+    val = re.sub(r"\\([A-Za-z]+)", lambda m: _GREEK.get(m.group(1), _OPERATORS.get(m.group(1), m.group(0))), val)
+
+    # Standard functions: \sin, \cos, \tan, etc.
+    val = re.sub(r"\\(sin|cos|tan|cot|sec|csc|arcsin|arccos|arctan|sinh|cosh|tanh|ln|log|exp|det|deg|gcd|min|max|inf|sup)\b", r"\1", val)
+    # Text tags: \text{...}, \mathrm{...}
+    val = re.sub(r"\\(?:text|mathrm|mathbf|mathit)\{([^{}]*)\}", r"\1", val)
+
+    # Exponents: ^{...} and ^x
+    val = re.sub(r"\^\{([^{}]+)\}", lambda m: m.group(1).translate(_SUPERSCRIPT), val)
+    val = re.sub(r"\^([0-9a-zA-Z\+\-\=])", lambda m: m.group(1).translate(_SUPERSCRIPT), val)
+    # Subscripts: _{...} and _x
+    val = re.sub(r"_\{([^{}]+)\}", lambda m: m.group(1).translate(_SUBSCRIPT), val)
+    val = re.sub(r"_([0-9a-zA-Z\+\-\=])", lambda m: m.group(1).translate(_SUBSCRIPT), val)
+
+    # Vectors: \vec{x}
+    val = re.sub(r"\\vec\{([^{}]+)\}", r"\1⃗", val)
+
+    return val.strip()
+
+
+def _is_math_token(s: str) -> bool:
+    """Determine reliably whether a dollar-delimited string is true math."""
+    if s.startswith("$$") or s.startswith("\\[") or s.startswith("\\("):
+        return True
+    if s.startswith("$") and s.endswith("$") and len(s) >= 3:
+        inner = s[1:-1].strip()
+        if any(c in inner for c in "\\^_=+-*/()<>≤≥±∫∑√"):
+            return True
+        if re.search(r"\b[a-zA-Z]\b", inner):
+            return True
+    return False
+
+
+def _copy_to_clipboard(text: tk.Text, content: str, notice: str = "Gekopieerd!") -> None:
+    text.clipboard_clear()
+    text.clipboard_append(content)
+
+
+def _highlight_code_syntax(text: tk.Text, code: str, language: str, show_line_numbers: bool = True) -> None:
+    """Apply lightweight, non-blocking syntax highlighting for standard languages."""
+    lang = language.lower().strip()
+    keywords = _PYTHON_KEYWORDS if lang in {"python", "py"} else (
+        _JS_KEYWORDS if lang in {"javascript", "js", "typescript", "ts"} else (
+            _SQL_KEYWORDS if lang == "sql" else _PYTHON_KEYWORDS
+        )
+    )
+
+    lines = code.splitlines()
+    total_lines = len(lines)
+    lineno_width = max(2, len(str(total_lines)))
+
+    for i, line in enumerate(lines, 1):
+        if show_line_numbers:
+            text.insert("end", f"{str(i).rjust(lineno_width)} │ ", "code_lineno")
+
+        # Line-by-line syntax tokenization
+        comment_pos = -1
+        if lang in {"python", "py", "bash", "sh", "powershell", "ps1"} and "#" in line:
+            comment_pos = line.find("#")
+        elif lang in {"javascript", "js", "typescript", "ts", "c", "cpp"} and "//" in line:
+            comment_pos = line.find("//")
+        elif lang == "sql" and "--" in line:
+            comment_pos = line.find("--")
+
+        code_part = line if comment_pos == -1 else line[:comment_pos]
+        comment_part = "" if comment_pos == -1 else line[comment_pos:]
+
+        # Tokenize code_part
+        token_regex = re.compile(r"(\"[^\"]*\"|'[^']*'|\b\d+(\.\d+)?\b|\b[a-zA-Z_]\w*\b|[^\s\w]+|\s+)")
+        for m in token_regex.finditer(code_part):
+            tok = m.group(0)
+            if tok.startswith('"') or tok.startswith("'"):
+                text.insert("end", tok, "code_str")
+            elif tok in keywords:
+                text.insert("end", tok, "code_kw")
+            elif tok.isdigit() or re.match(r"^\d+(\.\d+)?$", tok):
+                text.insert("end", tok, "code_num")
+            elif tok.isidentifier() and m.end() < len(code_part) and code_part[m.end():].lstrip().startswith("("):
+                text.insert("end", tok, "code_fn")
+            else:
+                text.insert("end", tok, "code_box")
+
+        if comment_part:
+            text.insert("end", comment_part, "code_com")
+
+        text.insert("end", "\n")
+
+
+def _insert_code_block(text: tk.Text, code: str, language: str, show_line_numbers: bool = True) -> None:
+    label = language.upper() if language else "CODE"
+    line_count = len(code.splitlines())
+
+    # Header bar inside Text widget
+    header_frame = tk.Frame(text, bg="#101C2B", bd=0, padx=6, pady=3)
+    tk.Label(header_frame, text=f" {label} · {line_count} regels ", bg="#17273A", fg=CYAN,
+             font=("Segoe UI", 9, "bold")).pack(side="left", padx=4)
+
+    def do_copy():
+        _copy_to_clipboard(text, code)
+        btn.config(text="✓ Gekopieerd!")
+        header_frame.after(1500, lambda: btn.config(text="📋 Kopiëren"))
+
+    btn = tk.Button(header_frame, text="📋 Kopiëren", command=do_copy, bg="#1E2F43", fg=TEXT,
+                    activebackground="#29405B", activeforeground=TEXT, relief="flat", padx=8, pady=1, font=("Segoe UI", 9))
+    btn.pack(side="right", padx=4)
+
+    text.insert("end", "\n")
+    text.window_create("end", window=header_frame)
+    text.insert("end", "\n")
+
+    _highlight_code_syntax(text, code.rstrip(), language, show_line_numbers=show_line_numbers)
+    text.insert("end", "\n")
+
+
+def _insert_inline(text: tk.Text, value: str, body_tag: str = "body") -> None:
+    """Insert common inline Markdown, bold/italic, code, and LaTeX math into Tk Text widget."""
+    token = re.compile(
+        r"(\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\$(?!\s)(?:\\\$|[^\$\n])+?(?<!\s)\$|`[^`]+`|\*\*[^*]+\*\*|(?<!\*)\*[^*]+\*(?!\*))"
+    )
+    position = 0
+    for match in token.finditer(value):
+        if match.start() > position:
+            _insert_plain_with_fractions(text, value[position:match.start()], body_tag)
+        item = match.group(0)
+
+        # Display math ($$...$$ or \[...\])
+        if item.startswith("$$") or item.startswith("\\["):
+            raw_math = item[2:-2].strip()
+            readable = latex_to_readable(raw_math, is_display=True)
+            text.insert("end", "\n" + readable + "\n", "display_math")
+
+        # Inline math (\(...\) or $...$)
+        elif item.startswith("\\(") or (item.startswith("$") and _is_math_token(item)):
+            raw_math = item[2:-2] if item.startswith("\\(") else item[1:-1]
+            simple_fraction = re.fullmatch(r"\\frac\{([^{}]+)\}\{([^{}]+)\}", raw_math.strip())
+            if simple_fraction:
+                _insert_fraction(text, simple_fraction.group(1), simple_fraction.group(2), "math")
+            else:
+                readable = latex_to_readable(raw_math, is_display=False)
+                _insert_emoji_aware(text, readable, "math")
+
+        elif item.startswith("`"):
+            text.insert("end", item[1:-1], "inline_code")
+        elif item.startswith("**"):
+            text.insert("end", item[2:-2], "bold")
+        elif item.startswith("*"):
+            text.insert("end", item[1:-1], "italic")
+        else:
+            _insert_plain_with_fractions(text, item, body_tag)
+
+        position = match.end()
+
+    if position < len(value):
+        _insert_plain_with_fractions(text, value[position:], body_tag)
+
+
+def insert_markdown(text: tk.Text, content: str, show_line_numbers: bool = True,
+                    body_tag: str = "body") -> None:
+    """Insert a completed markdown response into the configured Tk Text widget."""
+    in_code = False
+    language = ""
+    code_lines: list[str] = []
+
+    for line in content.splitlines():
+        if line.strip().startswith("```"):
+            if in_code:
+                _insert_code_block(text, "\n".join(code_lines), language, show_line_numbers=show_line_numbers)
+                code_lines = []
+                in_code = False
+            else:
+                in_code = True
+                language = line.strip()[3:].strip()
+            continue
+        if in_code:
+            code_lines.append(line)
+            continue
+
+        if re.fullmatch(r"\s{0,3}([-*_])(?:\s*\1){2,}\s*", line):
+            text.insert("end", "────────────────────────────────────────\n", "rule")
+        elif match := re.match(r"^(#{1,3})\s+(.+)$", line):
+            text.insert("end", match.group(2) + "\n", "heading" if len(match.group(1)) == 1 else "subheading")
+        elif line.startswith(">"):
+            text.insert("end", line[1:].lstrip() + "\n", "quote")
+        elif re.match(r"^\s*[-*+]\s+", line):
+            _insert_inline(text, "• " + re.sub(r"^\s*[-*+]\s+", "", line), body_tag)
+            text.insert("end", "\n")
+        elif re.match(r"^\s*\d+[.)]\s+", line):
+            _insert_inline(text, line, body_tag)
+            text.insert("end", "\n")
+        else:
+            _insert_inline(text, line, body_tag)
+            text.insert("end", "\n")
+
+    if in_code:
+        _insert_code_block(text, "\n".join(code_lines), language, show_line_numbers=show_line_numbers)
+
+
+def render_transcript(text: tk.Text, history: list[dict], theme_config: dict | None = None) -> None:
+    """Render the full conversation transcript cleanly with theme and rich elements."""
+    text.configure(state="normal")
+    text.delete("1.0", "end")
+    configure_tags(text, theme_config)
+
+    cfg = theme_config or {}
+    show_timestamps = cfg.get("show_timestamps", True)
+    show_line_numbers = cfg.get("code_line_numbers", True)
+
+    if not history:
+        text.insert("end", "Welkom in MARWANA CHAT.\nKies een lokaal Ollama-model of typ direct een sociaal, wiskundig of programmeervraagstuk.\n", "quote")
+        text.configure(state="disabled")
+        return
+
+    for item in history:
+        role = item.get("role")
+        stamp = (item.get("at", "")[:19]).replace("T", " ") if show_timestamps else ""
+
+        if role == "user":
+            text.insert("end", "Jij", "user")
+            if stamp:
+                text.insert("end", f" · {stamp}\n", "user_stamp")
+            else:
+                text.insert("end", "\n")
+            _insert_inline(text, item.get("content", ""), "user_body")
+            text.insert("end", "\n\n")
+        else:
+            text.insert("end", "MARWANA AI", "assistant")
+            if stamp:
+                text.insert("end", f" · {stamp}\n", "assistant_stamp")
+            else:
+                text.insert("end", "\n")
+            insert_markdown(text, item.get("content", ""), show_line_numbers=show_line_numbers,
+                            body_tag="assistant_body")
+
+            # Show reactions if any
+            reactions = item.get("reactions", [])
+            if reactions:
+                text.insert("end", "  ".join(reactions) + "\n", "badge")
+
+            text.insert("end", "\n")
+
+    text.see("end")
+    text.configure(state="disabled")

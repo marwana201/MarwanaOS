@@ -3,7 +3,7 @@ import json
 import urllib.request
 from pathlib import Path
 
-from core.version import get_version
+from core.version import get_version, parse_semver
 
 
 VERSION_URL = (
@@ -49,38 +49,27 @@ def get_latest_version():
         return None
 
 
+def compare_versions(latest_version, current_version=None):
+    """Return True when a fetched version is strictly newer according to Semantic Versioning."""
+    if latest_version is None:
+        return False
+
+    current_version = get_version() if current_version is None else current_version
+
+    try:
+        current_sem = parse_semver(str(current_version))
+        latest_sem = parse_semver(str(latest_version))
+        return latest_sem > current_sem
+    except Exception as err:
+        print(f"[Updater] Invalid version format: {err}")
+        return False
+
+
 def is_update_available():
     """
     Controleert of er een nieuwere versie beschikbaar is.
     """
-
-    current_version = get_version()
-    latest_version = get_latest_version()
-
-    if latest_version is None:
-        return False
-
-    try:
-
-        current = tuple(
-            int(part)
-            for part in current_version.split(".")
-        )
-
-        latest = tuple(
-            int(part)
-            for part in latest_version.split(".")
-        )
-
-        return latest > current
-
-    except (ValueError, AttributeError):
-
-        print(
-            "[Updater] Invalid version format."
-        )
-
-        return False
+    return compare_versions(get_latest_version())
 
 
 def get_remote_manifest():
@@ -162,12 +151,31 @@ def get_update_changes():
     excluded_dirs = {
         ".git",
         "__pycache__",
-        "tools"
+        "tools",
+        ".venv",
+        "venv",
+        "node_modules",
+        "security",
+        "logs",
+        "backups",
     }
 
+    excluded_dir_prefixes = ("build", "dist")
+
     excluded_files = {
-        "manifest.json"
+        "manifest.json",
+        "Backmainup.py",
+        "main - backup.py",
     }
+
+    excluded_file_suffixes = (
+        ".bak",
+        ".mbak",
+        ".key",
+        ".pem",
+        ".token",
+        ".tmp",
+    )
 
 
     for file_path in PROJECT_ROOT.rglob("*"):
@@ -179,13 +187,19 @@ def get_update_changes():
             PROJECT_ROOT
         )
 
+        relative_parts = relative_path.parts
+
         if any(
             part in excluded_dirs
-            for part in relative_path.parts
+            or part.startswith(excluded_dir_prefixes)
+            for part in relative_parts
         ):
             continue
 
         if relative_path.name in excluded_files:
+            continue
+
+        if relative_path.name.endswith(excluded_file_suffixes):
             continue
 
         relative_path = str(
@@ -244,3 +258,58 @@ def get_update_changes():
         "added": added,
         "deleted": deleted
     }
+
+def download_file(relative_path, destination):
+    """
+    Downloadt één bestand vanaf GitHub naar destination.
+    """
+
+    base_url = (
+        "https://raw.githubusercontent.com/"
+        "marwana20/MarwanaOS/main/"
+    )
+
+    file_url = base_url + relative_path
+
+    try:
+
+        destination.parent.mkdir(
+            parents=True,
+            exist_ok=True
+        )
+
+        request = urllib.request.Request(
+            file_url,
+            headers={
+                "User-Agent": "MarwanaOS-Updater"
+            }
+        )
+
+        with urllib.request.urlopen(
+            request,
+            timeout=10
+        ) as response:
+
+            data = response.read()
+
+        with open(
+            destination,
+            "wb"
+        ) as file:
+
+            file.write(data)
+
+        print(
+            f"[Updater] Downloaded: {relative_path}"
+        )
+
+        return True
+
+    except Exception as error:
+
+        print(
+            f"[Updater] Could not download "
+            f"{relative_path}: {error}"
+        )
+
+        return False

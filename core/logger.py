@@ -1,0 +1,91 @@
+"""Central Logging Service for MarwanaOS.
+Provides thread-safe, non-blocking logging with automatic file rotation,
+custom formatting, structured context, and clean terminal mirroring.
+"""
+
+from __future__ import annotations
+
+import logging
+from logging.handlers import RotatingFileHandler
+import os
+from pathlib import Path
+import sys
+from typing import Any
+
+from core.config import APP_DATA_DIR
+
+LOG_DIR = APP_DATA_DIR / "logs"
+MAIN_LOG_FILE = LOG_DIR / "marwanaos.log"
+
+_initialized = False
+_loggers: dict[str, logging.Logger] = {}
+
+
+class MarwanaFormatter(logging.Formatter):
+    """Clean, high-precision formatter displaying timestamp, level, module and message."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        record.shortname = record.name.split(".")[-1]
+        return super().format(record)
+
+
+def init_logging(level: int = logging.INFO, max_bytes: int = 5 * 1024 * 1024, backup_count: int = 3) -> None:
+    """Initialize the root MarwanaOS logger hierarchy and ensure log directories exist."""
+    global _initialized
+    if _initialized:
+        return
+
+    try:
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+
+    root_logger = logging.getLogger("MarwanaOS")
+    root_logger.setLevel(level)
+
+    # Prevent duplicating handlers if re-called
+    if not root_logger.handlers:
+        fmt = "[%(asctime)s] [%(levelname)-7s] [%(shortname)s] %(message)s"
+        datefmt = "%Y-%m-%d %H:%M:%S"
+        formatter = MarwanaFormatter(fmt=fmt, datefmt=datefmt)
+
+        # 1. Rotating File Handler (default 5MB x 3 backups)
+        try:
+            file_handler = RotatingFileHandler(
+                filename=str(MAIN_LOG_FILE),
+                maxBytes=max_bytes,
+                backupCount=backup_count,
+                encoding="utf-8",
+                delay=True,
+            )
+            file_handler.setLevel(level)
+            file_handler.setFormatter(formatter)
+            root_logger.addHandler(file_handler)
+        except OSError:
+            pass
+
+        # 2. Console Stream Handler (sys.stdout)
+        console_handler = logging.StreamHandler(sys.stdout)
+        console_handler.setLevel(level)
+        console_handler.setFormatter(formatter)
+        root_logger.addHandler(console_handler)
+
+    _initialized = True
+
+
+def get_logger(name: str = "") -> logging.Logger:
+    """Return a scoped logger under the 'MarwanaOS' namespace."""
+    if not _initialized:
+        init_logging()
+
+    if not name or name == "MarwanaOS":
+        full_name = "MarwanaOS"
+    elif not name.startswith("MarwanaOS."):
+        full_name = f"MarwanaOS.{name}"
+    else:
+        full_name = name
+
+    if full_name not in _loggers:
+        _loggers[full_name] = logging.getLogger(full_name)
+
+    return _loggers[full_name]

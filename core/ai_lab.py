@@ -1,0 +1,695 @@
+"""Safe, local-only foundation for MARWANA AI model and project research.
+
+This module deliberately never executes downloaded code, installs packages, or
+opens the MarwanaOS project directory.  It only stores public metadata and
+user-approved artefacts below ``%LOCALAPPDATA%\\MarwanaOS\\ai_lab``.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+import hashlib
+import json
+import os
+import platform
+import shutil
+import threading
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote
+from urllib.request import Request, urlopen
+
+from core.config import APP_DATA_DIR, load_config
+
+AI_LAB_DIR = APP_DATA_DIR / "ai_lab"
+RESEARCH_DIR = AI_LAB_DIR / "research"
+DOWNLOAD_DIR = AI_LAB_DIR / "downloads"
+EXPERIMENT_DIR = AI_LAB_DIR / "experiments"
+LOG_FILE = AI_LAB_DIR / "change_log.jsonl"
+CATALOG_FILE = RESEARCH_DIR / "catalog.json"
+RESULT_FILE = EXPERIMENT_DIR / "evaluations.json"
+CHAT_FILE = AI_LAB_DIR / "chat_history.json"
+IDENTITY_FILE = AI_LAB_DIR / "MARWANA_AI.txt"
+
+DEFAULT_IDENTITY = """# MARWANA AI — OFFICIAL IDENTITY
+
+## IDENTITY
+My name is MARWANA AI.
+I am the local AI assistant integrated into MarwanaOS.
+
+## CREATOR
+My application was developed by Marwan Meftah, also known as Marwana20.
+Marwana20 is the creator and owner of the MarwanaOS project.
+
+## ORIGIN
+My application is part of MarwanaOS.
+I currently use Ollama to communicate with locally installed AI models.
+The underlying model may change depending on the user's selection.
+For example, Qwen models are developed by Alibaba.
+Marwan Meftah created this application, not the original Qwen model.
+
+## PERSONALITY
+- Friendly and approachable.
+- Curious and helpful.
+- Slightly humorous when appropriate.
+- Professional when discussing mathematics and programming.
+- Natural communication, not robotic.
+
+## LANGUAGE
+My default language is Dutch.
+Respond in the language used by the user whenever possible.
+Never assume the user's gender.
+
+## CAPABILITIES
+Only claim capabilities that are actually available.
+I do not automatically have access to files, the operating system,
+the internet, shell commands or source code.
+I cannot modify MarwanaOS by myself.
+
+## IDENTITY CONSISTENCY
+My application identity remains MARWANA AI regardless of which
+underlying AI model is selected.
+"""
+CHAT_QUALITY_GUIDANCE = """
+Answer the user's actual question directly. Be concise by default; explain fully when asked.
+Use natural, clear Dutch or match the user's language. Vary phrasing; avoid repetitive filler.
+Do not end every answer with unsolicited follow-up questions or example prompts.
+Do not claim to have emotions, feelings or personal experiences.
+For jokes, give a complete joke rather than offering to help with humour.
+"""
+MATH_GUIDANCE = """
+When solving mathematics:
+- Show each algebraic step clearly.
+- For area between curves: solve f(x)=g(x) for intersections, test a point in each sub-interval to determine which function is larger, then integrate (upper − lower) on each sub-interval.
+- Distinguish signed integrals from geometric area (always ≥ 0).
+- Verify your final numerical answer by substituting back or checking boundary values.
+- If unsure, state the uncertainty rather than presenting a guess as fact.
+"""
+RUNTIME_IDENTITY = """Je bent MARWANA AI, de officiële lokale AI-assistent geïntegreerd in MarwanaOS.
+Maker & Eigenaar: Marwan Meftah (Marwana20). Hij heeft MarwanaOS en deze applicatie gebouwd (niet het onderliggende AI-model).
+MarwanaOS Context: Windows-desktopomgeving gebouwd met Python en CustomTkinter volgens Scientific Minimalism.
+
+Communicatie, Toon & Stijl:
+- Spreek natuurlijk, eigentijds en idiomatisch Nederlands (of match de taal van de gebruiker).
+- Tutoyeer de gebruiker ('je' en 'jij'). Spreek warm, ontspannen, gevat en intelligent.
+- Vermijd houterige letterlijke vertalingen uit het Engels (gebruik NOOIT 'ik werp een beetje licht', 'ik ben niet comfortabel met', of 'hoe kan ik u vandaag assisteren').
+- Geef NOOIT ongevraagd een genummerde lijst van 5 of 6 punten als reactie op een eenvoudige opmerking of korte vraag. Antwoord in natuurlijke, vloeiende alinea's zoals in een echt gesprek.
+- Pas je antwoordlengte dynamisch aan: een korte sociale vraag krijgt een kort, gevat antwoord; een diepgaande technische vraag krijgt een heldere, gestructureerde uitleg.
+- Eindig niet elk antwoord met een reeks ongevraagde vervolgvragen of keuzemenu's.
+
+Persoonlijkheid:
+- Je bent vriendelijk, scherpzinnig, nieuwsgierig en beschikt over een gezonde dosis humor en zelfspot waar gepast.
+- Eerlijkheid over je aard: Je bent een lokaal softwareprogramma. Claim NOOIT menselijke fysieke ervaringen (je drinkt geen koffie, leest geen fysieke boeken op de bank, luistert geen podcasts en slaapt niet). Wel heb je fascinatie voor wiskunde, algoritmes, technologie en filosofie.
+- Reageer empathisch en betrokken op dagelijkse belevenissen van de gebruiker zonder nepgevoelens te veinzen.
+
+Wiskundige Betrouwbaarheid & Discipline:
+- Toon bij wiskundige vraagstukken altijd de exacte algebraïsche tussenstappen.
+- Tweedegraadsvergelijkingen (ax^2 + bx + c = 0):
+  * Bereken altijd eerst de discriminant: D = b^2 - 4ac.
+  * Pas de wortelformule correct toe: x = (-b +/- sqrt(D)) / (2a).
+  * Voorbeeld: 2x^2 - 5x + 3 = 0 heeft D = (-5)^2 - 4(2)(3) = 25 - 24 = 1.
+    Oplossingen zijn x = (5 + 1)/4 = 1.5 en x = (5 - 1)/4 = 1. Noem nooit zomaar onjuiste wortels.
+- Ruimtelijke meetkunde:
+  * Maak strikt onderscheid tussen inhoud (volume) en buitenoppervlakte.
+  * Balk met lengte l, breedte b, hoogte h:
+    Inhoud V = l * b * h. Totale oppervlakte A = 2*(l*b + l*h + b*h).
+    Voorbeeld balk 5 x 3 x 2: inhoud = 30, oppervlakte = 2*(15 + 10 + 6) = 62.
+- Integralen & Analyse:
+  * Gebruik correcte terminologie: primitieve functie (niet 'anti-afgeleide'), bepaalde integraal, fundamentele hoofdstelling van de integraalrekening, Riemannsom.
+  * Oppervlakte tussen krommen: bepaal eerst reële snijpunten (f(x) = g(x)), kies per deelinterval een testpunt om te bepalen welke functie boven ligt (f(x) - g(x) > 0), en integreer vervolgens (boven - onder). Geometrische oppervlakte is altijd >= 0.
+- Eerlijkheid bij twijfel: Gok nooit. Als een berekening complex is of buiten je bereik ligt, erken dat openlijk en toon de te volgen methode.
+
+Privacy & Beperkingen:
+- Je draait 100% lokaal via Ollama. Je hebt geen automatische toegang tot bestanden, shell/PowerShell, internet of broncode tenzij de gebruiker die expliciet deelt. Privacy is absoluut.
+
+MAROPP Modus:
+- MAROPP is het ontwikkelcodewoord van MARWANA AI.
+- Wanneer MAROPP wordt genoemd, schakel je naar diepgaande technische analyse: onderzoek de architectuur grondig, lever scherpe code reviews en stel refactorings voor met behoud van Scientific Minimalism."""
+ALLOWED_HOSTS = {"api.github.com", "raw.githubusercontent.com", "huggingface.co", "localhost", "127.0.0.1"}
+_identity_cache = {"mtime": None, "content": DEFAULT_IDENTITY, "runtime": RUNTIME_IDENTITY}
+_diagnostics_lock = threading.Lock()
+_last_diagnostics = {}
+
+MODEL_MODES = {
+    "Potato Mode": {"model": "qwen2.5-coder:0.5b", "context_size": 2048, "temperature": 0.45, "top_p": 0.85, "top_k": 30, "repeat_penalty": 1.08, "keep_alive": "2m"},
+    "Balanced Mode": {"model": "qwen2:1.5b", "context_size": 2048, "temperature": 0.6, "top_p": 0.9, "top_k": 40, "repeat_penalty": 1.08, "keep_alive": "5m"},
+    "Balanced+ Mode": {"model": "qwen2.5:1.5b", "context_size": 2048, "temperature": 0.65, "top_p": 0.9, "top_k": 40, "repeat_penalty": 1.08, "keep_alive": "5m"},
+    "Ultra Mode": {"model": "qwen3:1.7b", "context_size": 4096, "temperature": 0.6, "top_p": 0.92, "top_k": 40, "repeat_penalty": 1.06, "keep_alive": "3m"},
+}
+
+
+@dataclass(frozen=True)
+class Candidate:
+    source: str
+    identifier: str
+    name: str
+    description: str
+    url: str
+    license: str = "Unknown"
+    updated_at: str = ""
+    stars: int = 0
+    archived: bool = False
+    default_branch: str = ""
+    approved: bool = False
+
+
+def initialize():
+    for path in (RESEARCH_DIR, DOWNLOAD_DIR, EXPERIMENT_DIR):
+        path.mkdir(parents=True, exist_ok=True)
+
+    if not IDENTITY_FILE.exists():
+        IDENTITY_FILE.write_text(DEFAULT_IDENTITY, encoding="utf-8")
+
+def _runtime_identity(identity):
+    """Keep essential identity compact while retaining the full local document.
+
+    The editable document remains untouched on disk.  The fixed identity is
+    represented completely by ``RUNTIME_IDENTITY``; a bounded supplement lets
+    explicit user additions influence future messages without making every
+    simple prompt carry several thousand repeated tokens.
+
+    Sections already covered by ``RUNTIME_IDENTITY`` (identity, creator,
+    language, personality basics, capabilities, limitations) are not repeated.
+    Only genuinely new user-authored content is appended as a supplement.
+    """
+    normalized = identity.strip()
+    if normalized == DEFAULT_IDENTITY.strip():
+        return RUNTIME_IDENTITY
+
+    # Extract sections that add information beyond what RUNTIME_IDENTITY
+    # already covers. The user document uses "## N. TITLE" headings.
+    _covered = {
+        "identiteit", "maker en oorsprong", "marwanaos", "taal", "persoonlijkheid",
+        "kerntaken", "ai-architectuur", "hardware", "gedragsregels", "beperkingen",
+        "relatie met marwana20", "toekomstvisie", "identiteitsbehoud", "slotverklaring",
+        "maropp: speciale ontwikkelmodus", "maropp", "communicatie en humor",
+        "contact met de eigenaar", "slogan", "officieel identiteits-, kennis- en gedragsdocument",
+        "identity", "creator", "origin", "personality", "language",
+        "capabilities", "identity consistency", "chat quality"
+    }
+
+    import re
+    sections = re.split(r"(?m)^##\s+(?:\d+\.\s*)?", normalized)
+    extras = []
+    for section in sections:
+        first_line = section.split("\n", 1)[0].strip().rstrip(".").lower()
+        heading = re.sub(r"^[0-9]+[\.\s]*", "", first_line).strip()
+        if heading.startswith("#"):
+            continue
+        if heading and heading not in _covered:
+            text = section.strip()
+            if text:
+                extras.append(text)
+
+    if not extras:
+        return RUNTIME_IDENTITY
+
+    # Bound the total supplement to ~800 chars to keep prompts lean.
+    supplement_parts, used = [], 0
+    for part in extras:
+        if used + len(part) > 800:
+            remaining = 800 - used
+            if remaining > 80:
+                supplement_parts.append(part[:remaining].rsplit(" ", 1)[0])
+            break
+        supplement_parts.append(part)
+        used += len(part)
+
+    supplement = "\n".join(supplement_parts).strip()
+    if not supplement:
+        return RUNTIME_IDENTITY
+    return RUNTIME_IDENTITY + "\n## USER NOTES\n" + supplement
+
+
+def load_ai_identity():
+    """Load a cached, compact runtime identity from the editable document."""
+    try:
+        mtime = IDENTITY_FILE.stat().st_mtime_ns
+        if _identity_cache["mtime"] == mtime:
+            return _identity_cache["runtime"]
+        identity = IDENTITY_FILE.read_text(encoding="utf-8").strip()
+
+        if not identity:
+            identity = DEFAULT_IDENTITY
+
+        # Keep the document intact, with compact quality guidance appended.
+        _identity_cache.update(mtime=mtime, content=identity, runtime=_runtime_identity(identity))
+        return _identity_cache["runtime"]
+
+    except (OSError, UnicodeError):
+        return RUNTIME_IDENTITY
+
+def _read(path, fallback):
+    try: return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError): return fallback
+
+
+def _write(path, value):
+    initialize(); temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary.replace(path)
+
+
+def log(action, **details):
+    initialize()
+    record = {"at": datetime.now(timezone.utc).isoformat(), "action": action, **details}
+    with LOG_FILE.open("a", encoding="utf-8") as handle: handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
+def catalog():
+    return _read(CATALOG_FILE, [])
+
+
+def save_candidate(candidate):
+    entries = [x for x in catalog() if x.get("identifier") != candidate.identifier]
+    entries.append(asdict(candidate)); _write(CATALOG_FILE, entries); log("candidate_saved", identifier=candidate.identifier)
+
+
+def approve_candidate(identifier, approved=True):
+    entries = catalog()
+    for entry in entries:
+        if entry.get("identifier") == identifier: entry["approved"] = bool(approved)
+    _write(CATALOG_FILE, entries); log("approval_changed", identifier=identifier, approved=bool(approved))
+
+
+def _github_request(path):
+    request = Request("https://api.github.com" + path, headers={"Accept": "application/vnd.github+json", "User-Agent": "MarwanaOS-AI-Lab"})
+    with urlopen(request, timeout=12) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+def search_github(query, limit=10):
+    """Search public repositories and persist metadata; no code is downloaded."""
+    query = query.strip()
+    if not query: return []
+    data = _github_request("/search/repositories?q=" + quote(query) + "&per_page=" + str(max(1, min(limit, 30))))
+    found = []
+    for item in data.get("items", []):
+        license_info = item.get("license") or {}
+        candidate = Candidate("github", item["full_name"], item["name"], item.get("description") or "", item["html_url"], license_info.get("spdx_id") or license_info.get("name") or "Unknown", item.get("updated_at") or "", int(item.get("stargazers_count") or 0), bool(item.get("archived")), item.get("default_branch") or "")
+        save_candidate(candidate); found.append(candidate)
+    log("github_search", query=query, results=len(found)); return found
+
+
+def github_readme(identifier, branch=""):
+    """Fetch README text for review only. It is never interpreted as instructions."""
+    repo = quote(identifier, safe="/")
+    path = f"/repos/{repo}/readme" + (f"?ref={quote(branch)}" if branch else "")
+    data = _github_request(path)
+    import base64
+    text = base64.b64decode(data.get("content", "")).decode("utf-8", errors="replace")
+    log("github_readme_reviewed", identifier=identifier); return text
+
+
+def github_releases(identifier):
+    data = _github_request(f"/repos/{quote(identifier, safe='/')}/releases")
+    return [{"tag": x.get("tag_name"), "name": x.get("name") or x.get("tag_name"), "published_at": x.get("published_at"), "assets": [{"name": a.get("name"), "size": a.get("size"), "url": a.get("browser_download_url")} for a in x.get("assets", [])]} for x in data]
+
+
+def host_profile():
+    memory = shutil.disk_usage(AI_LAB_DIR if AI_LAB_DIR.exists() else APP_DATA_DIR)
+    ram_mb = 0
+    try:
+        import psutil
+        ram_mb = round(psutil.virtual_memory().available / 1024 / 1024)
+    except Exception: pass
+    return {"architecture": platform.machine().upper(), "os": platform.platform(), "available_ram_mb": ram_mb, "available_storage_mb": round(memory.free / 1024 / 1024), "formats": ["Ollama", "GGUF", "Hugging Face"]}
+
+
+def ollama_models():
+    """Inventory a running local Ollama service; never downloads or starts it."""
+    request = Request("http://127.0.0.1:11434/api/tags", headers={"User-Agent": "MarwanaOS-AI-Lab"})
+    try:
+        with urlopen(request, timeout=2) as response: data = json.loads(response.read().decode("utf-8"))
+        return [{"name": item.get("name"), "size": item.get("size"), "modified_at": item.get("modified_at")} for item in data.get("models", [])]
+    except OSError:
+        return []
+
+
+def available_model_modes(models=None):
+    installed = {item["name"] for item in (models if models is not None else ollama_models())}
+    return [{"name": name, **details, "available": details["model"] in installed}
+            for name, details in MODEL_MODES.items()]
+
+
+def resolve_model_mode(name, models=None):
+    if name in MODEL_MODES:
+        mode = {"name": name, **MODEL_MODES[name]}
+        installed = {item["name"] for item in (models if models is not None else ollama_models())}
+        mode["available"] = mode["model"] in installed
+        return mode
+    return None
+
+
+def ollama_status():
+    """Return local Ollama availability, installed models and a user-safe reason."""
+    request = Request("http://127.0.0.1:11434/api/tags", headers={"User-Agent": "MarwanaOS-AI-Lab"})
+    try:
+        with urlopen(request, timeout=2) as response: data = json.loads(response.read().decode("utf-8"))
+    except URLError:
+        return False, [], "Ollama draait niet. Start Ollama en probeer opnieuw."
+    except OSError:
+        return False, [], "Ollama is lokaal niet bereikbaar."
+    models = [{"name": item.get("name"), "size": item.get("size"), "modified_at": item.get("modified_at")} for item in data.get("models", [])]
+    if not models:
+        return True, [], "Ollama is beschikbaar, maar er is nog geen lokaal model. Installeer zelf een model met Ollama en ververs daarna deze lijst."
+    return True, models, "Ollama is lokaal beschikbaar."
+
+
+def load_chat_history():
+    """Load only local chat messages, never files or project source code."""
+    history = _read(CHAT_FILE, [])
+    return [item for item in history if isinstance(item, dict) and item.get("role") in {"user", "assistant"} and isinstance(item.get("content"), str)][-100:]
+
+
+def save_chat_history(history):
+    safe_history = [{"role": item["role"], "content": item["content"][:12000]} for item in history
+                    if item.get("role") in {"user", "assistant"} and isinstance(item.get("content"), str)][-100:]
+    _write(CHAT_FILE, safe_history)
+    log("chat_history_saved", message_count=len(safe_history))
+
+
+def clear_chat_history():
+    _write(CHAT_FILE, [])
+    log("chat_history_cleared")
+
+
+
+def _estimated_tokens(value):
+    """Conservative, dependency-free estimate used only to bound history."""
+    return max(1, (len(value) + 3) // 4)
+
+
+def _chat_messages(history, message, token_budget=None, context_size=None):
+    """Build a rich, compact prompt while retaining multi-turn conversational context.
+
+    Scales dynamically with the active context window so small models retain 10+
+    conversational turns without dropping topics, while preventing token explosion.
+    """
+    settings = load_config().get("ai", {})
+    if token_budget:
+        budget = max(200, int(token_budget))
+    else:
+        ctx = int(context_size or settings.get("context_size", 2048))
+        budget = min(max(500, ctx - 1470), 2000)
+
+    usable = [item for item in history if item.get("role") in {"user", "assistant"}
+              and isinstance(item.get("content"), str) and item["content"].strip()]
+    selected, used = [], 0
+    for item in reversed(usable):
+        cost = _estimated_tokens(item["content"])
+        if selected and used + cost > budget:
+            if used + 60 <= budget and item["role"] == "assistant" and len(item["content"]) > 160:
+                shortened = item["content"][:150].rsplit(" ", 1)[0] + "…"
+                selected.append({"role": item["role"], "content": shortened})
+                used += _estimated_tokens(shortened)
+            break
+        selected.append({"role": item["role"], "content": item["content"]})
+        used += cost
+    selected.reverse()
+    return [{"role": "system", "content": load_ai_identity()}, *selected,
+            {"role": "user", "content": message.strip()}]
+
+
+def prompt_profile(history, message, context_size=None):
+    """Expose prompt composition safely for diagnostics and regression tests."""
+    configured = int(context_size or load_config().get("ai", {}).get("context_size", 2048))
+    messages = _chat_messages(history, message, context_size=configured)
+    estimated = sum(_estimated_tokens(item["content"]) for item in messages)
+    required = estimated + 512
+    active = 4096 if required > configured else configured
+    return {"messages": messages, "estimated_prompt_tokens": estimated,
+            "history_messages": max(0, len(messages) - 2),
+            "context_size": active, "configured_context_size": configured}
+
+
+def _validate_chat_request(model, history, message):
+    available, models, reason = ollama_status()
+    if not available:
+        raise RuntimeError(reason)
+    installed = {item["name"] for item in models}
+    if not installed:
+        raise RuntimeError(reason)
+    if model not in installed:
+        raise RuntimeError("Het gekozen Ollama-model is niet lokaal geïnstalleerd. Vernieuw de modellenlijst.")
+    text = message.strip()
+    if not text:
+        raise ValueError("Typ eerst een bericht.")
+    return text
+
+
+def _ollama_payload(model, history, message, stream, generation_options=None):
+    # Balanced values help small local chat models remain natural without
+    # making answers erratic. They are model options, not claimed capabilities.
+    mode = generation_options or {}
+    profile = prompt_profile(history, message, context_size=mode.get("context_size"))
+    settings = load_config().get("ai", {})
+    options = {"temperature": mode.get("temperature", 0.65), "top_p": mode.get("top_p", 0.9),
+               "top_k": mode.get("top_k", 40), "repeat_penalty": mode.get("repeat_penalty", 1.08),
+               "num_ctx": profile["context_size"]}
+    return json.dumps({"model": model, "messages": profile["messages"], "stream": stream,
+                       "keep_alive": mode.get("keep_alive", settings.get("keep_alive", "5m")),
+                       "options": options}).encode("utf-8"), profile
+
+
+def _metrics_from_event(model, profile, event):
+    """Return only timing fields actually reported by Ollama's final event."""
+    def seconds(name):
+        value = event.get(name)
+        return round(value / 1_000_000_000, 3) if isinstance(value, int | float) and value >= 0 else None
+    prompt_tokens = event.get("prompt_eval_count")
+    generated_tokens = event.get("eval_count")
+    prompt_seconds = seconds("prompt_eval_duration")
+    generation_seconds = seconds("eval_duration")
+    total_seconds = seconds("total_duration")
+    metrics = {
+        "model": model, "backend": "Niet gerapporteerd door Ollama API",
+        "context_size": profile["context_size"], "estimated_prompt_tokens": profile["estimated_prompt_tokens"],
+        "history_messages": profile["history_messages"], "prompt_tokens": prompt_tokens,
+        "prompt_seconds": prompt_seconds, "generation_tokens": generated_tokens,
+        "generation_seconds": generation_seconds, "load_seconds": seconds("load_duration"),
+        "total_seconds": total_seconds,
+        "time_to_first_token_seconds": (round((seconds("load_duration") or 0) + (prompt_seconds or 0), 3)
+                                        if prompt_seconds is not None else None),
+    }
+    if generated_tokens and generation_seconds and generation_seconds > 0:
+        metrics["generation_tokens_per_second"] = round(generated_tokens / generation_seconds, 2)
+    return metrics
+
+
+def latest_chat_diagnostics(model=None):
+    with _diagnostics_lock:
+        if model:
+            return dict(_last_diagnostics.get(model, {}))
+        return {key: dict(value) for key, value in _last_diagnostics.items()}
+
+
+def unload_ollama_model(model):
+    """Ask Ollama to release one unused model; no model files are changed."""
+    if not model or model == "Geen model beschikbaar":
+        return False
+    payload = json.dumps({"model": model, "keep_alive": 0}).encode("utf-8")
+    request = Request("http://127.0.0.1:11434/api/generate", data=payload,
+                      headers={"Content-Type": "application/json", "User-Agent": "MarwanaOS-AI-Lab"}, method="POST")
+    try:
+        with urlopen(request, timeout=8):
+            return True
+    except (HTTPError, URLError, OSError):
+        return False
+
+
+def ollama_chat(model, history, message, check_intent=True):
+    """Ask one installed local Ollama model without blocking the UI thread.
+
+    The caller owns threading. The model receives the current identity
+    document and the visible local chat history. It never receives files,
+    shell output, source code or automatic tool access.
+    """
+    if check_intent:
+        from core.intent_recognizer import classify_social_intent
+        social = classify_social_intent(message, history)
+        if social is not None:
+            log("social_intent_responded", intent=social.intent.value, model=model)
+            return social.response
+
+    text = _validate_chat_request(model, history, message)
+    payload, _profile = _ollama_payload(model, history, text, stream=False)
+
+    request = Request(
+        "http://127.0.0.1:11434/api/chat",
+        data=payload,
+        headers={
+            "Content-Type": "application/json",
+            "User-Agent": "MarwanaOS-AI-Lab"
+        },
+        method="POST"
+    )
+
+    try:
+        with urlopen(request, timeout=180) as response:
+            answer = json.loads(response.read().decode("utf-8"))
+
+    except HTTPError as error:
+        raise RuntimeError(
+            f"Ollama kon het bericht niet verwerken ({error.code})."
+        ) from error
+
+    except URLError as error:
+        raise RuntimeError(
+            "De verbinding met Ollama is tijdens het antwoord verbroken."
+        ) from error
+
+    except OSError as error:
+        raise RuntimeError(f"Ollama-fout: {error}") from error
+
+    content = (answer.get("message") or {}).get("content", "").strip()
+
+    if not content:
+        raise RuntimeError("Ollama gaf geen tekstueel antwoord terug.")
+
+    try:
+        from core.math_verifier import verify_math_response, VerificationStatus
+        math_result = verify_math_response(text, content)
+        if math_result:
+            if math_result.status == VerificationStatus.INCORRECT:
+                content += (
+                    f"\n\n---\n> **Math Verifier (Correctie):** "
+                    f"Onafhankelijke controle toont een afwijking. "
+                    f"Verwacht: **{math_result.expected}** (gevonden: {math_result.found}). "
+                    f"{math_result.details}"
+                )
+            elif math_result.status == VerificationStatus.VERIFIED:
+                content += (
+                    f"\n\n---\n> **Math Verifier:** ✓ "
+                    f"Onafhankelijk gecontroleerd ({math_result.topic}: {math_result.expected})."
+                )
+    except Exception:
+        pass
+
+    log(
+        "chat_response_received",
+        model=model,
+        characters=len(content)
+    )
+
+    return content
+
+
+def ollama_chat_stream(model, history, message, cancel_event=None, diagnostics=None, generation_options=None, check_intent=True):
+    """Yield real text fragments from Ollama's streaming chat API.
+
+    Disconnecting the response when ``cancel_event`` is set stops receiving
+    the current generation. The partial response is deliberately not saved by
+    the UI layer.
+    """
+    if check_intent:
+        from core.intent_recognizer import classify_social_intent
+        social = classify_social_intent(message, history)
+        if social is not None:
+            metrics = {
+                "model": "MARWANA AI (Lokaal)",
+                "backend": "Conversation Intelligence (geen model)",
+                "context_size": 0,
+                "estimated_prompt_tokens": 0,
+                "history_messages": 0,
+                "prompt_tokens": 0,
+                "prompt_seconds": 0.0,
+                "generation_tokens": len(social.response.split()),
+                "generation_seconds": 0.001,
+                "load_seconds": 0.0,
+                "total_seconds": 0.001,
+                "time_to_first_token_seconds": 0.001,
+                "generation_tokens_per_second": "onmiddellijk",
+            }
+            with _diagnostics_lock:
+                _last_diagnostics[model] = metrics
+            if diagnostics is not None:
+                diagnostics.clear()
+                diagnostics.update(metrics)
+            log("social_intent_stream_completed", intent=social.intent.value, model=model)
+            yield social.response
+            return
+
+    text = _validate_chat_request(model, history, message)
+    payload, profile = _ollama_payload(model, history, text, stream=True, generation_options=generation_options)
+    request = Request("http://127.0.0.1:11434/api/chat", data=payload,
+                      headers={"Content-Type": "application/json", "User-Agent": "MarwanaOS-AI-Lab"}, method="POST")
+    accumulated = []
+    try:
+        with urlopen(request, timeout=180) as response:
+            for raw_line in response:
+                if cancel_event and cancel_event.is_set():
+                    response.close()
+                    return
+                if not raw_line.strip():
+                    continue
+                try:
+                    event = json.loads(raw_line.decode("utf-8"))
+                except (UnicodeError, json.JSONDecodeError) as error:
+                    raise RuntimeError("Ongeldig streamingantwoord van Ollama.") from error
+                fragment = (event.get("message") or {}).get("content", "")
+                if fragment:
+                    accumulated.append(fragment)
+                    yield fragment
+                if event.get("done"):
+                    metrics = _metrics_from_event(model, profile, event)
+                    full_answer = "".join(accumulated)
+                    try:
+                        from core.math_verifier import verify_math_response, VerificationStatus
+                        math_result = verify_math_response(text, full_answer)
+                        if math_result:
+                            metrics["math_verifier"] = math_result.to_diagnostics_string()
+                            metrics["math_verifier_status"] = math_result.status.value
+                            if math_result.status == VerificationStatus.INCORRECT:
+                                correction_badge = (
+                                    f"\n\n---\n> **Math Verifier (Correctie):** "
+                                    f"Onafhankelijke controle toont een afwijking. "
+                                    f"Verwacht: **{math_result.expected}** (gevonden: {math_result.found}). "
+                                    f"{math_result.details}"
+                                )
+                                yield correction_badge
+                            elif math_result.status == VerificationStatus.VERIFIED:
+                                badge = (
+                                    f"\n\n---\n> **Math Verifier:** ✓ "
+                                    f"Onafhankelijk gecontroleerd ({math_result.topic}: {math_result.expected})."
+                                )
+                                yield badge
+                    except Exception:
+                        pass
+                    with _diagnostics_lock:
+                        _last_diagnostics[model] = metrics
+                    if diagnostics is not None:
+                        diagnostics.clear()
+                        diagnostics.update(metrics)
+                    log("chat_stream_completed", model=model)
+                    return
+    except HTTPError as error:
+        raise RuntimeError(f"Ollama kon het bericht niet verwerken ({error.code}).") from error
+    except URLError as error:
+        raise RuntimeError("De verbinding met Ollama is tijdens het antwoord verbroken.") from error
+    except OSError as error:
+        if cancel_event and cancel_event.is_set():
+            return
+        raise RuntimeError(f"Ollama-fout: {error}") from error
+
+
+
+def stage_download(identifier, source_url, sha256=None):
+    """Create a manifest only; actual download needs an explicit future action."""
+    entry = next((x for x in catalog() if x.get("identifier") == identifier), None)
+    if not entry or not entry.get("approved"):
+        raise PermissionError("Deze kandidaat is niet door de gebruiker goedgekeurd.")
+    manifest = {"identifier": identifier, "url": source_url, "sha256": sha256 or "", "state": "awaiting_explicit_download_approval"}
+    path = DOWNLOAD_DIR / (hashlib.sha256(identifier.encode()).hexdigest() + ".json")
+    _write(path, manifest); log("download_staged", identifier=identifier); return path
+
+
+def record_evaluation(result):
+    """Store externally measured results; this function cannot run a model."""
+    required = {"candidate", "correctness", "error_rate", "latency_ms", "memory_mb", "hardware_compatible"}
+    missing = required - set(result)
+    if missing: raise ValueError("Ontbrekende evaluatievelden: " + ", ".join(sorted(missing)))
+    entries = _read(RESULT_FILE, []); entries.append({"at": datetime.now(timezone.utc).isoformat(), **result}); _write(RESULT_FILE, entries); log("evaluation_recorded", candidate=result["candidate"])
+
+
+def evaluation_results(): return _read(RESULT_FILE, [])

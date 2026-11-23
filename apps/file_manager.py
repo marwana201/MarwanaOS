@@ -1,4 +1,5 @@
 import os
+import subprocess
 import customtkinter as ctk
 
 from core.window_manager import (
@@ -56,16 +57,17 @@ def open_files(app):
 
     try:
 
-        for file in os.listdir(
-            os.path.expanduser("~")
-        ):
+        home = os.path.expanduser("~")
+        for file in sorted(os.listdir(home), key=str.casefold):
+            path = os.path.join(home, file)
 
             button = ctk.CTkButton(
                 frame,
                 text=f"📄  {file}",
                 anchor="w",
                 fg_color="#111111",
-                hover_color="#1D1D1D"
+                hover_color="#1D1D1D",
+                command=lambda selected=path: open_in_explorer(selected)
             )
 
             button.pack(
@@ -80,3 +82,14 @@ def open_files(app):
             text=f"ERROR: {error}",
             text_color="#FF5555"
         ).pack()
+
+
+def open_in_explorer(path):
+    """Use the native Windows handler; this is more capable than a file clone."""
+    try:
+        if os.name == "nt":
+            os.startfile(path)  # noqa: S606 - intended native shell integration
+        else:
+            subprocess.Popen(["xdg-open", path])
+    except OSError as error:
+        print(f"[MarwanaOS] Could not open {path}: {error}")

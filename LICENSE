@@ -1,0 +1,124 @@
+MarwanaOS Proprietary Software License
+Version 1.0 — November 2026
+
+Copyright (c) 2026 Marwana. All rights reserved.
+
+
+1. DEFINITIONS
+
+"Software" refers to the MarwanaOS application, including all source code,
+compiled binaries, assets, documentation, and associated files distributed
+as part of the MarwanaOS project.
+
+"User" refers to any individual who downloads, installs, or uses the Software.
+
+"Author" refers to the copyright holder of the Software.
+
+"User Content" refers to any documents, lesson plans, teaching materials,
+whiteboard drawings, notes, or other content created by the User using the
+Software.
+
+
+2. GRANT OF LICENSE
+
+Subject to the terms of this License, the Author grants each User a limited,
+non-exclusive, non-transferable, revocable license to:
+
+  a. Download authorized releases of the Software from official distribution
+     channels designated by the Author.
+
+  b. Install and run the Software on devices owned or controlled by the User
+     for personal and professional use, including but not limited to educational
+     and classroom purposes.
+
+This license does not transfer any ownership rights in the Software to the User.
+
+
+3. RESTRICTIONS
+
+Users may NOT, without prior written permission from the Author:
+
+  a. Copy, redistribute, or republish the Software or any part thereof.
+
+  b. Modify, adapt, translate, or create derivative works based on the Software.
+
+  c. Sublicense, rent, lease, lend, or sell the Software.
+
+  d. Reverse-engineer, decompile, disassemble, or otherwise attempt to discover
+     the source code of compiled releases, except to the extent that such activity
+     is expressly permitted by applicable law.
+
+  e. Remove, alter, or obscure any proprietary notices, labels, or marks on the
+     Software.
+
+  f. Use the Software for the purpose of building a competing product or service.
+
+
+4. USER CONTENT OWNERSHIP
+
+The User retains full ownership of all User Content created using the Software.
+This License does not grant the Author any rights to User Content. The User may
+freely use, share, modify, publish, and distribute their own User Content without
+restriction from this License.
+
+
+5. UPDATES
+
+The Software may include an automatic update mechanism that checks for newer
+versions. Update checks are performed over HTTPS from official distribution
+channels. The User may disable automatic update checks in the Software settings.
+Installing updates is voluntary.
+
+
+6. DATA AND PRIVACY
+
+The Software stores user preferences and application data exclusively on the
+local device. The Software does not transmit personal data, usage telemetry,
+or User Content to external servers. Network access is limited to checking for
+updates from official GitHub releases.
+
+
+7. NO WARRANTY
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. THE AUTHOR DOES NOT WARRANT THAT
+THE SOFTWARE WILL BE ERROR-FREE, UNINTERRUPTED, OR FREE OF HARMFUL COMPONENTS.
+
+
+8. LIMITATION OF LIABILITY
+
+IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING BUT NOT LIMITED TO LOSS
+OF DATA, LOSS OF PROFITS, OR BUSINESS INTERRUPTION) ARISING OUT OF OR IN
+CONNECTION WITH THE USE OR INABILITY TO USE THE SOFTWARE, EVEN IF THE AUTHOR HAS
+BEEN ADVISED OF THE POSSIBILITY OF SUCH DAMAGES.
+
+
+9. TERMINATION
+
+This License is effective until terminated. The Author may terminate this License
+at any time if the User fails to comply with its terms. Upon termination, the User
+must cease all use of the Software and destroy all copies in their possession.
+
+
+10. GOVERNING LAW
+
+This License shall be governed by and construed in accordance with applicable law.
+Any disputes arising under this License shall be resolved in the jurisdiction of
+the Author's principal place of residence.
+
+
+11. LEGAL REVIEW DISCLAIMER
+
+This license has NOT been reviewed by a legal professional. It is provided as a
+good-faith statement of terms. Users and contributors with legal concerns are
+encouraged to seek independent legal advice.
+
+
+12. CONTACT
+
+For permissions, questions, or licensing inquiries, contact the Author through
+the official MarwanaOS GitHub repository:
+
+  https://github.com/marwana20/MarwanaOS

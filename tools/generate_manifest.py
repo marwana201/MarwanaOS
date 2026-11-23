@@ -11,13 +11,33 @@ MANIFEST_FILE = PROJECT_ROOT / "manifest.json"
 EXCLUDED_DIRS = {
     ".git",
     "__pycache__",
-    "tools"
+    "tools",
+    ".venv",
+    "venv",
+    "node_modules",
+    "security",
+    "logs",
+    "backups",
 }
+
+# Any directory whose name starts with "build" or "dist" is generated output.
+EXCLUDED_DIR_PREFIXES = ("build", "dist")
 
 
 EXCLUDED_FILES = {
-    "manifest.json"
+    "manifest.json",
+    "Backmainup.py",
+    "main - backup.py",
 }
+
+EXCLUDED_FILE_SUFFIXES = (
+    ".bak",
+    ".mbak",
+    ".key",
+    ".pem",
+    ".token",
+    ".tmp",
+)
 
 
 def calculate_sha256(file_path):
@@ -69,14 +89,20 @@ def generate_manifest():
         )
 
 
+        relative_parts = relative_path.parts
+
         if any(
             part in EXCLUDED_DIRS
-            for part in relative_path.parts
+            or part.startswith(EXCLUDED_DIR_PREFIXES)
+            for part in relative_parts
         ):
             continue
 
 
         if relative_path.name in EXCLUDED_FILES:
+            continue
+
+        if relative_path.name.endswith(EXCLUDED_FILE_SUFFIXES):
             continue
 
 

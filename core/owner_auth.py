@@ -1,0 +1,360 @@
+"""Central Owner Authentication and Session Management for MarwanaOS.
+Provides strict owner authentication, authorization lock, and anti-tamper tracking:
+- Explicit single-owner provisioning model requiring an out-of-band Master Provisioning Token
+- Persistent tamper-resistant registration state (lock token) preventing unauthenticated re-registration
+- Memory-hard password verification using standard library hashlib.scrypt
+- Token-based time-limited sessions with revocation
+- Audit logging of all access and management attempts
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timedelta
+import hashlib
+import hmac
+import json
+import os
+from pathlib import Path
+import secrets
+import threading
+from typing import Any
+
+from core.config import APP_DATA_DIR
+from core.logger import get_logger
+from core.storage import atomic_write, read_json
+
+logger = get_logger("OwnerAuth")
+
+SECURITY_DIR = APP_DATA_DIR / "security"
+OWNER_DATA_FILE = SECURITY_DIR / "owner_registry.json"
+OWNER_LOCK_FILE = SECURITY_DIR / "owner_lock.json"
+PROVISIONING_TOKEN_FILE = SECURITY_DIR / "provisioning.token"
+AUDIT_LOG_FILE = SECURITY_DIR / "owner_audit.json"
+
+SESSION_DURATION_HOURS = 2
+
+
+@dataclass
+class OwnerProfile:
+    owner_id: str
+    owner_handle: str
+    password_hash: str
+    salt: str
+    registered_at: str
+    is_provisioned: bool = True
+    public_signing_key: str = ""
+
+
+@dataclass
+class OwnerSession:
+    token: str
+    owner_id: str
+    created_at: str
+    expires_at: str
+    revoked: bool = False
+
+    def is_valid(self) -> bool:
+        if self.revoked:
+            return False
+        try:
+            return datetime.now() < datetime.fromisoformat(self.expires_at)
+        except Exception:
+            return False
+
+
+class OwnerAuthService:
+    """Manages secure authentication, session verification and audit tracking for the owner."""
+
+    _instance: OwnerAuthService | None = None
+    _lock = threading.RLock()
+
+    def __new__(cls) -> OwnerAuthService:
+        with cls._lock:
+            if cls._instance is None:
+                cls._instance = super().__new__(cls)
+                cls._instance._initialized = False
+            return cls._instance
+
+    def __init__(self) -> None:
+        if getattr(self, "_initialized", False):
+            return
+        self._initialized = True
+        self._lock = threading.RLock()
+        self._active_sessions: dict[str, OwnerSession] = {}
+        self._failed_attempts = 0
+        self._lockout_until: datetime | None = None
+        self._ensure_storage()
+
+    def _ensure_storage(self) -> None:
+        SECURITY_DIR.mkdir(parents=True, exist_ok=True)
+
+    def is_provisioned(self) -> bool:
+        """Return True if an official owner profile has already been provisioned."""
+        with self._lock:
+            data = read_json(OWNER_DATA_FILE, default=None)
+            return isinstance(data, dict) and bool(data.get("is_provisioned"))
+
+    def is_lock_active(self) -> bool:
+        """Return True if the immutable registration lock is active."""
+        with self._lock:
+            data = read_json(OWNER_LOCK_FILE, default=None)
+            return isinstance(data, dict) and bool(data.get("lock_active"))
+
+    def is_tampered(self) -> bool:
+        """Detect if owner_registry.json was deleted or corrupted while lock is active."""
+        with self._lock:
+            if self.is_lock_active():
+                # Lock is active: owner_registry.json MUST exist, be valid JSON, and have matching owner_id
+                data = read_json(OWNER_DATA_FILE, default=None)
+                lock = read_json(OWNER_LOCK_FILE, default={})
+                if not isinstance(data, dict) or not data.get("is_provisioned"):
+                    return True
+                if data.get("owner_id") != lock.get("owner_id"):
+                    return True
+            return False
+
+    def get_owner_handle(self) -> str | None:
+        """Return the handle of the provisioned owner, or None."""
+        with self._lock:
+            data = read_json(OWNER_DATA_FILE, default=None)
+            if isinstance(data, dict):
+                return data.get("owner_handle")
+            return None
+
+    def has_provisioning_token(self) -> bool:
+        """Return True if an authorized provisioning token file exists."""
+        with self._lock:
+            return PROVISIONING_TOKEN_FILE.is_file() and PROVISIONING_TOKEN_FILE.stat().st_size > 0
+
+    def generate_provisioning_token(self) -> str:
+        """Generate a one-time provisioning token via explicit local admin invocation."""
+        with self._lock:
+            if self.is_provisioned() or self.is_lock_active():
+                raise RuntimeError("Cannot generate token: Owner is already provisioned or locked.")
+            token = secrets.token_hex(24)
+            data = {
+                "token_hash": hashlib.sha256(token.encode("utf-8")).hexdigest(),
+                "created_at": datetime.now().isoformat(),
+            }
+            atomic_write(PROVISIONING_TOKEN_FILE, json.dumps(data, indent=2))
+            self._record_audit("PROVISIONING_TOKEN_GENERATED", "Provisioning authorization token generated.", True)
+            return token
+
+    def verify_provisioning_token(self, candidate_token: str) -> bool:
+        """Verify the candidate provisioning token against the stored hash."""
+        with self._lock:
+            if not self.has_provisioning_token():
+                return False
+            data = read_json(PROVISIONING_TOKEN_FILE, default={})
+            stored_hash = data.get("token_hash", "")
+            cand_hash = hashlib.sha256(candidate_token.strip().encode("utf-8")).hexdigest()
+            return hmac.compare_digest(cand_hash, stored_hash)
+
+    def provision_owner(
+        self,
+        owner_handle: str,
+        secret: str,
+        provisioning_token: str,
+    ) -> tuple[bool, str]:
+        """Securely provision the first official owner.
+        Requires valid out-of-band provisioning authorization token.
+        Cannot be re-run once provisioned or if lock is active.
+        """
+        with self._lock:
+            if self.is_tampered():
+                self._record_audit("PROVISION_TAMPER_DETECTED", "Tampering detected: Lock active but registry altered", False)
+                return False, "Security Lock Active: Owner registration has been tampered with or locked."
+
+            if self.is_provisioned() or self.is_lock_active():
+                self._record_audit("PROVISION_FAILED", "Owner already provisioned or locked", False)
+                return False, "Owner profile has already been provisioned."
+
+            # Verify provisioning authorization token
+            if not self.has_provisioning_token():
+                self._record_audit("PROVISION_NO_TOKEN", "Provisioning attempted without authorization token", False)
+                return False, "Registration not authorized: No provisioning token found. Generate via management CLI."
+
+            if not self.verify_provisioning_token(provisioning_token):
+                self._record_audit("PROVISION_INVALID_TOKEN", "Invalid provisioning token presented", False)
+                return False, "Invalid provisioning authorization token."
+
+            handle = str(owner_handle).strip()
+            if len(handle) < 3:
+                return False, "Owner handle must be at least 3 characters."
+            if len(secret) < 10:
+                return False, "Master Passphrase must be at least 10 characters."
+
+            # Generate random salt
+            salt = secrets.token_hex(32)
+            # scrypt memory-hard key derivation (N=16384, r=8, p=1)
+            derived = hashlib.scrypt(
+                secret.encode("utf-8"),
+                salt=salt.encode("utf-8"),
+                n=16384,
+                r=8,
+                p=1,
+                maxmem=32 * 1024 * 1024,
+            ).hex()
+
+            owner_id = secrets.token_hex(16)
+            profile = OwnerProfile(
+                owner_id=owner_id,
+                owner_handle=handle,
+                password_hash=derived,
+                salt=salt,
+                registered_at=datetime.now().isoformat(),
+                is_provisioned=True,
+            )
+
+            # Write primary registry
+            atomic_write(OWNER_DATA_FILE, json.dumps(asdict(profile), indent=2))
+
+            # Write separate immutable lock record
+            lock_data = {
+                "lock_active": True,
+                "owner_id": owner_id,
+                "owner_handle": handle,
+                "locked_at": datetime.now().isoformat(),
+            }
+            atomic_write(OWNER_LOCK_FILE, json.dumps(lock_data, indent=2))
+
+            # Consume / destroy one-time provisioning token
+            try:
+                PROVISIONING_TOKEN_FILE.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+            self._record_audit("OWNER_PROVISIONED", f"Owner '{handle}' successfully provisioned and locked.", True)
+            logger.info("Owner profile provisioned successfully for '%s'.", handle)
+            return True, "Owner profile provisioned successfully."
+
+    def authenticate(self, handle: str, secret: str) -> tuple[OwnerSession | None, str]:
+        """Authenticate the owner and issue a time-limited session token.
+        Enforces lockout on brute-force attempts.
+        """
+        with self._lock:
+            now = datetime.now()
+            if self._lockout_until and now < self._lockout_until:
+                diff = int((self._lockout_until - now).total_seconds())
+                self._record_audit("AUTH_LOCKOUT", f"Attempt during lockout ({diff}s remaining)", False)
+                return None, f"Too many failed attempts. Try again in {diff} seconds."
+
+            if self.is_tampered():
+                self._record_audit("AUTH_TAMPER", "Tampering detected during authentication", False)
+                return None, "Security Error: Authentication files tampered or damaged."
+
+            data = read_json(OWNER_DATA_FILE, default=None)
+            if not isinstance(data, dict) or not data.get("is_provisioned"):
+                self._record_audit("AUTH_NO_PROFILE", "Authentication attempted without provisioned owner", False)
+                return None, "No owner profile provisioned."
+
+            stored_handle = data.get("owner_handle", "")
+            if not hmac.compare_digest(handle.strip().lower(), stored_handle.lower()):
+                self._handle_failed_attempt()
+                self._record_audit("AUTH_HANDLE_MISMATCH", f"Invalid handle attempt: {handle}", False)
+                return None, "Invalid owner handle or secret."
+
+            salt = data.get("salt", "")
+            stored_hash = data.get("password_hash", "")
+            candidate_hash = hashlib.scrypt(
+                secret.encode("utf-8"),
+                salt=salt.encode("utf-8"),
+                n=16384,
+                r=8,
+                p=1,
+                maxmem=32 * 1024 * 1024,
+            ).hex()
+
+            if not hmac.compare_digest(candidate_hash, stored_hash):
+                self._handle_failed_attempt()
+                self._record_audit("AUTH_INVALID_SECRET", f"Invalid secret for {handle}", False)
+                return None, "Invalid owner handle or secret."
+
+            # Successful authentication
+            self._failed_attempts = 0
+            self._lockout_until = None
+
+            # Auto-sync missing owner_lock.json for existing authenticated owner
+            owner_id = data.get("owner_id", "owner")
+            if not self.is_lock_active():
+                lock_data = {
+                    "lock_active": True,
+                    "owner_id": owner_id,
+                    "owner_handle": handle,
+                    "locked_at": now.isoformat(),
+                    "lock_migrated_at": now.isoformat(),
+                }
+                atomic_write(OWNER_LOCK_FILE, json.dumps(lock_data, indent=2))
+                self._record_audit("OWNER_LOCK_MIGRATED", f"Owner lock auto-synchronized for existing owner '{handle}'.", True)
+                logger.info("Owner lock migrated and synchronized for '%s'.", handle)
+
+            token = secrets.token_urlsafe(48)
+            expires_at = (now + timedelta(hours=SESSION_DURATION_HOURS)).isoformat()
+            session = OwnerSession(
+                token=token,
+                owner_id=owner_id,
+                created_at=now.isoformat(),
+                expires_at=expires_at,
+                revoked=False,
+            )
+            self._active_sessions[token] = session
+            self._record_audit("AUTH_SUCCESS", f"Owner '{handle}' authenticated successfully", True)
+            logger.info("Owner session created successfully for '%s'.", handle)
+            return session, "Authentication successful."
+
+    def verify_session(self, token: str) -> bool:
+        """Verify that a session token is active, valid and not expired/revoked."""
+        with self._lock:
+            session = self._active_sessions.get(token)
+            if session is None or not session.is_valid():
+                return False
+            return True
+
+    def revoke_session(self, token: str) -> bool:
+        """Revoke a currently active session token."""
+        with self._lock:
+            session = self._active_sessions.get(token)
+            if session:
+                session.revoked = True
+                self._record_audit("SESSION_REVOKED", f"Session token revoked for {session.owner_id}", True)
+                return True
+            return False
+
+    def _handle_failed_attempt(self) -> None:
+        self._failed_attempts += 1
+        if self._failed_attempts >= 5:
+            self._lockout_until = datetime.now() + timedelta(minutes=5)
+            logger.warning("Owner authentication rate limit reached: locked out for 5 minutes.")
+
+    def _record_audit(self, action: str, details: str, success: bool) -> None:
+        """Append an immutable audit entry."""
+        try:
+            entry = {
+                "timestamp": datetime.now().isoformat(),
+                "action": action,
+                "details": details,
+                "success": success,
+            }
+            log = read_json(AUDIT_LOG_FILE, default=[])
+            if not isinstance(log, list):
+                log = []
+            log.append(entry)
+            # Retain last 200 security audit events
+            if len(log) > 200:
+                log = log[-200:]
+            atomic_write(AUDIT_LOG_FILE, json.dumps(log, indent=2))
+        except Exception as err:
+            logger.error("Failed to write security audit log: %s", err)
+
+    def get_audit_log(self, token: str) -> list[dict[str, Any]] | None:
+        """Return the security audit entries if caller holds a valid session token."""
+        if not self.verify_session(token):
+            return None
+        with self._lock:
+            log = read_json(AUDIT_LOG_FILE, default=[])
+            return list(reversed(log)) if isinstance(log, list) else []
+
+
+# Global Singleton
+owner_auth_service = OwnerAuthService()

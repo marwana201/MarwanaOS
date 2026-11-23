@@ -1,0 +1,64 @@
+# Changelog
+
+All notable changes to MarwanaOS are documented in this file.
+
+This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+---
+
+## [1.0.0-beta.1] — 2026-11-23
+
+### First Public Beta Release
+
+This is the first publicly available release of MarwanaOS, a desktop
+environment for mathematics teachers on Windows.
+
+### Added
+
+- **Desktop Shell** — Full desktop environment with taskbar, start menu,
+  window management, and command palette.
+- **Signature Boot 2.2** — Branded multimedia boot sequence with video and
+  audio.
+- **Interactive Whiteboard V2** — Infinite canvas with drawing tools, shapes,
+  color picker, stroke control, zoom, pan, and undo/redo history.
+- **Math Studio** — Dedicated mathematical workspace.
+- **Math Toolbox** — Quick-access math tools and converters.
+- **Lesson Planner** — Lesson planning and organization.
+- **Teaching Library** — Teaching resource management.
+- **Classroom Timer** — Visual countdown and interval timer.
+- **Classroom Mode** — Distraction-free presentation mode.
+- **Notes** — Local note-taking application.
+- **Calendar** — Schedule and event management.
+- **Calculator** — Desktop calculator.
+- **File Manager** — Local file browsing.
+- **Settings** — Appearance themes, language selection (English/Dutch),
+  notification preferences, and update management.
+- **Notification System** — Toast notifications, notification center, and
+  notification history with Event Bus integration.
+- **Automatic Update Checker** — Background HTTPS update checks with desktop
+  notifications.
+- **Owner Console** — Secure administrative interface with provisioning-token
+  registration, scrypt-hashed authentication, session management, rate
+  limiting, and anti-tamper detection.
+- **Broadcast System** — Owner-to-installation notification broadcasts.
+- **Event Bus** — Central publish-subscribe event system for all application
+  and system events.
+- **Window Manager** — Application window lifecycle, focus management, and
+  Z-order control.
+- **Internationalization** — English and Dutch language support.
+- **Portable Deployment** — Single-folder Windows x64 distribution via
+  PyInstaller. No Python installation required.
+- **Data Isolation** — All user data stored in `%LOCALAPPDATA%\MarwanaOS`.
+- **Ed25519 Release Signing** — Cryptographic release manifest verification
+  infrastructure.
+
+### Known Limitations
+
+- This is a beta release. Stability and completeness are not guaranteed.
+- Native ARM64 builds are not available. ARM64 devices use Windows x64
+  emulation.
+- Ed25519 release signing is implemented but the first beta manifest is not
+  yet signed (signing key generation is a manual offline process).
+- The AI-powered features (Marwana AI, Marwana Chat) require a local Ollama
+  installation and are optional.
+- MarwanaCraft is an experimental recreational feature.
