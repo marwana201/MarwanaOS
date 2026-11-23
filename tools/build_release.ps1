@@ -18,4 +18,7 @@ if (-not (Test-Path ".venv\Scripts\python.exe")) {
 # The updater exe shares the main bundle's _internal directory.
 Copy-Item ".\dist\MarwanaOS-Updater\MarwanaOS-Updater.exe" ".\dist\MarwanaOS\MarwanaOS-Updater.exe" -Force
 
+# Ship user-facing documentation next to the executable (not bundled by the spec).
+Copy-Item ".\LICENSE", ".\INSTALL.md", ".\RELEASE_NOTES.md" ".\dist\MarwanaOS\" -Force
+
 Write-Host "Release created: $((Resolve-Path '.\dist\MarwanaOS').Path)"
