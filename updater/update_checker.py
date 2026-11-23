@@ -33,6 +33,7 @@ class UpdateResult:
     reason: str
     asset: ReleaseAsset | None = None
     version: str | None = None
+    release_notes: str = ""
 
 
 class UpdateChecker:
@@ -50,9 +51,10 @@ class UpdateChecker:
             return UpdateResult(False, "Unsupported processor architecture.")
         if manifest.minimum_version and newer_than(manifest.minimum_version, self.current_version):
             return UpdateResult(False, "Current installation is too old for this update path.")
+        notes = manifest.release_notes
         if not newer_than(manifest.version, self.current_version):
-            return UpdateResult(False, "MarwanaOS is up to date.", version=manifest.version)
+            return UpdateResult(False, "MarwanaOS is up to date.", version=manifest.version, release_notes=notes)
         asset = manifest.asset_for(self.architecture)
         if asset is None:
-            return UpdateResult(False, "No update asset exists for this architecture.", version=manifest.version)
-        return UpdateResult(True, "Verified update metadata is available.", asset, manifest.version)
+            return UpdateResult(False, "No update asset exists for this architecture.", version=manifest.version, release_notes=notes)
+        return UpdateResult(True, "Verified update metadata is available.", asset, manifest.version, notes)

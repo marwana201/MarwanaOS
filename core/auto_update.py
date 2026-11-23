@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import threading
+from pathlib import Path
 from typing import Any, Callable
 
 from core.event_bus import event_bus
@@ -185,7 +186,7 @@ class AutoUpdateService:
             current_version=current_ver,
             latest_version=result.version,
             is_available=True,
-            release_notes=(
+            release_notes=result.release_notes or (
                 f"MarwanaOS v{result.version} is now available "
                 f"({result.asset.filename if result.asset else 'signed release'})."
             ),
@@ -227,6 +228,80 @@ class AutoUpdateService:
             )
 
         return status
+
+    # ------------------------------------------------------------------
+    # Update installation hand-off to the standalone updater process
+    # ------------------------------------------------------------------
+    def install_update(self) -> bool:
+        """Launch MarwanaOS-Updater.exe for the last verified update.
+
+        The updater re-fetches and re-verifies the signed manifest itself;
+        this method only passes pointers.  Returns True when the updater
+        process was started — the caller must then exit the application.
+        """
+        import os
+        import subprocess
+        import sys
+
+        status = self.get_last_status()
+        if status is None or not status.is_available or not status.latest_version:
+            logger.warning("install_update called without a verified available update.")
+            return False
+
+        project_root = Path(__file__).resolve().parent.parent
+        if getattr(sys, "frozen", False):
+            install_dir = Path(sys.executable).resolve().parent
+            app_dir = install_dir
+        else:
+            install_dir = project_root
+            app_dir = project_root
+
+        updater_exe = app_dir / "MarwanaOS-Updater.exe"
+        args = [
+            "--install-dir", str(install_dir),
+            "--manifest-url", DEFAULT_MANIFEST_URL,
+            "--parent-pid", str(os.getpid()),
+            "--current-version", status.current_version,
+        ]
+
+        try:
+            if updater_exe.is_file():
+                self._launch_elevated_if_needed(updater_exe, args, install_dir)
+            else:
+                # Source-tree fallback for development.
+                subprocess.Popen(
+                    [sys.executable, str(app_dir / "updater_app.py"), *args],
+                    cwd=str(app_dir),
+                )
+            logger.info("Update hand-off to MarwanaOS-Updater started for v%s.", status.latest_version)
+            return True
+        except Exception as err:
+            logger.error("Could not launch updater process: %s", err, exc_info=True)
+            return False
+
+    @staticmethod
+    def _launch_elevated_if_needed(updater_exe: Path, args: list, install_dir: Path) -> None:
+        """Start the updater; elevate only when the install dir needs admin."""
+        import os
+        import subprocess
+        import sys
+
+        needs_admin = "program files" in str(install_dir).lower()
+        if not needs_admin:
+            subprocess.Popen([str(updater_exe), *args], cwd=str(updater_exe.parent))
+            return
+
+        # Elevate via ShellExecute "runas" so UAC prompts once per update.
+        import ctypes
+
+        verb = "runas"
+        params = " ".join(f'"{a}"' if " " in a else a for a in args)
+        result = ctypes.windll.shell32.ShellExecuteW(
+            None, verb, str(updater_exe), params, str(updater_exe.parent), 0
+        )
+        # ShellExecute returns >32 on success.
+        if result <= 32:
+            raise OSError(f"ShellExecute failed with code {result}")
 
 
 # Global Singleton

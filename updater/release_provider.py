@@ -16,8 +16,9 @@ class GitHubReleaseProvider:
     ``manifest_url`` is explicit to avoid inferring trust from release filenames.
     """
 
-    def __init__(self, manifest_url: str, timeout: int = 10):
+    def __init__(self, manifest_url: str, timeout: int = 10, public_key_hex: str | None = None):
         self.manifest_url, self.timeout = manifest_url, timeout
+        self.public_key_hex = public_key_hex
 
     def get_manifest(self) -> ReleaseManifest:
         if not self.manifest_url.startswith("https://"):
@@ -25,6 +26,9 @@ class GitHubReleaseProvider:
         request = Request(self.manifest_url, headers={"User-Agent": "MarwanaOS-Updater/1"})
         try:
             with urlopen(request, timeout=self.timeout) as response:
-                return ReleaseManifest.from_dict(json.loads(response.read().decode("utf-8")))
+                return ReleaseManifest.from_dict(
+                    json.loads(response.read().decode("utf-8")),
+                    public_key_hex=self.public_key_hex,
+                )
         except (OSError, ValueError, json.JSONDecodeError) as error:
             raise ReleaseProviderError(f"Could not retrieve release manifest: {error}") from error

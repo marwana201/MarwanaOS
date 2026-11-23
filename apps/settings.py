@@ -388,11 +388,13 @@ def open_settings(app):
                         text_color="#CC5555"
                     )
                 elif status.is_available:
+                    install_button.configure(state="normal")
                     update_status.configure(
                         text=(
                             f"Current version: {status.current_version}\n"
                             f"Latest version:  {status.latest_version}\n\n"
-                            "UPDATE AVAILABLE — Notification dispatched!"
+                            f"{(status.release_notes or 'UPDATE AVAILABLE')[:400]}\n\n"
+                            "Press INSTALL UPDATE to proceed."
                         ),
                         text_color="#55CC88"
                     )
@@ -425,6 +427,57 @@ def open_settings(app):
         anchor="w",
         padx=30,
         pady=5
+    )
+
+
+    def install_update():
+        from tkinter import messagebox
+        from core.auto_update import auto_update_service
+
+        status = auto_update_service.get_last_status()
+        if status is None or not status.is_available:
+            return
+
+        notes = (status.release_notes or "").strip()
+        prompt = (
+            f"MarwanaOS {status.latest_version} is ready to install.\n\n"
+            f"Current version: {status.current_version}\n"
+        )
+        if notes:
+            prompt += f"\nRelease notes:\n{notes[:800]}\n"
+        prompt += "\nMarwanaOS will close, download and verify the update, then restart.\nContinue?"
+
+        if not messagebox.askyesno("Install Update", prompt, parent=window):
+            return
+
+        install_button.configure(text="STARTING UPDATER...", state="disabled")
+        if auto_update_service.install_update():
+            # Give the updater a moment to start, then exit so it can swap files.
+            app.after(800, app.destroy)
+        else:
+            install_button.configure(text="INSTALL UPDATE", state="normal")
+            update_status.configure(
+                text="Could not start the updater. See logs for details.",
+                text_color="#CC5555"
+            )
+
+
+    install_button = ctk.CTkButton(
+        window,
+        text="INSTALL UPDATE",
+        width=250,
+        height=40,
+        corner_radius=8,
+        fg_color="#1d4ed8",
+        hover_color="#1e40af",
+        state="disabled",
+        command=install_update
+    )
+
+    install_button.pack(
+        anchor="w",
+        padx=30,
+        pady=(0, 5)
     )
 
 

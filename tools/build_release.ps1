@@ -13,5 +13,9 @@ if (-not (Test-Path ".venv\Scripts\python.exe")) {
 & .\.venv\Scripts\python.exe -m pip install --upgrade pip
 & .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 & .\.venv\Scripts\python.exe -m PyInstaller --noconfirm --clean MarwanaOS.spec
+& .\.venv\Scripts\python.exe -m PyInstaller --noconfirm --clean MarwanaOS-Updater.spec
+
+# The updater exe shares the main bundle's _internal directory.
+Copy-Item ".\dist\MarwanaOS-Updater\MarwanaOS-Updater.exe" ".\dist\MarwanaOS\MarwanaOS-Updater.exe" -Force
 
 Write-Host "Release created: $((Resolve-Path '.\dist\MarwanaOS').Path)"
