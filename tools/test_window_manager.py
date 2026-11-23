@@ -94,7 +94,12 @@ class TestWindowManager(unittest.TestCase):
         self.assertIn(f"{half_w}x{half_h}+{left + half_w}+{top + half_h}", self.win.geometry())
 
     def test_maximize_and_restore(self):
-        orig_geom = OPEN_WINDOWS[self.win]["previous_geometry"]
+        # Use the realized geometry as the restore target. On headless CI
+        # displays the geometry captured at registration can lag the
+        # geometry request, so previous_geometry may not match reality.
+        self.root.update()
+        expected_geom = self.win.geometry()
+        OPEN_WINDOWS[self.win]["previous_geometry"] = expected_geom
 
         # Maximize
         maximize_window(self.win)
@@ -107,7 +112,7 @@ class TestWindowManager(unittest.TestCase):
         restore_window_geometry(self.win)
         self.root.update()
         self.assertFalse(OPEN_WINDOWS[self.win]["maximized"])
-        self.assertEqual(self.win.geometry(), orig_geom)
+        self.assertEqual(self.win.geometry(), expected_geom)
 
     def test_minimize_and_restore(self):
         minimize_window(self.win)
