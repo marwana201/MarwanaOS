@@ -119,8 +119,12 @@ class WhiteboardPersistence:
 
         if "pages" in data and isinstance(data["pages"], list):
             for i, p_data in enumerate(data["pages"]):
-                p_name = str(p_data.get("name") or f"Pagina {i + 1}")
-                p_id = str(p_data.get("id") or f"pg_{i + 1}")
+                if not isinstance(p_data, dict):
+                    continue
+                # Preserve all existing keys (incl. v5 'viewport') and normalize known ones
+                modern_page = dict(p_data)
+                modern_page["id"] = str(p_data.get("id") or f"pg_{i + 1}")
+                modern_page["name"] = str(p_data.get("name") or f"Pagina {i + 1}")
 
                 # Modernize background
                 bg_dict = p_data.get("background")
@@ -134,13 +138,11 @@ class WhiteboardPersistence:
                         "fill_color": "#09111D",
                         "subdivisions": 5,
                     }
+                modern_page["background"] = bg_dict
+                modern_page["objects"] = list(p_data.get("objects", []))
+                modern_page.setdefault("viewport", {})
 
-                modern_pages.append({
-                    "id": p_id,
-                    "name": p_name,
-                    "background": bg_dict,
-                    "objects": list(p_data.get("objects", [])),
-                })
+                modern_pages.append(modern_page)
         elif "objects" in data and isinstance(data["objects"], list):
             # Flat v1 document
             modern_pages.append({
@@ -154,6 +156,7 @@ class WhiteboardPersistence:
                     "subdivisions": 5,
                 },
                 "objects": list(data.get("objects", [])),
+                "viewport": {},
             })
 
         modernized = {

@@ -304,6 +304,7 @@ class WhiteboardHistory:
         self.redo_stack: list[Command] = []
         self._step_counter: int = 0
         self._saved_step: int = 0
+        self._mutation_version: int = 0
 
     @property
     def can_undo(self) -> bool:
@@ -322,6 +323,21 @@ class WhiteboardHistory:
         return self.redo_stack[-1].description if self.redo_stack else None
 
     @property
+    def step_count(self) -> int:
+        """Monotonic counter of executed history steps (read-only, for change detection)."""
+        return self._step_counter
+
+    @property
+    def mutation_version(self) -> int:
+        """Monotone mutation counter: increments on EVERY execute/record/undo/redo/clear.
+
+        Unlike ``step_count`` this never decreases and is never reused, so
+        execute→undo→execute always yields distinct values even though the
+        step counter returns to a previously seen number.
+        """
+        return self._mutation_version
+
+    @property
     def is_dirty(self) -> bool:
         """True if the document has unsaved modifications."""
         return self._step_counter != self._saved_step
@@ -336,6 +352,7 @@ class WhiteboardHistory:
         self.undo_stack.append(command)
         self.redo_stack.clear()
         self._step_counter += 1
+        self._mutation_version += 1
 
         # Enforce maximum depth
         if len(self.undo_stack) > self.max_depth:
@@ -346,6 +363,7 @@ class WhiteboardHistory:
         self.undo_stack.append(command)
         self.redo_stack.clear()
         self._step_counter += 1
+        self._mutation_version += 1
         if len(self.undo_stack) > self.max_depth:
             self.undo_stack.pop(0)
 
@@ -357,6 +375,7 @@ class WhiteboardHistory:
         cmd.undo(document)
         self.redo_stack.append(cmd)
         self._step_counter -= 1
+        self._mutation_version += 1
         return cmd
 
     def redo(self, document: WhiteboardDocument) -> Command | None:
@@ -367,6 +386,7 @@ class WhiteboardHistory:
         cmd.redo(document)
         self.undo_stack.append(cmd)
         self._step_counter += 1
+        self._mutation_version += 1
         return cmd
 
     def clear(self) -> None:
@@ -375,3 +395,4 @@ class WhiteboardHistory:
         self.redo_stack.clear()
         self._step_counter = 0
         self._saved_step = 0
+        self._mutation_version += 1

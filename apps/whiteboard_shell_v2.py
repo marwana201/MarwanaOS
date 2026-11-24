@@ -8,6 +8,8 @@ Implements the modern mathematical workspace layout:
 """
 from __future__ import annotations
 import copy
+import hashlib
+import json
 import math
 from pathlib import Path
 import sys
@@ -157,6 +159,18 @@ class ModernWhiteboardApp:
         self.doc = build_initial_notebook()
         self.selection_mgr = SelectionManager()
         self.viewport = ViewportController(zoom=1.0, offset_x=0.0, offset_y=0.0)
+        # Per-page viewport state (Whiteboard 2.0): one ViewportController per page ID,
+        # with serializable snapshots stored on WhiteboardPage.viewport_state.
+        self._viewports: dict[str, ViewportController] = {}
+        self._viewport_page_id: str | None = None
+        self._view_version: int = 0
+        # Autosave / recovery state
+        self._autosave_job: str | None = None
+        self.AUTOSAVE_DELAY_MS: int = 2000
+        self._autosaved_sig: tuple | None = None
+        self._fp_version: int = -1
+        self._fp_hash: str | None = None
+        self._direct_mutation_version: int = 0
         self.history = WhiteboardHistory(max_depth=50)
         self.doc_status = DocumentStatus.NEW
         self.save_path: Path | None = None
@@ -234,8 +248,11 @@ class ModernWhiteboardApp:
             screen_h=self.canvas.winfo_height() or 700,
         )
         self._setup_keybindings()
+        self.root.protocol("WM_DELETE_WINDOW", self._on_window_close)
+        self._sync_viewport()
         self._refresh_page_cards()
         self.redraw()
+        self._check_draft_recovery()
 
     # -------------------------------------------------------------------------
     # Top Bar (Clean & Minimal)
@@ -1346,10 +1363,16 @@ class ModernWhiteboardApp:
             widgets["entry"].insert(0, f"{value:.2f}")
         # Update all function plot objects on active page that use this parameter
         page = self.doc.active_page
+        changed = False
         for obj in page.objects:
             if isinstance(obj, FunctionPlotObject):
                 if param in obj.parameters or param in SafeFunctionParser.extract_parameters(obj.expression):
                     obj.set_parameter(param, value)
+                    changed = True
+        if changed:
+            # Direct document mutation outside WhiteboardHistory: invalidate
+            # the cached content fingerprint so autosave detects the change.
+            self._direct_mutation_version += 1
         self.redraw()
 
     def _toggle_param_animation(self, param: str) -> None:
@@ -1599,9 +1622,253 @@ class ModernWhiteboardApp:
             self._refresh_page_cards()
             self.redraw()
 
+    # -------------------------------------------------------------------------
+    # Per-Page Viewport Management (Whiteboard 2.0)
+    # -------------------------------------------------------------------------
+
+    def _save_viewport_state(self) -> None:
+        """Persist the active viewport snapshot onto its owning page."""
+        if self._viewport_page_id:
+            page = self.doc.get_page(self._viewport_page_id)
+            if page is not None:
+                page.set_viewport_state(self.viewport.to_dict())
+
+    def _activate_viewport(self, page: WhiteboardPage) -> None:
+        """Switch self.viewport to the controller belonging to the given page."""
+        self._save_viewport_state()
+        vp = self._viewports.get(page.id)
+        if vp is None:
+            vp = ViewportController()
+            if page.viewport_state:
+                vp.from_dict(page.viewport_state)
+            else:
+                sw = float(self.canvas.winfo_width() or 1000)
+                sh = float(self.canvas.winfo_height() or 700)
+                vp.reset(target_zoom=1.0, center_wx=300.0, center_wy=250.0,
+                        screen_w=sw, screen_h=sh)
+            self._viewports[page.id] = vp
+        self.viewport = vp
+        self._viewport_page_id = page.id
+        self._view_version += 1
+
+    def _sync_viewport(self) -> None:
+        """Ensure self.viewport belongs to the document's active page.
+
+        Safe to call after any operation that may change the active page
+        (page switch, add/remove/reorder, undo/redo, document load).
+        """
+        page = self.doc.active_page
+        if self._viewport_page_id != page.id or self.viewport is not self._viewports.get(page.id):
+            self._activate_viewport(page)
+
+    # -------------------------------------------------------------------------
+    # Autosave & Recovery (Whiteboard 2.0)
+    # -------------------------------------------------------------------------
+
+    def _content_version(self) -> int:
+        """Monotone content-mutation counter (history + direct page mutations)."""
+        return self.history.mutation_version + self._direct_mutation_version
+
+    def _content_fingerprint(self) -> str:
+        """SHA-256 of the serialized document, cached per content version.
+
+        Recomputed only when the monotone mutation counter changes, so per-frame
+        redraws during pan/zoom do not re-serialize the document. Returns a
+        unique-per-version fallback if serialization fails (never silently clean).
+        """
+        cv = self._content_version()
+        if cv != self._fp_version:
+            self._fp_version = cv
+            try:
+                doc_dict = self.doc.to_dict()
+                # updated_at is bumped by every save; exclude it so identical
+                # content keeps an identical fingerprint across save cycles.
+                meta = doc_dict.get("metadata")
+                if isinstance(meta, dict):
+                    meta["updated_at"] = ""
+                payload = json.dumps(
+                    doc_dict, sort_keys=True,
+                    separators=(",", ":"), ensure_ascii=False)
+                self._fp_hash = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+            except Exception:
+                self._fp_hash = f"fp-error-{cv}"
+        return self._fp_hash or f"fp-error-{cv}"
+
+    def _view_fingerprint(self) -> tuple:
+        """Fingerprint of all pages' persisted viewport states (zoom/offsets)."""
+        return tuple(
+            (p.id,
+             p.viewport_state.get("zoom"),
+             p.viewport_state.get("offset_x"),
+             p.viewport_state.get("offset_y"))
+            for p in self.doc.pages
+        )
+
+    def _autosave_signature(self) -> tuple:
+        """Change signature: (content hash, viewport fingerprint).
+
+        Content hash is cached by the monotone mutation version, so an
+        execute→undo→execute sequence always produces a fresh hash while an
+        undo that restores the exact autosaved content reproduces it.
+        """
+        self._save_viewport_state()
+        return (self._content_fingerprint(), self._view_fingerprint())
+
+    def _autosaved_signature(self) -> tuple | None:
+        return self._autosaved_sig
+
+    def _schedule_autosave(self) -> None:
+        """(Re)schedule a debounced autosave snapshot."""
+        if self._autosave_job is not None:
+            try:
+                self.root.after_cancel(self._autosave_job)
+            except Exception:
+                pass
+        self._autosave_job = self.root.after(self.AUTOSAVE_DELAY_MS, self._perform_autosave)
+
+    def _maybe_schedule_autosave(self) -> None:
+        """Schedule autosave only when persisted state actually changed."""
+        if self._autosave_signature() == self._autosaved_signature():
+            return
+        if self.doc_status == DocumentStatus.SAVED:
+            self.doc_status = DocumentStatus.MODIFIED
+        self._schedule_autosave()
+
+    def _perform_autosave(self) -> None:
+        self._autosave_job = None
+        sig = self._autosave_signature()
+        if sig == self._autosaved_signature():
+            return
+        self._save_viewport_state()
+        path = WhiteboardPersistence.save_autosave(self.doc, self.save_path)
+        if path is not None:
+            self._autosaved_sig = sig
+            if self.doc_status in (DocumentStatus.NEW, DocumentStatus.MODIFIED):
+                self.doc_status = DocumentStatus.AUTOSAVED
+
+    def _mark_autosaved_state(self) -> None:
+        """Record current signature as persisted (after manual save)."""
+        self._autosaved_sig = self._autosave_signature()
+
+    def _cancel_autosave_timer(self) -> None:
+        if self._autosave_job is not None:
+            try:
+                self.root.after_cancel(self._autosave_job)
+            except Exception:
+                pass
+            self._autosave_job = None
+
+    def _on_window_close(self) -> None:
+        self._cancel_autosave_timer()
+        # Flush the final viewport state, then write one last autosave only if
+        # persisted state still differs from the last written snapshot.
+        self._save_viewport_state()
+        if self._autosave_signature() != self._autosaved_signature():
+            self._perform_autosave()
+        self.root.destroy()
+
+    # -------------------------------------------------------------------------
+    # Declined-recovery memory (per autosave file, invalidated on change)
+    # -------------------------------------------------------------------------
+
+    @staticmethod
+    def _decline_marker_path(autosave_path: Path) -> Path:
+        return autosave_path.with_name(autosave_path.name + ".declined")
+
+    def _is_recovery_declined(self, autosave_path: Path) -> bool:
+        """True if the user declined THIS exact autosave revision before.
+
+        The marker stores the file's mtime+size; a changed or new autosave
+        file produces a different signature and is offered again.
+        """
+        try:
+            st = autosave_path.stat()
+            marker = self._decline_marker_path(autosave_path)
+            if not marker.is_file():
+                return False
+            return marker.read_text(encoding="utf-8").strip() == f"{st.st_mtime_ns}:{st.st_size}"
+        except OSError:
+            return False
+
+    def _mark_recovery_declined(self, autosave_path: Path) -> None:
+        try:
+            st = autosave_path.stat()
+            self._decline_marker_path(autosave_path).write_text(
+                f"{st.st_mtime_ns}:{st.st_size}", encoding="utf-8")
+        except OSError:
+            pass
+
+    def _cleanup_decline_markers(self) -> None:
+        """Remove decline markers whose autosave file no longer exists."""
+        autosave_dir = WhiteboardPersistence.get_autosave_dir()
+        try:
+            for marker in autosave_dir.glob("*.autosave.mwb.declined"):
+                if not marker.with_name(marker.name[: -len(".declined")]).exists():
+                    marker.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    def _check_draft_recovery(self) -> None:
+        """Offer recovery of an unsaved draft autosave on application start."""
+        autosave_dir = WhiteboardPersistence.get_autosave_dir()
+        if not autosave_dir.exists():
+            return
+        try:
+            drafts = sorted(
+                autosave_dir.glob("draft_*.autosave.mwb"),
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            )
+        except OSError:
+            return
+        newest = next((p for p in drafts if not self._is_recovery_declined(p)), None)
+        if newest is None:
+            return
+        meta = WhiteboardPersistence.get_document_metadata(newest)
+        title = (meta or {}).get("title") or newest.stem
+        if messagebox.askyesno(
+            "Herstel Concept",
+            f"Er is een niet-opgeslagen concept van '{title}' gevonden.\n\nHerstellen?",
+            parent=self.root,
+        ):
+            doc, _msg = WhiteboardPersistence.load_document(newest)
+            if doc is not None:
+                self._set_document(doc, None)
+        else:
+            self._mark_recovery_declined(newest)
+
+    def _set_document(self, doc: WhiteboardDocument, save_path: Path | None,
+                      modified: bool = False) -> None:
+        """Install a document into the shell: reset history, viewports and autosave state.
+
+        ``modified=True`` marks content restored from a newer autosave that has
+        not yet been written back to ``save_path`` (status MODIFIED, not SAVED).
+        """
+        self._stop_all_param_animations()
+        self.doc = doc
+        self.save_path = save_path
+        self.history.clear()
+        self._viewports.clear()
+        self._viewport_page_id = None
+        self._view_version = 0
+        self._direct_mutation_version = 0
+        self._cancel_autosave_timer()
+        self.selection_mgr.clear()
+        self._sync_viewport()
+        self._mark_autosaved_state()
+        if modified:
+            self.doc_status = DocumentStatus.MODIFIED
+        else:
+            self.doc_status = DocumentStatus.SAVED if save_path else DocumentStatus.NEW
+        self._refresh_page_cards()
+        self._sync_bg_combo()
+        self._refresh_sliders_ui()
+        self.redraw()
+
     def _set_active_page(self, index: int) -> None:
         self._stop_all_param_animations()
         self.doc.set_active_page(index)
+        self._sync_viewport()
         self.selection_mgr.clear()
         self._refresh_page_cards()
         self._sync_bg_combo()
@@ -1615,6 +1882,7 @@ class ModernWhiteboardApp:
         cmd = AddPageCommand(page=new_page, index=len(self.doc.pages), description="Pagina toevoegen")
         self.history.execute(cmd, self.doc)
         self.doc.active_page_index = len(self.doc.pages) - 1
+        self._sync_viewport()
         self._refresh_page_cards()
         self._sync_bg_combo()
         self.redraw()
@@ -1630,18 +1898,24 @@ class ModernWhiteboardApp:
 
     def _duplicate_page(self, page_index: int) -> None:
         self.doc.duplicate_page(page_index)
+        self._direct_mutation_version += 1
+        self._sync_viewport()
         self._refresh_page_cards()
         self.redraw()
 
     def _move_page_up(self, page_index: int) -> None:
         if page_index > 0:
             self.doc.move_page(page_index, page_index - 1)
+            self._direct_mutation_version += 1
+            self._sync_viewport()
             self._refresh_page_cards()
             self.redraw()
 
     def _move_page_down(self, page_index: int) -> None:
         if page_index < len(self.doc.pages) - 1:
             self.doc.move_page(page_index, page_index + 1)
+            self._direct_mutation_version += 1
+            self._sync_viewport()
             self._refresh_page_cards()
             self.redraw()
 
@@ -1652,6 +1926,7 @@ class ModernWhiteboardApp:
         target_page = self.doc.pages[page_index]
         cmd = RemovePageCommand(page=target_page, index=page_index, description=f"Pagina {target_page.name} verwijderen")
         self.history.execute(cmd, self.doc)
+        self._sync_viewport()
         self._refresh_page_cards()
         self._sync_bg_combo()
         self.redraw()
@@ -1677,13 +1952,7 @@ class ModernWhiteboardApp:
         menu.tk_popup(self.root.winfo_pointerx(), self.root.winfo_pointery())
 
     def _on_new(self) -> None:
-        self._stop_all_param_animations()
-        self.doc = build_initial_notebook()
-        self.history.clear()
-        self.save_path = None
-        self._refresh_page_cards()
-        self._refresh_sliders_ui()
-        self.redraw()
+        self._set_document(build_initial_notebook(), None)
 
     def _on_open(self) -> None:
         wb_dir = WhiteboardPersistence.get_whiteboards_dir()
@@ -1691,20 +1960,36 @@ class ModernWhiteboardApp:
                                            filetypes=[("MarwanaOS Whiteboard", "*.mwb"), ("All files", "*.*")])
         if not path:
             return
-        loaded_doc, msg = WhiteboardPersistence.load_document(path)
+        # Recovery check: prefer a newer autosave snapshot over the saved file
+        load_target = path
+        restored_from_autosave = False
+        auto_path, _meta = WhiteboardPersistence.get_recoverable_autosave(source_path=path)
+        if auto_path is not None and not self._is_recovery_declined(auto_path):
+            if messagebox.askyesno(
+                "Herstelbare versie",
+                f"Er is een recentere autosave van '{Path(path).name}' gevonden.\n\nHerstellen?",
+                parent=self.root,
+            ):
+                load_target = str(auto_path)
+                restored_from_autosave = True
+            else:
+                self._mark_recovery_declined(auto_path)
+        loaded_doc, msg = WhiteboardPersistence.load_document(load_target)
         if loaded_doc:
-            self._stop_all_param_animations()
-            self.doc = loaded_doc
-            self.save_path = Path(path)
-            self.history.clear()
-            self._refresh_page_cards()
-            self._sync_bg_combo()
-            self._refresh_sliders_ui()
-            self.redraw()
+            # Restored autosave content differs from the file on disk: keep the
+            # original save_path but mark MODIFIED so Ctrl+S writes it back.
+            self._set_document(loaded_doc, Path(path), modified=restored_from_autosave)
 
     def _on_save(self) -> None:
         if self.save_path:
-            WhiteboardPersistence.save_document(self.doc, self.save_path)
+            self._save_viewport_state()
+            ok, _msg = WhiteboardPersistence.save_document(self.doc, self.save_path)
+            if ok:
+                WhiteboardPersistence.discard_autosave(self.save_path, self.doc.id)
+                self._cleanup_decline_markers()
+                self.doc_status = DocumentStatus.SAVED
+                self.history.mark_saved()
+                self._mark_autosaved_state()
         else:
             self._on_save_as()
 
@@ -1715,16 +2000,25 @@ class ModernWhiteboardApp:
                                              filetypes=[("MarwanaOS Whiteboard", "*.mwb")])
         if path:
             self.save_path = Path(path)
-            WhiteboardPersistence.save_document(self.doc, self.save_path)
+            self._save_viewport_state()
+            ok, _msg = WhiteboardPersistence.save_document(self.doc, self.save_path)
+            if ok:
+                WhiteboardPersistence.discard_autosave(self.save_path, self.doc.id)
+                self._cleanup_decline_markers()
+                self.doc_status = DocumentStatus.SAVED
+                self.history.mark_saved()
+                self._mark_autosaved_state()
 
     def _on_undo(self) -> None:
         self.history.undo(self.doc)
+        self._sync_viewport()
         self._refresh_page_cards()
         self._refresh_sliders_ui()
         self.redraw()
 
     def _on_redo(self) -> None:
         self.history.redo(self.doc)
+        self._sync_viewport()
         self._refresh_page_cards()
         self._refresh_sliders_ui()
         self.redraw()
@@ -1733,6 +2027,7 @@ class ModernWhiteboardApp:
         sw = float(self.canvas.winfo_width() or 1000)
         sh = float(self.canvas.winfo_height() or 700)
         self.viewport.zoom_at(factor, sw / 2.0, sh / 2.0)
+        self._view_version += 1
         self.redraw()
 
     def _on_zoom_fit(self) -> None:
@@ -1740,6 +2035,7 @@ class ModernWhiteboardApp:
         sh = float(self.canvas.winfo_height() or 700)
         bounds = self.doc.active_page.bounds()
         self.viewport.zoom_to_fit(bounds, screen_w=sw, screen_h=sh, padding=50.0)
+        self._view_version += 1
         self.redraw()
 
     def _on_change_background(self, choice: str) -> None:
@@ -1765,6 +2061,7 @@ class ModernWhiteboardApp:
         page = self.doc.active_page
         self.renderer.render_page(page=page, viewport=self.viewport, screen_w=sw, screen_h=sh, selection_mgr=self.selection_mgr)
         self.lbl_zoom.configure(text=f"{int(round(self.viewport.zoom * 100))}%")
+        self._maybe_schedule_autosave()
 
     def _on_mouse_move(self, event: tk.Event) -> None:
         if self.current_tool == "eraser":
@@ -1786,6 +2083,7 @@ class ModernWhiteboardApp:
     def _on_mouse_wheel(self, event: tk.Event) -> None:
         factor = 1.15 if event.delta > 0 else (1.0 / 1.15)
         self.viewport.zoom_at(factor, float(event.x), float(event.y))
+        self._view_version += 1
         self.redraw()
 
     def _on_pan_start(self, event: tk.Event) -> None:
@@ -1796,6 +2094,7 @@ class ModernWhiteboardApp:
             dx = float(event.x) - self._pan_drag_start[0]
             dy = float(event.y) - self._pan_drag_start[1]
             self.viewport.pan(dx, dy)
+            self._view_version += 1
             self._pan_drag_start = (float(event.x), float(event.y))
             self.redraw()
 

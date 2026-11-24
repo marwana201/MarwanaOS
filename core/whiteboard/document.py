@@ -14,7 +14,7 @@ from core.whiteboard.models import (
 )
 
 DOCUMENT_FORMAT = "MarwanaOS Whiteboard"
-CURRENT_FORMAT_VERSION = 4
+CURRENT_FORMAT_VERSION = 5
 
 
 def _now_iso() -> str:
@@ -76,6 +76,7 @@ class WhiteboardPage:
     name: str = "Pagina 1"
     background: PageBackground = field(default_factory=PageBackground)
     objects: list[WhiteboardObject] = field(default_factory=list)
+    viewport_state: dict[str, Any] = field(default_factory=dict)
 
     def add_object(self, obj: WhiteboardObject) -> WhiteboardObject:
         """Add an object and assign it the highest z_index."""
@@ -153,12 +154,20 @@ class WhiteboardPage:
         max_y = max(b[3] for b in b_list)
         return min_x, min_y, max_x, max_y
 
+    def set_viewport_state(self, state: dict[str, Any] | None) -> None:
+        """Store a serializable viewport snapshot ({zoom, offset_x, offset_y, ...})."""
+        if isinstance(state, dict) and state:
+            self.viewport_state = dict(state)
+        else:
+            self.viewport_state = {}
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "id": self.id,
             "name": self.name,
             "background": self.background.to_dict(),
             "objects": [o.to_dict() for o in self.objects],
+            "viewport": dict(self.viewport_state),
         }
 
     @classmethod
@@ -181,11 +190,17 @@ class WhiteboardPage:
                     # Robust against malformed objects
                     pass
 
+        viewport_state: dict[str, Any] = {}
+        raw_viewport = d.get("viewport")
+        if isinstance(raw_viewport, dict):
+            viewport_state = dict(raw_viewport)
+
         return cls(
             id=page_id,
             name=name,
             background=bg,
             objects=objects,
+            viewport_state=viewport_state,
         )
 
 
