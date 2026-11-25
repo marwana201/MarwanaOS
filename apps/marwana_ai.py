@@ -101,6 +101,7 @@ class MarwanaAI:
         identifier = self.selected["identifier"]
         def show(text):
             dialog = ctk.CTkToplevel(self.window); dialog.title(f"README — {identifier}"); dialog.geometry("780x620"); dialog.configure(fg_color=NAVY)
+            from ui.motion import animate_popup; animate_popup(dialog)
             content = ctk.CTkTextbox(dialog, fg_color="#08111D", font=("Consolas", 11)); content.pack(fill="both", expand=True, padx=12, pady=12); content.insert("1.0", text); content.configure(state="disabled")
             self.status.configure(text="README is alleen ter beoordeling geladen.", text_color=CYAN)
         self.background(lambda: github_readme(identifier, self.selected.get("default_branch", "")), show)
@@ -110,6 +111,7 @@ class MarwanaAI:
         identifier = self.selected["identifier"]
         def show(items):
             dialog = ctk.CTkToplevel(self.window); dialog.title(f"Releases — {identifier}"); dialog.geometry("620x480"); dialog.configure(fg_color=NAVY)
+            from ui.motion import animate_popup; animate_popup(dialog)
             content = ctk.CTkTextbox(dialog, fg_color="#08111D", font=("Consolas", 11)); content.pack(fill="both", expand=True, padx=12, pady=12)
             for item in items: content.insert("end", f"{item['tag']} — {item['name']}\n{item['published_at']}\n" + "\n".join(f"  • {a['name']} ({a['size']} bytes)" for a in item['assets']) + "\n\n")
             content.configure(state="disabled"); self.status.configure(text=f"{len(items)} release(s) alleen ter beoordeling geladen.", text_color=CYAN)
@@ -138,6 +140,7 @@ class MarwanaAIChat:
         self.window.geometry("820x660")
         self.window.minsize(650, 500)
         self.window.configure(fg_color=NAVY)
+        from ui.motion import fade_in; fade_in(self.window, steps=8)
         self.history = load_chat_history()
         self.sending = False
         self.cancel_event = None

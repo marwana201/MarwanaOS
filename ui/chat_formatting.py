@@ -16,12 +16,14 @@ import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import messagebox
 
+from core.config import accent_color
+
 CODE_BACKGROUND = "#0D1520"
 CODE_BORDER = "#1E2C3D"
 TEXT = "#F0F0EC"
 MUTED = "#8B97A2"
 CHAMPAGNE = "#C6B895"
-CYAN = "#58D6E8"
+CYAN = accent_color()
 USER_COLOR = "#8AC8FF"
 
 _SUPERSCRIPT = str.maketrans(
@@ -46,11 +48,13 @@ _GREEK = {
 _OPERATORS = {
     "pm": "±", "mp": "∓", "times": "×", "cdot": "·", "div": "÷", "ast": "*", "star": "⋆",
     "leq": "≤", "geq": "≥", "neq": "≠", "approx": "≈", "equiv": "≡", "sim": "∼", "propto": "∝",
+    "le": "≤", "ge": "≥", "ne": "≠", "gg": "≫", "ll": "≪",
     "infty": "∞", "partial": "∂", "nabla": "∇",
     "forall": "∀", "exists": "∃", "nexists": "∄", "in": "∈", "notin": "∉",
     "subset": "⊂", "subseteq": "⊆", "supset": "⊃", "supseteq": "⊇", "cup": "∪", "cap": "∩",
     "emptyset": "∅", "varnothing": "∅",
-    "leftarrow": "←", "rightarrow": "→", "to": "→", "Leftarrow": "⇐", "Rightarrow": "⇒",
+    "leftarrow": "←", "rightarrow": "→", "to": "→", "gets": "←", "mapsto": "↦",
+    "Leftarrow": "⇐", "Rightarrow": "⇒",
     "implies": "⇒", "iff": "⇔", "leftrightarrow": "↔",
     "angle": "∠", "perp": "⊥", "parallel": "∥", "triangle": "△", "degree": "°",
     "int": "∫", "iint": "∬", "iiint": "∭", "oint": "∮", "sum": "∑", "prod": "∏",
@@ -94,6 +98,15 @@ def configure_tags(text: tk.Text, theme_config: dict | None = None) -> None:
     cfg = theme_config or {}
     font_family = cfg.get("font_family", "Segoe UI")
     font_size = int(cfg.get("font_size", 13))
+    code_font_size = int(cfg.get("code_font_size", max(10, font_size - 2)))
+    compact = bool(cfg.get("compact_messages", False))
+    # _insert_emoji_aware reads this flag to honour the "emoji_display" setting.
+    text._emoji_enabled = bool(cfg.get("emoji_display", True))
+    # _insert_inline reads this to honour the "math_rendering" setting.
+    text._math_enabled = bool(cfg.get("math_rendering", True))
+
+    msg_gap1, msg_gap3 = (8, 5) if compact else (14, 10)
+    body_gap1, body_gap3 = (1, 5) if compact else (2, 10)
 
     # Base message tags.  Text tags cannot provide CSS-style padding, but the
     # matching backgrounds, margins and spacing create calm, distinct message
@@ -101,19 +114,19 @@ def configure_tags(text: tk.Text, theme_config: dict | None = None) -> None:
     user_background = cfg.get("user_msg_bg", "#0E1A27")
     assistant_background = cfg.get("ai_msg_bg", "#0A1420")
     text.tag_configure("user", foreground=USER_COLOR, background=user_background,
-                       font=(font_family, font_size, "bold"), spacing1=14,
+                       font=(font_family, font_size, "bold"), spacing1=msg_gap1,
                        lmargin1=26, lmargin2=26, rmargin=80)
     text.tag_configure("user_stamp", foreground=MUTED, font=(font_family, max(9, font_size - 3)))
     text.tag_configure("user_body", foreground=TEXT, background=user_background,
                        font=(font_family, font_size), lmargin1=26, lmargin2=26, rmargin=80,
-                       spacing1=2, spacing3=10)
+                       spacing1=body_gap1, spacing3=body_gap3)
     text.tag_configure("assistant", foreground=CHAMPAGNE, background=assistant_background,
-                       font=(font_family, font_size, "bold"), spacing1=14,
+                       font=(font_family, font_size, "bold"), spacing1=msg_gap1,
                        lmargin1=18, lmargin2=18, rmargin=28)
     text.tag_configure("assistant_stamp", foreground=MUTED, font=(font_family, max(9, font_size - 3)))
     text.tag_configure("assistant_body", foreground=TEXT, background=assistant_background,
                        font=(font_family, font_size), lmargin1=18, lmargin2=18, rmargin=28,
-                       spacing1=2, spacing3=4)
+                       spacing1=body_gap1, spacing3=4)
     text.tag_configure("body", foreground=TEXT, font=(font_family, font_size), spacing1=2, spacing3=2)
     text.tag_configure("emoji", font=("Segoe UI Emoji", font_size), spacing1=1, spacing3=1)
 
@@ -133,13 +146,13 @@ def configure_tags(text: tk.Text, theme_config: dict | None = None) -> None:
 
     # Code tags
     text.tag_configure("code_box", foreground=TEXT, background=CODE_BACKGROUND,
-                       font=("Cascadia Mono", max(10, font_size - 2)), lmargin1=14, lmargin2=14, rmargin=14, spacing1=3, spacing3=3)
-    text.tag_configure("code_kw", foreground="#E5C07B", font=("Cascadia Mono", max(10, font_size - 2), "bold"))
-    text.tag_configure("code_str", foreground="#98C379", font=("Cascadia Mono", max(10, font_size - 2)))
-    text.tag_configure("code_com", foreground="#637282", font=("Cascadia Mono", max(10, font_size - 2), "italic"))
-    text.tag_configure("code_num", foreground="#D19A66", font=("Cascadia Mono", max(10, font_size - 2)))
-    text.tag_configure("code_fn", foreground="#61AFEF", font=("Cascadia Mono", max(10, font_size - 2)))
-    text.tag_configure("code_lineno", foreground="#4B5663", font=("Cascadia Mono", max(9, font_size - 3)))
+                       font=("Cascadia Mono", code_font_size), lmargin1=14, lmargin2=14, rmargin=14, spacing1=3, spacing3=3)
+    text.tag_configure("code_kw", foreground="#E5C07B", font=("Cascadia Mono", code_font_size, "bold"))
+    text.tag_configure("code_str", foreground="#98C379", font=("Cascadia Mono", code_font_size))
+    text.tag_configure("code_com", foreground="#637282", font=("Cascadia Mono", code_font_size, "italic"))
+    text.tag_configure("code_num", foreground="#D19A66", font=("Cascadia Mono", code_font_size))
+    text.tag_configure("code_fn", foreground="#61AFEF", font=("Cascadia Mono", code_font_size))
+    text.tag_configure("code_lineno", foreground="#4B5663", font=("Cascadia Mono", max(9, code_font_size - 1)))
     text.tag_configure("badge", foreground=CYAN, background="#12202F", font=("Segoe UI", 9, "bold"))
 
 
@@ -162,11 +175,24 @@ class FractionWidget(tk.Canvas):
         self.create_text(width / 2, line_y + 2, text=denominator, anchor="n", fill=foreground, font=font)
 
 
+def _tag_font_size(text: tk.Text, tag: str, fallback: int = 13) -> int:
+    """Extract the point size from a Tk font spec without crashing on style suffixes."""
+    spec = text.tag_cget(tag, "font")
+    if not spec:
+        return fallback
+    for token in reversed(spec.split()):
+        try:
+            return int(token)
+        except ValueError:
+            continue
+    return fallback
+
+
 def _insert_fraction(text: tk.Text, numerator: str, denominator: str, tag: str = "body") -> None:
     """Embed a fraction while keeping the original source in session storage."""
     background = text.tag_cget(tag, "background") or text.cget("background")
     foreground = text.tag_cget(tag, "foreground") or TEXT
-    size = int(text.tag_cget(tag, "font").split()[-1]) if text.tag_cget(tag, "font") else 13
+    size = _tag_font_size(text, tag, fallback=13)
     widget = FractionWidget(text, numerator, denominator, foreground=foreground,
                             background=background, font_size=size)
     text.window_create("end", window=widget, padx=1, pady=1)
@@ -194,6 +220,9 @@ def find_inline_fractions(value: str) -> list[tuple[str, str]]:
 
 
 def _insert_emoji_aware(text: tk.Text, value: str, tag: str) -> None:
+    if not getattr(text, "_emoji_enabled", True):
+        text.insert("end", value, tag)
+        return
     position = 0
     for match in _EMOJI.finditer(value):
         if match.start() > position:
@@ -214,6 +243,13 @@ def latex_to_readable(source: str, is_display: bool = False) -> str:
     val = val.replace(r"\left", "").replace(r"\right", "")
     val = re.sub(r"\\[,;!]", " ", val)
     val = val.replace(r"\quad", "  ").replace(r"\qquad", "    ")
+
+    # Alignment/array environments: keep the math, drop the LaTeX scaffolding
+    # the renderer cannot draw (models emit these constantly).
+    val = re.sub(r"\\begin\{(aligned|gathered|split|multline|align\*?|equation\*?)\*?\}", "", val)
+    val = re.sub(r"\\end\{(aligned|gathered|split|multline|align\*?|equation\*?)\*?\}", "", val)
+    val = re.sub(r"\\begin\{array\}\{[^}]*\}", "", val)
+    val = re.sub(r"\\end\{array\}", "", val)
 
     # Matrices: \begin{pmatrix} ... \end{pmatrix} or bmatrix / matrix
     matrix_match = re.search(r"\\begin\{(pmatrix|bmatrix|matrix|vmatrix)\}([\s\S]*?)\\end\{\1\}", val)
@@ -263,6 +299,13 @@ def latex_to_readable(source: str, is_display: bool = False) -> str:
                 res.append(f"{prefix}{r}")
         val = val[:cases_match.start()] + "\n" + "\n".join(res) + "\n" + val[cases_match.end():]
 
+    # LaTeX line break \\ becomes a real newline and & (alignment tab)
+    # collapses to spacing — AFTER matrix/cases processing, which uses
+    # \\ as its row separator.
+    val = val.replace("&", "  ")
+    if is_display:
+        val = re.sub(r"\\\\", "\n", val)
+
     # Limits: \lim_{x \to 0}
     val = re.sub(r"\\lim_\{([^}]+)\}", lambda m: f"lim[{latex_to_readable(m.group(1))}]", val)
 
@@ -307,7 +350,7 @@ def latex_to_readable(source: str, is_display: bool = False) -> str:
     # Standard functions: \sin, \cos, \tan, etc.
     val = re.sub(r"\\(sin|cos|tan|cot|sec|csc|arcsin|arccos|arctan|sinh|cosh|tanh|ln|log|exp|det|deg|gcd|min|max|inf|sup)\b", r"\1", val)
     # Text tags: \text{...}, \mathrm{...}
-    val = re.sub(r"\\(?:text|mathrm|mathbf|mathit)\{([^{}]*)\}", r"\1", val)
+    val = re.sub(r"\\(?:text|mathrm|mathbf|mathit|mathsf|mathtt|operatorname|mathrm)\{([^{}]*)\}", r"\1", val)
 
     # Exponents: ^{...} and ^x
     val = re.sub(r"\^\{([^{}]+)\}", lambda m: m.group(1).translate(_SUPERSCRIPT), val)
@@ -418,6 +461,7 @@ def _insert_code_block(text: tk.Text, code: str, language: str, show_line_number
 
 def _insert_inline(text: tk.Text, value: str, body_tag: str = "body") -> None:
     """Insert common inline Markdown, bold/italic, code, and LaTeX math into Tk Text widget."""
+    math_on = getattr(text, "_math_enabled", True)
     token = re.compile(
         r"(\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\$(?!\s)(?:\\\$|[^\$\n])+?(?<!\s)\$|`[^`]+`|\*\*[^*]+\*\*|(?<!\*)\*[^*]+\*(?!\*))"
     )
@@ -428,13 +472,13 @@ def _insert_inline(text: tk.Text, value: str, body_tag: str = "body") -> None:
         item = match.group(0)
 
         # Display math ($$...$$ or \[...\])
-        if item.startswith("$$") or item.startswith("\\["):
+        if (item.startswith("$$") or item.startswith("\\[")) and math_on:
             raw_math = item[2:-2].strip()
             readable = latex_to_readable(raw_math, is_display=True)
             text.insert("end", "\n" + readable + "\n", "display_math")
 
         # Inline math (\(...\) or $...$)
-        elif item.startswith("\\(") or (item.startswith("$") and _is_math_token(item)):
+        elif (item.startswith("\\(") or (item.startswith("$") and _is_math_token(item))) and math_on:
             raw_math = item[2:-2] if item.startswith("\\(") else item[1:-1]
             simple_fraction = re.fullmatch(r"\\frac\{([^{}]+)\}\{([^{}]+)\}", raw_math.strip())
             if simple_fraction:
@@ -499,20 +543,11 @@ def insert_markdown(text: tk.Text, content: str, show_line_numbers: bool = True,
         _insert_code_block(text, "\n".join(code_lines), language, show_line_numbers=show_line_numbers)
 
 
-def render_transcript(text: tk.Text, history: list[dict], theme_config: dict | None = None) -> None:
-    """Render the full conversation transcript cleanly with theme and rich elements."""
-    text.configure(state="normal")
-    text.delete("1.0", "end")
-    configure_tags(text, theme_config)
-
+def render_messages(text: tk.Text, history: list[dict], theme_config: dict | None = None) -> None:
+    """Render message dicts into the textbox; caller manages delete/state."""
     cfg = theme_config or {}
     show_timestamps = cfg.get("show_timestamps", True)
     show_line_numbers = cfg.get("code_line_numbers", True)
-
-    if not history:
-        text.insert("end", "Welkom in MARWANA CHAT.\nKies een lokaal Ollama-model of typ direct een sociaal, wiskundig of programmeervraagstuk.\n", "quote")
-        text.configure(state="disabled")
-        return
 
     for item in history:
         role = item.get("role")
@@ -525,6 +560,9 @@ def render_transcript(text: tk.Text, history: list[dict], theme_config: dict | N
             else:
                 text.insert("end", "\n")
             _insert_inline(text, item.get("content", ""), "user_body")
+            attachments = item.get("attachments") or []
+            if attachments:
+                text.insert("end", "📎 " + ", ".join(attachments) + "\n", "user_stamp")
             text.insert("end", "\n\n")
         else:
             text.insert("end", "MARWANA AI", "assistant")
@@ -542,5 +580,18 @@ def render_transcript(text: tk.Text, history: list[dict], theme_config: dict | N
 
             text.insert("end", "\n")
 
+
+def render_transcript(text: tk.Text, history: list[dict], theme_config: dict | None = None) -> None:
+    """Render the full conversation transcript cleanly with theme and rich elements."""
+    text.configure(state="normal")
+    text.delete("1.0", "end")
+    configure_tags(text, theme_config)
+
+    if not history:
+        text.insert("end", "Welkom in MARWANA CHAT.\nKies een lokaal Ollama-model of typ direct een sociaal, wiskundig of programmeervraagstuk.\n", "quote")
+        text.configure(state="disabled")
+        return
+
+    render_messages(text, history, theme_config)
     text.see("end")
     text.configure(state="disabled")

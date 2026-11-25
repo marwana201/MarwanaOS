@@ -28,6 +28,7 @@ class AppRegistry:
         from apps.whiteboard import open_whiteboard
         from apps.teaching_library import open_teaching_library
         from apps.classroom_mode import open_classroom_mode
+        from apps.teacher_workspace import open_teacher_workspace
         from apps.notes import open_notes
         from apps.calendar import open_calendar
         from apps.calculator import open_calculator
@@ -46,13 +47,14 @@ class AppRegistry:
             AppDefinition("File Manager", "▤", "Browse your files and folders", "Productivity", open_files),
             AppDefinition("Terminal", "›_", "Open the MarwanaOS terminal", "Tools", open_terminal),
             AppDefinition("Settings", "⚙", "Preferences, shortcuts and updates", "Settings", open_settings),
-            AppDefinition("AHK Center", "⌁", "Manage AutoHotkey automation", "Tools", open_ahk_center),
+            AppDefinition("AHK Center", "⌁", "Manage AutoHotkey automation", "Tools", open_ahk_center, hidden=True),
             AppDefinition("Lesson Planner", "▧", "Create and save lesson plans", "Productivity", open_lesson_planner),
             AppDefinition("Math Toolbox", "∑", "Calculations and teaching tools", "Mathematics", open_math_toolbox),
             AppDefinition("Classroom Timer", "◷", "Timers and presentation display", "Classroom", open_classroom_timer),
             AppDefinition("Digital Whiteboard", "✎", "Draw and save board sketches", "Classroom", open_whiteboard),
             AppDefinition("Teaching Library", "▦", "Organize teaching materials", "Productivity", open_teaching_library),
             AppDefinition("Classroom Mode", "▻", "Focused teaching workspace", "Classroom", open_classroom_mode),
+            AppDefinition("Teacher Workspace", "▦", "Unified hub for lesson, classroom and presentation tools", "Classroom", open_teacher_workspace),
             AppDefinition("Notes", "▤", "Create and search local notes", "Productivity", open_notes),
             AppDefinition("Calendar", "▦", "Local appointments and month view", "Productivity", open_calendar),
             AppDefinition("Calculator", "⌗", "Safe scientific calculator", "Mathematics", open_calculator),

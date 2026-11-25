@@ -10,6 +10,7 @@ from typing import Any, Callable
 
 import customtkinter as ctk
 
+from core.config import accent_color
 from core.event_bus import event_bus
 from core.event_catalog import SystemEvents
 from core.logger import get_logger
@@ -28,7 +29,7 @@ CARD_BG = "#131C28"
 CARD_HOVER = "#182433"
 TEXT_COLOR = "#EAF3F8"
 MUTED_COLOR = "#8FA9BB"
-CYAN_ACCENT = "#58D6E8"
+CYAN_ACCENT = accent_color()
 
 
 class NotificationCenter:
@@ -72,12 +73,21 @@ class NotificationCenter:
         if not self._is_open:
             return
         self._is_open = False
-        if self.panel and self.panel.winfo_exists():
-            try:
-                self.panel.destroy()
-            except Exception:
-                pass
+        panel = self.panel
         self.panel = None
+        if panel and panel.winfo_exists():
+            # Slide back out to the right, then destroy.
+            from ui.motion import motion_enabled, slide_widget
+            def _destroy():
+                try:
+                    if panel.winfo_exists():
+                        panel.destroy()
+                except Exception:
+                    pass
+            if motion_enabled():
+                slide_widget(panel, "x", 0, 380, steps=7, on_done=_destroy)
+            else:
+                _destroy()
         if self.on_state_change:
             self.on_state_change(False)
         event_bus.publish(SystemEvents.NOTIFICATION_CENTER_CLOSED, publisher="NotificationCenter")
@@ -101,10 +111,15 @@ class NotificationCenter:
         self.panel.place(
             relx=1.0,
             y=0,
+            x=width,
             anchor="ne",
             relheight=1.0,
         )
         self.panel.lift()
+
+        # Slide in from the right edge — iOS-style drawer entrance.
+        from ui.motion import slide_widget
+        slide_widget(self.panel, "x", width, 0, steps=9)
 
         # Header Frame
         header = ctk.CTkFrame(self.panel, fg_color="transparent", height=50)

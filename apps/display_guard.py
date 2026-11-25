@@ -8,6 +8,8 @@ from pathlib import Path
 import customtkinter as ctk
 import psutil
 
+from core.window_manager import register_window
+
 
 APP_NAME = "MarwanaOS Display Guard"
 CONFIG_PATH = Path.home() / "MarwanaOS_DisplayGuard.json"
@@ -418,15 +420,15 @@ def load_config():
 
 def save_config(config):
 
-    CONFIG_PATH.write_text(
+    from core.storage import atomic_write
 
+    atomic_write(
+        CONFIG_PATH,
         json.dumps(
             config,
             indent=4,
             ensure_ascii=False
         ),
-
-        encoding="utf-8"
     )
 
 
@@ -478,6 +480,11 @@ class DisplayGuard(ctk.CTkToplevel):
         self.protocol(
             "WM_DELETE_WINDOW",
             self.on_close
+        )
+
+        register_window(
+            self,
+            "DISPLAY GUARD"
         )
 
         # ----------------------------------------------------

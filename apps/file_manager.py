@@ -1,87 +1,81 @@
 import os
 import subprocess
+from datetime import datetime
+from pathlib import Path
+
 import customtkinter as ctk
 
-from core.window_manager import (
-    register_window,
-    minimize_window,
-    toggle_maximize,
-    close_managed_window
-)
+from core.config import accent_color
+from core.window_manager import register_window
+
+NAVY = "#09111D"
+PANEL = "#101B2A"
+CYAN = accent_color()
+TEXT = "#EAF3F8"
+MUTED = "#8FA9BB"
 
 
-def open_files(app):
+def _existing(candidates):
+    seen = set()
+    for candidate in candidates:
+        path = Path(candidate).expanduser()
+        try:
+            resolved = path.resolve()
+        except OSError:
+            resolved = path.absolute()
+        key = str(resolved).casefold()
+        if key not in seen and path.exists():
+            seen.add(key)
+            yield resolved
 
-    window = ctk.CTkToplevel(app)
 
-    window.title(
-        "MarwanaOS // FILE MANAGER"
-    )
+def _quick_locations():
+    home = Path.home()
+    locations = [("Home", home)]
+    candidates = {
+        "Documents": [
+            home / "Documents",
+            home / "OneDrive" / "Documents",
+            home / "OneDrive - HvA" / "Documents",
+            home / "OneDrive" / "Documenten",
+            home / "OneDrive - HvA" / "Documenten",
+        ],
+        "Desktop": [
+            home / "Desktop",
+            home / "OneDrive" / "Desktop",
+            home / "OneDrive - HvA" / "Desktop",
+            home / "OneDrive" / "Bureaublad",
+            home / "OneDrive - HvA" / "Bureaublad",
+        ],
+        "Downloads": [
+            home / "Downloads",
+            home / "OneDrive" / "Downloads",
+            home / "OneDrive - HvA" / "Downloads",
+        ],
+        "Pictures": [home / "Pictures"],
+        "Music": [home / "Music"],
+        "Videos": [home / "Videos"],
+    }
+    for label, paths in candidates.items():
+        found = next(_existing(paths), None)
+        if found is not None:
+            locations.append((label, found))
+    drives = []
+    for letter in "CDEFGHIJKLMNOPQRSTUVWXYZ":
+        drive = Path(f"{letter}:\\")
+        if drive.exists():
+            drives.append((f"{letter}:\\", drive))
+    return locations, drives
 
-    window.geometry(
-        "750x500"
-    )
 
-    window.configure(
-        fg_color="#090909"
-    )
-
-    register_window(
-        window,
-        "FILE MANAGER"
-    )
-
-    label = ctk.CTkLabel(
-        window,
-        text=os.path.expanduser("~"),
-        font=("Consolas", 12),
-        text_color="#777777"
-    )
-
-    label.pack(
-        anchor="w",
-        padx=30,
-        pady=20
-    )
-
-    frame = ctk.CTkScrollableFrame(
-        window,
-        fg_color="#0D0D0D"
-    )
-
-    frame.pack(
-        padx=30,
-        fill="both",
-        expand=True
-    )
-
-    try:
-
-        home = os.path.expanduser("~")
-        for file in sorted(os.listdir(home), key=str.casefold):
-            path = os.path.join(home, file)
-
-            button = ctk.CTkButton(
-                frame,
-                text=f"📄  {file}",
-                anchor="w",
-                fg_color="#111111",
-                hover_color="#1D1D1D",
-                command=lambda selected=path: open_in_explorer(selected)
-            )
-
-            button.pack(
-                fill="x",
-                pady=3
-            )
-
-    except Exception as error:
-
-        ctk.CTkLabel(
-            frame,
-            text=f"ERROR: {error}",
-            text_color="#FF5555"
-        ).pack()
+def _format_size(size):
+    if size < 1024:
+        return f"{size} B"
+    if size < 1024 ** 2:
+        return f"{size / 1024:.1f} KB"
+    if size < 1024 ** 3:
+        return f"{size / 1024 ** 2:.1f} MB"
+    return f"{size / 1024 ** 3:.2f} GB"
 
 
 def open_in_explorer(path):
@@ -91,5 +85,251 @@ def open_in_explorer(path):
             os.startfile(path)  # noqa: S606 - intended native shell integration
         else:
             subprocess.Popen(["xdg-open", path])
-    except OSError as error:
-        print(f"[MarwanaOS] Could not open {path}: {error}")
+        return True
+    except OSError:
+        return False
+
+
+def open_files(app):
+    window = ctk.CTkToplevel(app)
+    window.title("MarwanaOS // FILE MANAGER")
+    window.geometry("980x640")
+    window.minsize(760, 480)
+    window.configure(fg_color=NAVY)
+    register_window(window, "FILE MANAGER")
+
+    home = Path.home()
+    state = {
+        "path": home,
+        "history": [home],
+        "index": 0,
+        "selected": None,
+    }
+
+    toolbar = ctk.CTkFrame(window, fg_color="#080E16", height=52, corner_radius=0)
+    toolbar.pack(fill="x")
+
+    def nav_button(text, command, width=64):
+        return ctk.CTkButton(toolbar, text=text, width=width, height=32, fg_color=PANEL, hover_color="#24455E", text_color=TEXT, command=command)
+
+    nav_button("◀", lambda: go(-1), 48).pack(side="left", padx=(14, 4), pady=10)
+    nav_button("▶", lambda: go(1), 48).pack(side="left", padx=4)
+    nav_button("↑", go_up, 48).pack(side="left", padx=4)
+    nav_button("⟳", render_list, 48).pack(side="left", padx=4)
+
+    path_entry = ctk.CTkEntry(toolbar, height=32, fg_color="#08111D", border_color="#315168", text_color=TEXT)
+    path_entry.pack(side="left", fill="x", expand=True, padx=10)
+
+    def open_path_entry(_event=None):
+        value = path_entry.get().strip()
+        if value:
+            navigate(value)
+        return "break"
+
+    path_entry.bind("<Return>", open_path_entry)
+    nav_button("OPEN", open_path_entry, 64).pack(side="left", padx=(0, 4))
+    nav_button("VERKENNER", lambda: open_in_explorer(str(state["path"])), 110).pack(side="left", padx=4)
+
+    body = ctk.CTkFrame(window, fg_color="transparent")
+    body.pack(fill="both", expand=True, padx=14, pady=12)
+
+    side = ctk.CTkFrame(body, width=190, fg_color=PANEL, corner_radius=12)
+    side.pack(side="left", fill="y", padx=(0, 10))
+    side.pack_propagate(False)
+    ctk.CTkLabel(side, text="LOCATIES", font=("Consolas", 10, "bold"), text_color=CYAN).pack(anchor="w", padx=14, pady=(14, 6))
+
+    locations, drives = _quick_locations()
+    for label, path in locations:
+        ctk.CTkButton(side, text=label, anchor="w", height=30, fg_color="transparent", hover_color="#193149", text_color=TEXT, command=lambda p=path: navigate(p)).pack(fill="x", padx=8, pady=1)
+    ctk.CTkLabel(side, text="SCHIJVEN", font=("Consolas", 10, "bold"), text_color=CYAN).pack(anchor="w", padx=14, pady=(14, 6))
+    for label, path in drives:
+        ctk.CTkButton(side, text=label, anchor="w", height=30, fg_color="transparent", hover_color="#193149", text_color=TEXT, command=lambda p=path: navigate(p)).pack(fill="x", padx=8, pady=1)
+
+    main = ctk.CTkFrame(body, fg_color="#0C1521", corner_radius=12)
+    main.pack(side="left", fill="both", expand=True)
+
+    content = ctk.CTkFrame(main, fg_color="transparent")
+    content.pack(fill="both", expand=True)
+
+    filter_bar = ctk.CTkFrame(content, fg_color="transparent")
+    filter_bar.pack(fill="x", padx=14, pady=(12, 4))
+    filter_entry = ctk.CTkEntry(filter_bar, placeholder_text="Filter deze map…", height=32, fg_color="#08111D", border_color="#315168", text_color=TEXT)
+    filter_entry.pack(fill="x")
+    filter_entry.bind("<KeyRelease>", lambda _e: render_list())
+
+    list_row = ctk.CTkFrame(content, fg_color="transparent")
+    list_row.pack(fill="both", expand=True)
+
+    scroll = ctk.CTkScrollableFrame(list_row, fg_color="transparent")
+    scroll.pack(side="left", fill="both", expand=True, padx=(10, 4), pady=(4, 10))
+
+    preview = ctk.CTkFrame(list_row, width=250, fg_color="#08111D", corner_radius=10)
+    preview.pack(side="right", fill="y", padx=(0, 10), pady=(4, 10))
+    preview.pack_propagate(False)
+    preview_inner = ctk.CTkScrollableFrame(preview, fg_color="transparent")
+    preview_inner.pack(fill="both", expand=True, padx=10, pady=10)
+
+    status = ctk.CTkLabel(window, text="", anchor="w", text_color=MUTED, font=("Consolas", 11))
+    status.pack(fill="x", padx=18, pady=(0, 10))
+
+    def set_status(text):
+        status.configure(text=text)
+
+    def current_entries():
+        try:
+            entries = []
+            with os.scandir(state["path"]) as iterator:
+                for entry in iterator:
+                    try:
+                        is_dir = entry.is_dir(follow_symlinks=False)
+                    except OSError:
+                        is_dir = False
+                    entries.append((entry.name, entry.path, is_dir))
+        except OSError as error:
+            set_status(f"Kan {state['path']} niet lezen: {error}")
+            return []
+        entries.sort(key=lambda item: (not item[2], item[0].casefold()))
+        query = filter_entry.get().strip().casefold()
+        if query:
+            entries = [item for item in entries if query in item[0].casefold()]
+        return entries
+
+    def render_list():
+        state["selected"] = None
+        for child in scroll.winfo_children():
+            child.destroy()
+        entries = current_entries()
+        if not entries:
+            ctk.CTkLabel(scroll, text="Deze map is leeg of niets komt overeen met het filter.", text_color=MUTED).pack(pady=30)
+        for name, path, is_dir in entries:
+            try:
+                size = "" if is_dir else f"  •  {_format_size(os.path.getsize(path))}"
+            except OSError:
+                size = ""
+            button = ctk.CTkButton(
+                scroll,
+                text=f"{'📁' if is_dir else '📄'}  {name}{size}",
+                anchor="w",
+                height=34,
+                fg_color=PANEL,
+                hover_color="#193149",
+                text_color=TEXT,
+                command=lambda item=(name, path, is_dir): select(item),
+            )
+            button.pack(fill="x", pady=2)
+            button.bind("<Double-Button-1>", lambda _e, item=(name, path, is_dir): activate(item))
+        set_status(f"{state['path']}  •  {len(entries)} item(s)")
+        path_entry.delete(0, "end")
+        path_entry.insert(0, str(state["path"]))
+
+    TEXT_EXTENSIONS = {".txt", ".md", ".py", ".json", ".csv", ".log", ".ini", ".cfg", ".xml", ".html", ".css", ".js", ".mwb"}
+    IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"}
+
+    def clear_preview():
+        for child in preview_inner.winfo_children():
+            child.destroy()
+
+    def render_preview(item):
+        clear_preview()
+        _name, path, is_dir = item
+        target = Path(path)
+        ctk.CTkLabel(preview_inner, text=("📁 " if is_dir else "📄 ") + target.name,
+                     font=("Segoe UI", 13, "bold"), text_color=TEXT, anchor="w",
+                     wraplength=220, justify="left").pack(anchor="w", pady=(0, 6))
+        try:
+            stat = target.stat()
+            meta = f"{_format_size(stat.st_size)}\nGewijzigd: {datetime.fromtimestamp(stat.st_mtime).strftime('%d-%m-%Y %H:%M')}"
+        except OSError:
+            meta = ""
+        ctk.CTkLabel(preview_inner, text=meta, font=("Consolas", 11), text_color=MUTED,
+                     anchor="w", justify="left").pack(anchor="w", pady=(0, 8))
+        if is_dir:
+            ctk.CTkLabel(preview_inner, text="Dubbelklik om te openen.", text_color=MUTED).pack(anchor="w")
+            return
+        suffix = target.suffix.lower()
+        if suffix in IMAGE_EXTENSIONS and stat is not None:
+            try:
+                from PIL import Image
+                img = Image.open(target)
+                img.thumbnail((230, 220))
+                photo = ctk.CTkImage(light_image=img, dark_image=img, size=img.size)
+                ctk.CTkLabel(preview_inner, image=photo, text="").pack(anchor="center", pady=6)
+                return
+            except Exception:
+                pass
+        if suffix in TEXT_EXTENSIONS or suffix == "":
+            try:
+                if stat.st_size > 300_000:
+                    ctk.CTkLabel(preview_inner, text="Bestand te groot voor voorbeeld.", text_color=MUTED).pack(anchor="w")
+                    return
+                content = target.read_text(encoding="utf-8", errors="replace")
+                lines = content.splitlines()[:60]
+                preview_text = "\n".join(lines)
+                if len(content.splitlines()) > 60:
+                    preview_text += "\n…"
+                box = ctk.CTkTextbox(preview_inner, height=300, font=("Consolas", 11),
+                                     fg_color="#05080C", text_color="#C9D6E2", wrap="none")
+                box.pack(fill="both", expand=True)
+                box.insert("1.0", preview_text)
+                box.configure(state="disabled")
+                return
+            except (OSError, UnicodeDecodeError):
+                pass
+        ctk.CTkLabel(preview_inner, text="Geen voorbeeld beschikbaar.\nDubbelklik om te openen.",
+                     text_color=MUTED, justify="left").pack(anchor="w")
+
+    def select(item):
+        state["selected"] = item
+        name, path, is_dir = item
+        set_status(f"Geselecteerd: {path}  (dubbelklik om te openen)")
+        render_preview(item)
+
+    def activate(item=None):
+        if item is None:
+            item = state["selected"]
+        if item is None:
+            return
+        _name, path, is_dir = item
+        if is_dir:
+            navigate(path)
+        else:
+            if open_in_explorer(path):
+                set_status(f"Geopend: {path}")
+            else:
+                set_status(f"Kon niet openen: {path}")
+
+    def navigate(path, push=True):
+        target = Path(path).expanduser()
+        try:
+            target = target.resolve()
+        except OSError:
+            target = target.absolute()
+        if not target.exists():
+            set_status(f"Niet gevonden: {target}")
+            return
+        if not target.is_dir():
+            set_status(f"Geen map: {target}")
+            return
+        if push:
+            state["history"] = state["history"][: state["index"] + 1]
+            state["history"].append(target)
+            state["index"] = len(state["history"]) - 1
+        else:
+            state["history"][state["index"]] = target
+        state["path"] = target
+        render_list()
+
+    def go(delta):
+        new_index = state["index"] + delta
+        if 0 <= new_index < len(state["history"]):
+            state["index"] = new_index
+            state["path"] = state["history"][state["index"]]
+            render_list()
+
+    def go_up():
+        parent = state["path"].parent
+        if parent != state["path"]:
+            navigate(parent)
+
+    navigate(state["path"], push=False)
+    return window

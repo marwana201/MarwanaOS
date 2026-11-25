@@ -12,7 +12,7 @@ import uuid
 
 import customtkinter as ctk
 
-from core.config import load_config
+from core.config import accent_color, load_config
 from core.display_geometry import primary_monitor_geometry
 from core.logger import get_logger
 from core.notification_service import (
@@ -28,10 +28,10 @@ TOAST_BG = "#121A24"
 TOAST_BORDER = "#1E2C3D"
 TEXT_COLOR = "#EAF3F8"
 MUTED_COLOR = "#8FA9BB"
-ACCENT_CYAN = "#58D6E8"
+ACCENT_CYAN = accent_color()
 PRIORITY_COLORS = {
     NotificationPriority.LOW.value: "#607D8B",
-    NotificationPriority.NORMAL.value: "#58D6E8",
+    NotificationPriority.NORMAL.value: ACCENT_CYAN,
     NotificationPriority.HIGH.value: "#FFB74D",
     NotificationPriority.CRITICAL.value: "#EF5350",
 }
@@ -168,6 +168,13 @@ class ToastCard:
         self.window.geometry(f"{width}x{height}+{x}+{y}")
         if self.window.state() == "withdrawn":
             self.window.deiconify()
+        if not getattr(self, "_faded_in", False):
+            self._faded_in = True
+            try:
+                from ui.motion import slide_fade_in
+                slide_fade_in(self.window, dy=16, steps=7, step_ms=18)
+            except Exception:
+                pass
 
     def dismiss(self) -> None:
         """Dismiss this toast card cleanly."""
@@ -202,7 +209,6 @@ class ToastManager:
         self._spacing = 10
         self._margin_right = 24
         self._margin_top = 32
-        self._max_visible_toasts = 4
 
         # Register listener with notification service
         notification_service.set_toast_listener(self.show_toast)
@@ -216,6 +222,29 @@ class ToastManager:
             config = load_config().get("notifications", {})
             if not config.get("enabled", True):
                 return
+
+            if config.get("sound", False):
+                try:
+                    import winsound
+                    from pathlib import Path as _Path
+                    custom = str(config.get("sound_file", "") or "").strip()
+                    if custom and _Path(custom).is_file():
+                        winsound.PlaySound(
+                            custom,
+                            winsound.SND_FILENAME | winsound.SND_ASYNC,
+                        )
+                    else:
+                        allowed = {
+                            "SystemNotification", "SystemExclamation",
+                            "SystemAsterisk", "SystemHand",
+                        }
+                        sound_type = str(config.get("sound_type", "SystemNotification"))
+                        winsound.PlaySound(
+                            sound_type if sound_type in allowed else "SystemNotification",
+                            winsound.SND_ALIAS | winsound.SND_ASYNC | winsound.SND_NODEFAULT,
+                        )
+                except Exception:
+                    pass
 
             base_duration = int(config.get("display_duration_seconds", 4.0) * 1000)
             # Adjust duration based on priority
@@ -237,7 +266,11 @@ class ToastManager:
 
             self._active_toasts.insert(0, card)
             # If exceeding max visible, dismiss the oldest toast
-            if len(self._active_toasts) > self._max_visible_toasts:
+            try:
+                limit = max(1, min(10, int(config.get("max_visible_toasts", 4))))
+            except (TypeError, ValueError):
+                limit = 4
+            while len(self._active_toasts) > limit:
                 oldest = self._active_toasts.pop()
                 oldest.dismiss()
 
@@ -274,13 +307,31 @@ class ToastManager:
         left = int(round(phys_left / scale))
         top = int(round(phys_top / scale))
         width = int(round(geom.work_width / scale))
+        height = int(round((geom.work_height or 0) / scale))
 
-        start_x = left + width - self._card_width - self._margin_right
-        curr_y = top + self._margin_top
+        position = load_config().get("notifications", {}).get("position", "top-right")
+        if position == "top-left":
+            start_x = left + self._margin_right
+            direction = 1
+        elif position == "bottom-right":
+            start_x = left + width - self._card_width - self._margin_right
+            direction = -1
+        elif position == "bottom-left":
+            start_x = left + self._margin_right
+            direction = -1
+        else:
+            position = "top-right"
+            start_x = left + width - self._card_width - self._margin_right
+            direction = 1
+
+        if direction == 1:
+            curr_y = top + self._margin_top
+        else:
+            curr_y = top + height - self._card_height - self._margin_top
 
         for card in list(self._active_toasts):
             card.set_position(start_x, curr_y, self._card_width, self._card_height)
-            curr_y += self._card_height + self._spacing
+            curr_y += direction * (self._card_height + self._spacing)
 
     def clear_all(self) -> None:
         """Dismiss all currently visible toasts."""

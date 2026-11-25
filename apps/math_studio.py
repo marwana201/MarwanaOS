@@ -18,7 +18,8 @@ LEVELS = ("Basis", "Standaard", "Uitdaging")
 
 
 class MathStudio:
-    def __init__(self, app):
+    def __init__(self, app, document_id=None):
+        self.app = app
         self.window = ctk.CTkToplevel(app)
         self.window.title("MarwanaOS // MATH STUDIO")
         self.window.geometry("1280x780")
@@ -32,12 +33,22 @@ class MathStudio:
         self._build()
         self._render_document_list()
         self._render_blocks()
+        if document_id:
+            target = next((doc for doc in self.documents if doc.get("id") == document_id), None)
+            if target:
+                self.open_document(target)
 
     def _build(self):
         top = ctk.CTkFrame(self.window, fg_color="#080E16", height=56, corner_radius=0)
         top.pack(fill="x")
         ctk.CTkLabel(top, text="MATH STUDIO", font=("Segoe UI", 20, "bold"), text_color=TEXT).pack(side="left", padx=20, pady=12)
         ctk.CTkLabel(top, text="Werkbladen • toetsen • antwoordmodellen", text_color=MUTED).pack(side="left")
+        self.answers_var = ctk.BooleanVar(value=False)
+        ctk.CTkCheckBox(top, text="Antw. meesturen", variable=self.answers_var,
+                        font=("Segoe UI", 11), text_color=MUTED).pack(side="right", padx=(0, 10), pady=10)
+        primary(top, "TOETS", self.start_exam_mode, width=80).pack(side="right", padx=6, pady=10)
+        primary(top, "NAKIJKEN", self.start_grading_mode, width=110).pack(side="right", padx=6, pady=10)
+        primary(top, "Naar Whiteboard", self.send_to_whiteboard, width=140).pack(side="right", padx=(6, 18), pady=10)
         primary(top, "PDF antwoordmodel", self.export_answers, width=150).pack(side="right", padx=(6, 18), pady=10)
         primary(top, "PDF werkblad", self.export_worksheet, width=130).pack(side="right", padx=6, pady=10)
         primary(top, "Opslaan", self.save_document, width=90).pack(side="right", padx=6, pady=10)
@@ -79,6 +90,7 @@ class MathStudio:
         primary(self.right, "Vraag bijwerken", self.update_selected).pack(fill="x", padx=14, pady=(8, 4))
         primary(self.right, "Nieuwe vraag toevoegen", self.add_manual_question).pack(fill="x", padx=14, pady=4)
         primary(self.right, "Bewaar in vragenbank", self.save_selected_to_bank).pack(fill="x", padx=14, pady=4)
+        primary(self.right, "Stappen → Whiteboard", self.send_algebra_to_whiteboard).pack(fill="x", padx=14, pady=4)
         ctk.CTkLabel(self.right, text="FORMULES", font=("Consolas", 10, "bold"), text_color=CYAN).pack(anchor="w", padx=14, pady=(12, 4))
         formula_row = ctk.CTkFrame(self.right, fg_color="transparent"); formula_row.pack(fill="x", padx=12)
         for symbol in ("a/b", "x²", "√x", "( )", "≤", "π", "α", "Σ"):
@@ -98,6 +110,7 @@ class MathStudio:
 
     def _show_generator(self):
         dialog = ctk.CTkToplevel(self.window); dialog.title("Opgavengenerator"); dialog.geometry("390x320"); dialog.configure(fg_color=NAVY); dialog.transient(self.window)
+        from ui.motion import animate_popup; animate_popup(dialog)
         ctk.CTkLabel(dialog, text="OPGAVENGENERATOR", font=("Segoe UI", 18, "bold")).pack(pady=(22, 12))
         topic = ctk.CTkOptionMenu(dialog, values=list(TOPICS)); topic.pack(fill="x", padx=24, pady=5)
         level = ctk.CTkOptionMenu(dialog, values=list(LEVELS)); level.pack(fill="x", padx=24, pady=5)
@@ -111,6 +124,7 @@ class MathStudio:
     def _show_question_bank(self):
         bank = load_question_bank()
         dialog = ctk.CTkToplevel(self.window); dialog.title("Vragenbank"); dialog.geometry("520x480"); dialog.configure(fg_color=NAVY); dialog.transient(self.window)
+        from ui.motion import animate_popup; animate_popup(dialog)
         frame = ctk.CTkScrollableFrame(dialog, fg_color="transparent"); frame.pack(fill="both", expand=True, padx=14, pady=14)
         if not bank: ctk.CTkLabel(frame, text="De vragenbank is nog leeg. Sla een geselecteerde vraag op vanuit de editor.", wraplength=420).pack(pady=30)
         for item in bank:
@@ -164,6 +178,7 @@ class MathStudio:
             card.pack(fill="x", pady=4)
             title = "INSTRUCTIE" if block.get("kind") == "text" else "GRAFIEK" if block.get("kind") == "graph" else f"VRAAG {index + 1}"
             ctk.CTkButton(card, text=f"{title}\n{block.get('prompt', '')}", anchor="w", fg_color="transparent", hover_color="#243D55", command=lambda b=block: self.select_block(b)).pack(side="left", fill="x", expand=True, padx=8, pady=6)
+            ctk.CTkButton(card, text="→", width=28, fg_color="transparent", hover_color="#2A4A66", command=lambda b=block: self.send_block_to_whiteboard(b)).pack(side="right", padx=1)
             for label, action in (("↑", lambda i=index: self.move_block(i, -1)), ("↓", lambda i=index: self.move_block(i, 1)), ("×", lambda i=index: self.delete_block(i))):
                 ctk.CTkButton(card, text=label, width=28, fg_color="transparent", hover_color="#53303A", command=action).pack(side="right", padx=1)
 
@@ -221,11 +236,202 @@ class MathStudio:
     def export_worksheet(self): self._export(False)
     def export_answers(self): self._export(True)
 
+    def send_to_whiteboard(self, block=None):
+        """Send the worksheet (or a single block) to the Whiteboard."""
+        include_answers = bool(self.answers_var.get())
+        if block is not None:
+            document = {"title": self.document.get("title", "Werkblad"), "subtitle": "", "blocks": [block]}
+        else:
+            if not self.document.get("blocks"):
+                self.status.configure(text="Voeg eerst blokken toe voordat je naar het whiteboard stuurt.", text_color="#FF9090")
+                return
+            document = self.document
+        try:
+            from core.math_whiteboard_bridge import document_to_whiteboard_objects
+            from apps.whiteboard import open_whiteboard
+            objects = document_to_whiteboard_objects(document, include_answers=include_answers)
+            if not objects:
+                self.status.configure(text="Niets om naar het whiteboard te sturen.", text_color="#FF9090")
+                return
+            open_whiteboard(self.app, objects=objects)
+            scope = "blok" if block is not None else "werkblad"
+            self.status.configure(text=f"{scope.capitalize()} naar Whiteboard gestuurd ({len(objects)} objecten).", text_color=CYAN)
+        except Exception as error:
+            messagebox.showerror("Math Studio", f"Kon niet naar Whiteboard sturen.\n{error}", parent=self.window)
+
+    def send_block_to_whiteboard(self, block):
+        self.send_to_whiteboard(block=block)
+
+    # ------------------------------------------------------------------
+    # Toets-modus & nakijken
+    # ------------------------------------------------------------------
+
+    def _exam_blocks(self):
+        return [b for b in self.document.get("blocks", []) if b.get("kind") in ("question", "graph")]
+
+    @staticmethod
+    def _normalize_answer(text):
+        import re
+        t = str(text or "").strip().lower()
+        t = t.replace("−", "-").replace("×", "*").replace("÷", "/").replace(",", ".")
+        t = re.sub(r"\s+", "", t)
+        t = t.replace("x^2", "x**2").replace("^", "**")
+        return t.rstrip(".")
+
+    @classmethod
+    def _answers_match(cls, expected, given):
+        exp, got = cls._normalize_answer(expected), cls._normalize_answer(given)
+        if not exp or not got:
+            return False
+        if exp == got:
+            return True
+        # Numerieke vergelijking (breuken, decimalen, wortels)
+        try:
+            from fractions import Fraction
+            fe = Fraction(exp) if "/" in exp else Fraction(exp)
+            fg = Fraction(got) if "/" in got else Fraction(got)
+            if fe == fg:
+                return True
+        except Exception:
+            pass
+        try:
+            if abs(float(exp) - float(got)) < 1e-6:
+                return True
+        except Exception:
+            pass
+        # Algebraïsche equivalentie via de wiskundige verifier
+        try:
+            from core.math_verifier import verify_algebraic_equivalence
+            if verify_algebraic_equivalence(expected, given).is_verified:
+                return True
+        except Exception:
+            pass
+        return False
+
+    def start_exam_mode(self):
+        """Fullscreen student view: questions only, no answers or explanations."""
+        blocks = self._exam_blocks()
+        if not blocks:
+            self.status.configure(text="Geen vragen in dit document voor de toetsmodus.", text_color="#FF9090")
+            return
+        screen = ctk.CTkToplevel(self.window)
+        screen.title("TOETS — " + (self.document.get("title") or "Werkblad"))
+        screen.attributes("-fullscreen", True)
+        screen.configure(fg_color="#F7F9FB")
+        from ui.motion import fade_in; fade_in(screen, steps=8)
+        header = ctk.CTkFrame(screen, fg_color="#09111D", height=64, corner_radius=0)
+        header.pack(fill="x")
+        ctk.CTkLabel(header, text=(self.document.get("title") or "TOETS").upper(),
+                     font=("Segoe UI", 22, "bold"), text_color="#EAF8FF").pack(side="left", padx=24, pady=14)
+        ctk.CTkLabel(header, text="Druk op Escape om af te sluiten", text_color="#91AABD").pack(side="right", padx=24)
+        body = ctk.CTkScrollableFrame(screen, fg_color="transparent")
+        body.pack(fill="both", expand=True, padx=40, pady=24)
+        for index, block in enumerate(blocks, 1):
+            card = ctk.CTkFrame(body, fg_color="#FFFFFF", corner_radius=10)
+            card.pack(fill="x", pady=8)
+            text = f"{index}. {block.get('prompt', '')}"
+            if block.get("points") not in (None, "", 1):
+                text += f"   ({block['points']} pt)"
+            ctk.CTkLabel(card, text=text, font=("Segoe UI", 17), text_color="#111820",
+                         anchor="w", justify="left", wraplength=1100).pack(anchor="w", padx=20, pady=(14, 4))
+            if block.get("kind") == "graph":
+                ctk.CTkLabel(card, text="Teken hier je grafiek.", font=("Segoe UI", 13, "italic"),
+                             text_color="#666666", anchor="w").pack(anchor="w", padx=20, pady=(0, 12))
+            else:
+                ctk.CTkLabel(card, text="Antwoord: ______________________________", font=("Segoe UI", 15),
+                             text_color="#245E86", anchor="w").pack(anchor="w", padx=20, pady=(0, 14))
+        screen.bind("<Escape>", lambda _e: screen.destroy())
+
+    def start_grading_mode(self):
+        """Teacher grading dialog: enter student answers, auto-check each item."""
+        blocks = self._exam_blocks()
+        if not blocks:
+            self.status.configure(text="Geen vragen om na te kijken.", text_color="#FF9090")
+            return
+        dialog = ctk.CTkToplevel(self.window)
+        dialog.title("Nakijken — " + (self.document.get("title") or "Werkblad"))
+        dialog.geometry("760x640")
+        dialog.configure(fg_color=NAVY)
+        dialog.transient(self.window)
+        from ui.motion import animate_popup; animate_popup(dialog)
+        ctk.CTkLabel(dialog, text="ANTWOORDEN VAN DE LEERLING", font=("Segoe UI", 18, "bold"),
+                     text_color=TEXT).pack(anchor="w", padx=20, pady=(16, 6))
+        frame = ctk.CTkScrollableFrame(dialog, fg_color="transparent")
+        frame.pack(fill="both", expand=True, padx=16, pady=8)
+        entries = []
+        for index, block in enumerate(blocks, 1):
+            card = ctk.CTkFrame(frame, fg_color=PANEL, corner_radius=8)
+            card.pack(fill="x", pady=4)
+            prompt = f"{index}. {block.get('prompt', '')}"
+            ctk.CTkLabel(card, text=prompt, font=("Segoe UI", 13, "bold"), text_color=TEXT,
+                         anchor="w", wraplength=640, justify="left").pack(anchor="w", padx=12, pady=(8, 2))
+            ctk.CTkLabel(card, text=f"Verwacht: {block.get('answer', '—')}  •  {block.get('points', 1)} pt",
+                         font=("Segoe UI", 11), text_color=MUTED, anchor="w").pack(anchor="w", padx=12)
+            entry = ctk.CTkEntry(card, placeholder_text="Antwoord leerling")
+            entry.pack(fill="x", padx=12, pady=(4, 2))
+            verdict = ctk.CTkLabel(card, text="", font=("Segoe UI", 12, "bold"), anchor="w")
+            verdict.pack(anchor="w", padx=12, pady=(0, 8))
+            entries.append((block, entry, verdict))
+
+        score_label = ctk.CTkLabel(dialog, text="", font=("Segoe UI", 15, "bold"), text_color=CYAN)
+        score_label.pack(anchor="w", padx=20, pady=(0, 6))
+
+        def grade():
+            total = earned = 0
+            for block, entry, verdict in entries:
+                points = block.get("points", 1)
+                try:
+                    points = int(points)
+                except (TypeError, ValueError):
+                    points = 1
+                total += points
+                if self._answers_match(block.get("answer", ""), entry.get()):
+                    earned += points
+                    verdict.configure(text="✓ Juist", text_color="#7EE2A8")
+                else:
+                    verdict.configure(text="✗ Fout", text_color="#FF9090")
+            score_label.configure(text=f"Score: {earned}/{total} punten")
+
+        primary(dialog, "CONTROLEER ALLES", grade).pack(fill="x", padx=20, pady=(4, 16))
+
+    def send_algebra_to_whiteboard(self):
+        """Solve the selected block's equation and send steps to the Whiteboard."""
+        block = next((b for b in self.document["blocks"] if b["id"] == self.selected), None)
+        raw = (block.get("prompt", "") if block else "") or self.block_prompt.get("1.0", "end-1c").strip()
+        if not raw:
+            self.status.configure(text="Selecteer een blok of typ een vergelijking.", text_color="#FF9090")
+            return
+        has_relation = "=" in raw or any(op in raw for op in ("<=", ">=", "<", ">", "≤", "≥"))
+        if not has_relation:
+            self.status.configure(text="Geen vergelijking of ongelijkheid herkend in de tekst.", text_color="#FF9090")
+            return
+        try:
+            from core.whiteboard.algebra_engine import AlgebraEngine
+            from core.whiteboard.models import AlgebraBlockObject
+            from apps.whiteboard import open_whiteboard
+            if any(op in raw for op in ("<=", ">=", "≤", "≥", "<", ">")):
+                res = AlgebraEngine.solve_inequality(raw)
+            else:
+                res = AlgebraEngine.solve_equation(raw)
+            if res.error:
+                self.status.configure(text=f"Kon niet oplossen: {res.error}", text_color="#FF9090")
+                return
+            step_dicts = [s.to_dict() for s in res.steps]
+            blk = AlgebraBlockObject(
+                x=0.0, y=0.0, title=f"Algebra ({res.kind})",
+                original_expression=res.original, solutions=res.solutions,
+                steps=step_dicts, interval_notation=res.interval_notation,
+            )
+            open_whiteboard(self.app, objects=[blk])
+            self.status.configure(text="Algebra-oplossing met stappen naar Whiteboard gestuurd.", text_color=CYAN)
+        except Exception as error:
+            messagebox.showerror("Math Studio", f"Kon algebra niet naar Whiteboard sturen.\n{error}", parent=self.window)
+
     def save_selected_to_bank(self):
         block = next((b for b in self.document["blocks"] if b["id"] == self.selected), None)
         if not block: return
         bank = load_question_bank(); bank.append(dict(block)); save_question_bank(bank)
 
 
-def open_math_studio(app):
-    return MathStudio(app)
+def open_math_studio(app, document_id=None):
+    return MathStudio(app, document_id=document_id)

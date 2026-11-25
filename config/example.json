@@ -1,0 +1,62 @@
+{
+    "_comment": "Example only. MarwanaOS reads its real config from %LOCALAPPDATA%\\MarwanaOS\\marwanaos.json. See core/config.py DEFAULT_CONFIG for all supported keys.",
+    "appearance": "dark",
+    "language": "nl",
+    "wallpaper": "wallpaper.png",
+    "hotkey": "<Alt-a>",
+    "palette_hotkey": "<Control-space>",
+    "favorites": [],
+    "recent_apps": [],
+    "updates": { "auto_check_on_startup": true },
+    "motion": { "enabled": true, "speed": "normal" },
+    "boot": { "enabled": true, "reduced_motion": false },
+    "ai": {
+        "context_size": 2048,
+        "keep_alive": "5m",
+        "auto_start_runtime": true,
+        "ollama_path": "",
+        "last_mode": "Balanced+ Mode",
+        "chat_font_size": 13,
+        "chat_diagnostics": true
+    },
+    "chat": {
+        "theme": "scientific_dark",
+        "font_family": "Segoe UI",
+        "font_size": 13,
+        "code_font_size": 11,
+        "show_timestamps": true,
+        "code_line_numbers": true,
+        "compact_messages": false,
+        "auto_scroll": true,
+        "confirm_delete": true,
+        "enter_sends": false,
+        "math_rendering": true,
+        "emoji_display": true,
+        "show_diagnostics": true,
+        "recent_emoji": [],
+        "favorite_emoji": []
+    },
+    "personalization": {
+        "wallpaper_path": "",
+        "wallpaper_mode": "fill",
+        "accent_color": "#58D6E8"
+    },
+    "accessibility": { "text_scale": 1.0 },
+    "notifications": {
+        "enabled": true,
+        "sound": false,
+        "display_duration_seconds": 4.0,
+        "keep_history": true,
+        "max_history": 100,
+        "retention_days": 7,
+        "app_filters": {},
+        "max_visible_toasts": 4,
+        "position": "top-right",
+        "quiet_hours": {
+            "enabled": false,
+            "start": "08:00",
+            "end": "15:15",
+            "weekdays_only": true
+        }
+    }
+}

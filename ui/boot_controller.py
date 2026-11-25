@@ -16,7 +16,7 @@ from ui.boot_status import checks
 class BootController:
     """Coordinates video playback, audio soundtrack, diagnostic checks and smooth handoff."""
 
-    FRAME_MS = 33  # ~30 FPS
+    FRAME_MS = 24  # ~42 FPS pacing for extra-smooth tweens
 
     AWAKENING_MS = 1400
     MOMENTUM_MS = 2200
@@ -72,7 +72,20 @@ class BootController:
             return 0.0
         return max(0.0, time.perf_counter() - self._start_time)
 
-    def _tween(self, duration_ms: int, update: Callable[[float, float], None], complete: Callable[[], None]) -> None:
+    @staticmethod
+    def _ease(t: float, kind: str) -> float:
+        """Organic easing so motion accelerates and settles instead of moving linearly."""
+        t = min(1.0, max(0.0, t))
+        if kind == "out":
+            return 1.0 - (1.0 - t) ** 3
+        if kind == "in":
+            return t * t * t
+        if kind == "linear":
+            return t
+        # smoothstep — gentle ease-in and ease-out
+        return t * t * (3.0 - 2.0 * t)
+
+    def _tween(self, duration_ms: int, update: Callable[[float, float], None], complete: Callable[[], None], ease: str = "io") -> None:
         """Wall-clock synchronized frame pacing."""
         if duration_ms <= 0:
             update(1.0, self._get_elapsed())
@@ -88,8 +101,9 @@ class BootController:
             now = time.perf_counter()
             elapsed_sec = now - t_start
             linear = min(1.0, elapsed_sec / target_dur_sec)
+            eased = self._ease(linear, ease)
 
-            update(linear, self._get_elapsed())
+            update(eased, self._get_elapsed())
 
             if linear < 1.0:
                 loop_took = (time.perf_counter() - now) * 1000.0
@@ -170,6 +184,9 @@ class BootController:
     def _start_identity(self, instant: bool = False) -> None:
         if self.done:
             return
+        # Build the desktop early — during the identity phase there is ~3.4 s
+        # of headroom before the reveal, so the handoff never hitches.
+        self._prepare_desktop()
         self.renderer.set_state(4, 0.0, statuses=self.statuses, elapsed=self._get_elapsed())
         duration = 0 if instant else self.IDENTITY_MS
         self._tween(duration,
@@ -212,14 +229,22 @@ class BootController:
             return
         self.done = True
         self.cancel()
-
-        # Ensure audio and video resources are cleanly halted and closed
-        self.audio.cleanup()
-
-        if hasattr(self.renderer, "cleanup"):
-            try:
-                self.renderer.cleanup()
-            except Exception:
-                pass
         self._prepare_desktop()
         self.on_complete()
+        # Heavy teardown (decoder thread join, audio device release) is deferred
+        # until after the reveal animation so it can't stall the final frames.
+        try:
+            self.app.after(700, self._cleanup_resources)
+        except Exception:
+            self._cleanup_resources()
+
+    def _cleanup_resources(self) -> None:
+        try:
+            self.audio.cleanup()
+        except Exception:
+            pass
+        try:
+            if hasattr(self.renderer, "cleanup"):
+                self.renderer.cleanup()
+        except Exception:
+            pass

@@ -61,6 +61,33 @@ class AddObjectCommand(Command):
             page.remove_object(self.obj.id)
 
 
+class AddObjectsCommand(Command):
+    """Adds multiple objects to a page as a single undoable step."""
+
+    def __init__(
+        self,
+        page_id: str,
+        objects: list[WhiteboardObject],
+        description: str = "Objecten toevoegen",
+    ) -> None:
+        self.page_id = page_id
+        self.objects = list(objects)
+        self.description = description
+
+    def execute(self, document: WhiteboardDocument) -> None:
+        page = document.get_page(self.page_id)
+        if page:
+            for obj in self.objects:
+                if obj not in page.objects:
+                    page.add_object(obj)
+
+    def undo(self, document: WhiteboardDocument) -> None:
+        page = document.get_page(self.page_id)
+        if page:
+            ids = {o.id for o in self.objects}
+            page.objects = [o for o in page.objects if o.id not in ids]
+
+
 class RemoveObjectCommand(Command):
     """Removes a single object from a page, remembering its original position."""
 

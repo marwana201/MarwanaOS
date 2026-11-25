@@ -34,12 +34,16 @@ DEFAULT_CONFIG = {
     "palette_hotkey": "<Control-space>",
     "favorites": [],
     "recent_apps": [],
+    "updates": {"auto_check_on_startup": True, "channel": "stable"},
+    "backups": {"auto": "off"},
+    "logging": {"level": "info"},
+    "accessibility": {"text_scale": 1.0},
     "motion": {"enabled": True, "speed": "normal"},
     "boot": {"enabled": True, "reduced_motion": False},
     "ai": {
         "context_size": 2048,
         "keep_alive": "5m",
-        "history_token_budget": 900,
+        "history_token_budget": 1600,
         "auto_start_runtime": True,
         "ollama_path": "",
         "preload_model": False,
@@ -58,7 +62,6 @@ DEFAULT_CONFIG = {
         "auto_scroll": True,
         "confirm_delete": True,
         "enter_sends": False,
-        "sidebar_width": 260,
         "math_rendering": True,
         "emoji_display": True,
         "show_diagnostics": True,
@@ -71,19 +74,6 @@ DEFAULT_CONFIG = {
         "accent_color": "#58D6E8",
     },
 
-    "display_guard": {
-        "privacy_enabled": True,
-        "power_guard_enabled": True,
-        "auto_extend": False,
-        "blocked_apps": [
-            "WhatsApp",
-            "Teams",
-            "Discord",
-            "Outlook",
-            "Telegram",
-            "Signal"
-        ]
-    },
     "notifications": {
         "enabled": True,
         "sound": False,
@@ -92,15 +82,37 @@ DEFAULT_CONFIG = {
         "max_history": 100,
         "retention_days": 7,
         "app_filters": {},
-        "min_priority": "low"
+        "max_visible_toasts": 4,
+        "position": "top-right",
+        "min_priority": "low",
+        "sound_type": "SystemNotification",
+        "sound_file": "",
+        "quiet_hours": {
+            "enabled": False,
+            "start": "08:00",
+            "end": "15:15",
+            "weekdays_only": True,
+            "follow_schedule": False
+        }
     }
 }
 
 
-_NESTED_KEYS = ("display_guard", "motion", "personalization", "boot", "ai", "chat", "notifications")
+_NESTED_KEYS = ("motion", "personalization", "boot", "ai", "chat", "notifications", "updates", "accessibility")
 _cache_lock = threading.RLock()
 _cached_config = None
 _cached_mtime_ns = None
+_last_load_error = None
+
+
+def last_config_error():
+    """Return the last config load error, or None when the file is healthy."""
+    return _last_load_error
+
+
+def accent_color():
+    """Return the configured UI accent color (applies on next app start)."""
+    return load_config().get("personalization", {}).get("accent_color", "#58D6E8")
 
 
 def _merge_config(data):
@@ -124,7 +136,7 @@ def _merge_config(data):
 
 def load_config():
     """Return the user configuration, reading disk only when the file changed."""
-    global _cached_config, _cached_mtime_ns
+    global _cached_config, _cached_mtime_ns, _last_load_error
 
     with _cache_lock:
         CONFIG_DIR.mkdir(
@@ -133,6 +145,7 @@ def load_config():
         )
 
         if not CONFIG_FILE.exists():
+            _last_load_error = None
             save_config(copy.deepcopy(DEFAULT_CONFIG))
             return copy.deepcopy(_cached_config)
 
@@ -153,10 +166,12 @@ def load_config():
                 data = json.load(file)
             _cached_config = _merge_config(data)
             _cached_mtime_ns = mtime_ns
+            _last_load_error = None
             return copy.deepcopy(_cached_config)
         except Exception as error:
             from core.logger import get_logger
             get_logger("Config").error("Config load error: %s", error)
+            _last_load_error = str(error)
             # Keep retrying a damaged file instead of caching the fallback.
             return copy.deepcopy(DEFAULT_CONFIG)
 

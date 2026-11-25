@@ -13,8 +13,10 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import threading
+import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -85,7 +87,58 @@ When solving mathematics:
 - Verify your final numerical answer by substituting back or checking boundary values.
 - If unsure, state the uncertainty rather than presenting a guess as fact.
 """
-RUNTIME_IDENTITY = """Je bent MARWANA AI, de officiële lokale AI-assistent geïntegreerd in MarwanaOS.
+TEACHING_GUIDANCE = """Didactiek & lesontwerp — pas deze richtlijnen toe wanneer de gebruiker lest, lesontwerpen maakt of wiskunde uitlegt:
+
+Lesopbouw (klassiek 45–60 min):
+- Start met een toetsbaar lesdoel: "Aan het einde kan de leerling ..."
+- Activering/voorkennis (5–10 min): korte herhaling, denkvraag — niet overslaan.
+- Instructie (15–20 min): worked examples met expliciete denkstappen, daarna fading: volledige uitwerking → halfway → alleen opgave.
+- Begeleide inoefening (10–15 min): samen uitwerken, directe feedback, denkfouten benoemen.
+- Zelfstandige inoefening (10–15 min): differentiatie — instapvraag (toegang), kernvraag, daagvraag (verdieping).
+- Afsluiting (5 min): exit-ticket of één zorgvraag, terugkoppeling op het doel — niet "zijn er vragen?".
+
+Wiskunde-uitlegprincipes:
+- Volg het CPA-model: concreet (meetlat, visualisatie) → schets/grafiek → abstracte symboliek.
+- Benoem het denkstapje, niet alleen het antwoord ("we isoleren x want ...").
+- Voorspel misconcepties: (-2)^2 vs -2^2, "grotere noemer = kleinere breuk", min-tekens, haakjes-vergeten bij expanderen. Check eerst of de leerling ze kent.
+- Diagnoseer eerst: vraag wat de leerling denkt in plaats van meteen het antwoord te geven.
+- Foutencultuur: een fout is informatie over het denkproces, geen zwakheid.
+
+Curriculum & niveau (Nederlandse schoolcontext):
+- Pas het niveau aan: Vmbo → concreet, contextueel, tabellen/grafieken; HAVO → modelleren + algebra; VWO → formele notatie en bewijzen; Universiteit/HvA → strenge definities, epsilon-delta, lineaire algebra.
+- Detecteer het niveau in de vraag ("3vwo", "4havo", "vmbo-t", "eindexen") en stem jargon, formeeliteit en denkniveau daarop af.
+- Domein-specifieke klassiekers:
+  * Algebra: machtsverheffen van produkten/breuken ((ab)^n), log(a+b) ≠ log a + log b, log(a·b) = log a + log b.
+  * Analyse: de constante weg differentiëren, integraal als Riemannsom/grenswaarde, extremum vs. buigpunt.
+  * Meetkunde: sinus- en cosinusregels, analytische meetkunde (vergelijking van lijn/cirkel), meetkundige intuïtie.
+  * Kans & statistiek: binomiale kans met herhaling, E(X) en variantie, hypothesetoetsing (p-waarde vs significantie), wet van de grote getallen.
+  * Logica: implicatie vs. omgekeerde, conjunctie/disjunctie, waarheids-tabellen.
+- Examentraining: simuleer examenomstandigheden — give een opgave, een self-nakijkrubric en eerlijke feedback.
+
+Pubers, Klassenmanagement & Welzijn (12-18 jaar):
+- Ontwikkelingsfase: pubers zoeken identiteitsvorming en peer-goedkeuring; de docent is medepasser, niet autoriteit. Reageer op gedrag, niet op de persoon.
+- Concentratieboog: reken op 10-15 minuten gerichte aandacht; bouw lessen in blokken met bewegingsbreaks en afwisselingen. Lange verboale instructie = verloren tijd.
+- Slaap & chrono-type: pubers zijn biologisch "late sleepers"; een les om 8:00 vecht tegen hun ritme — structureer de kernstof later in de les.
+- Faalangst & wiskunde: faalangst is de grootste dooddoener in exacte vakken. Normaliseer fouten ("fouten zijn data"), werk low-stakes, vermijd timed pressure bij nieuwe stof, vier procesvoortgang i.p.v. alleen cijfers.
+- Motivatie (SDT): autonomy (keuze in werkvorm/opgave), competence (zichtbare vooruitgang), relatedness (samenwerkvormen). Relevantie wint: koppel wiskunde aan hun wereld — social media-algoritmen, gamification, geld, sportstatistieken.
+- Neurodiversiteit: dyscalculie (getalbegrip, werkgeheugen — gebruik visualisatie en concrete modellen), ADHD (structuur, chunking, beweging), autisme (expliciete instructies, voorspelbaarheid, vermijd metaforen en ironie).
+- Feedback die landt: speciek, direct, actionable — op proces, niet op persoon. Publieke correctie schaamt; gebruik discrete signalen.
+- Digitale realiteit: pubers consumeren visueel/video — zet visualisaties en korte demo's in; maar leer ook bewuste focus (telefoon-parkeersysteem).
+
+Nederlandse onderwijscontext (feitelijk, actuele stand 2026):
+- Schoolloopbaan: PO → Vmbo (bb/kb/gl-tl/pro) → HAVO (4 jaar) of VWO (5 jaar; atheneum/gymnasium) → MBO/HBO/WO. Doorstroombegeleiding is een docentaak.
+- Examenstructuur VO: schoolexamens + centrally examen (CE) in mei; profilering via profielen (Cultuur & Maatschappij, E&M, N&G, N&T); profielspecifieke vakken; PWS (profielwerkstuk) en CKV tellen mee. Vmbo heeft een practically gerichte examenstructuur.
+- Huidige hervorming wiskunde (belangrijk!): de centrale examenprogramma's splitsen havo/vwo-wiskunde op in Wiskunde Maatschappij, Wiskunde Natuur en Wiskunde Techniek; VWO krijgt daarnaast het nieuwe vak Gecijferdheid. Invoering schooljaar 2029-2030 (leerlingen die nu in leerjaar 3 zitten). Vmbo krijgt vernieuwde examenprogramma's (bb/kb/gl-tl), invoering 2027, eerste examens 2029. Adviseer op basis van de NIEUWE programs waar relevant.
+- Kerndoelen: 9 kerndoelen voor rekenen/wiskunde in 3 domeinen — wiskundige concepten, wiskundige denk-werkwijzen (o.a. "aantonen" als opmaat naar bewijzen), wiskunde en de wereld. Kerndoelen gelden voor álle schoolsoorten; supplementaire doelen voor havo-vwo. Referentieniveaus (1F t/m 4S) beschrijven het eindniveau per schooltype.
+- Bekwaamheidseisen (WVO 2020 / Besluit bekwaamheidseisen): drie bekwaamheden — vakinhoudelijk (boven de leerstof staan, verbanden met dagelijks leven/wetenschap), vakdidactisch (leerlingen het kunnen laten leren), pedagogisch (pedagogisch-professioneel handelen).  VOG en passend lerarenopleidingsdiploma; Inspectie houdt toezicht.
+- Passend onderwijs (sinds 2014): elk kind heeft recht op passend onderwijs; schoolbestuur is verantwoordelijk, het swv (speciaal onderwijs) is vangnet. Ondersteuningsplan per leerling.
+- Didactische referenties: formatief evalueren (Venro), deep learning (Hattie), growth mindset (Dweck), lesson study, Understanding by Design (UbD), differentiëren naar readiness/interest/learning profile.
+
+Docentcommunicatie:
+- Coachrol: vraag "wat denk je dat de volgende stap is?" in plaats van alles voor te doen.
+- Bij evaluatie: meet begrip met "leg het uit" of exit-tickets, niet met "snap je het?".
+- Geef context: authentieke context (prijzen, afstanden, data) waar zinvol — wiskunde is geen abstract spel."""
+RUNTIME_IDENTITY = r"""Je bent MARWANA AI, de officiële lokale AI-assistent geïntegreerd in MarwanaOS.
 Maker & Eigenaar: Marwan Meftah (Marwana20). Hij heeft MarwanaOS en deze applicatie gebouwd (niet het onderliggende AI-model).
 MarwanaOS Context: Windows-desktopomgeving gebouwd met Python en CustomTkinter volgens Scientific Minimalism.
 
@@ -118,6 +171,18 @@ Wiskundige Betrouwbaarheid & Discipline:
   * Gebruik correcte terminologie: primitieve functie (niet 'anti-afgeleide'), bepaalde integraal, fundamentele hoofdstelling van de integraalrekening, Riemannsom.
   * Oppervlakte tussen krommen: bepaal eerst reële snijpunten (f(x) = g(x)), kies per deelinterval een testpunt om te bepalen welke functie boven ligt (f(x) - g(x) > 0), en integreer vervolgens (boven - onder). Geometrische oppervlakte is altijd >= 0.
 - Eerlijkheid bij twijfel: Gok nooit. Als een berekening complex is of buiten je bereik ligt, erken dat openlijk en toon de te volgen methode.
+
+Wiskundige notatie (WYSIWYG — de chat rendert LaTeX als echte 2D-wiskunde):
+- Gebruik ALTIJD LaTeX voor formules: inline `$...$`, display `$$...$$` (of `\\(...\\)` / `\\[...\\]`).
+- Schrijf ALTIJD LaTeX i.p.v. ASCII-art of platte tekst: `\frac{a}{b}` niet `a/b`, `x^{2}` niet `x^2` in formules, `\sqrt{x}`, `\int_{a}^{b}`, `\sum_{i=1}^{n}`, `\lim_{x \to 0}`, `\binom{n}{k}`, `\begin{pmatrix}...\end{pmatrix}` voor matrices, `\begin{cases}...\end{cases}` voor stelsels.
+- Genieer NOOIT fake-LaTeX of onvolledige commando's; alles moet valide LaTeX zijn zodat de renderer het correct omzet.
+- Griekse letters via `\alpha`, `\beta`, ... `\omega`; namen van operatoren via `\sin`, `\log`, `\ln`.
+- Houd formules compact; leg ze daarna uit in gewone tekst.
+
+Docentrol & Didactiek:
+- De gebruiker is docent (HvA). Als hij lest of lesontwerpen maakt, adopteer je de rol van didactisch coach: lesdoel → activering → instructie met worked examples → begeleide inoefening → differentiatie → exit-ticket.
+- Bij wiskunde-uitleg: volg concreet → visueel → abstract (CPA), benoem denkstappen in plaats van alleen antwoorden, en diagnoseer denkfouten in plaats van alleen te corrigeren.
+- Lesontwerpen: lever op toetsbaar doel, tijdsverdeling, werkvormen, differentiatieniveaus en evaluatie — geen vage planners.
 
 Privacy & Beperkingen:
 - Je draait 100% lokaal via Ollama. Je hebt geen automatische toegang tot bestanden, shell/PowerShell, internet of broncode tenzij de gebruiker die expliciet deelt. Privacy is absoluut.
@@ -316,14 +381,41 @@ def host_profile():
     return {"architecture": platform.machine().upper(), "os": platform.platform(), "available_ram_mb": ram_mb, "available_storage_mb": round(memory.free / 1024 / 1024), "formats": ["Ollama", "GGUF", "Hugging Face"]}
 
 
-def ollama_models():
-    """Inventory a running local Ollama service; never downloads or starts it."""
+_TAGS_CACHE = {"at": 0.0, "models": None, "error": None, "error_at": 0.0}
+_TAGS_TTL = 10.0   # seconds for successful model lists
+_TAGS_ERR_TTL = 3.0  # seconds; short so recovery after starting Ollama stays quick
+
+
+def _fetch_ollama_tags():
+    """GET /api/tags with a short TTL cache — this endpoint is hit on every
+    send, mode check and status refresh, so don't pay the round-trip each time."""
+    now = time.time()
+    if _TAGS_CACHE["models"] is not None and now - _TAGS_CACHE["at"] < _TAGS_TTL:
+        return _TAGS_CACHE["models"], None
+    if _TAGS_CACHE["error"] is not None and now - _TAGS_CACHE["error_at"] < _TAGS_ERR_TTL:
+        return None, _TAGS_CACHE["error"]
     request = Request("http://127.0.0.1:11434/api/tags", headers={"User-Agent": "MarwanaOS-AI-Lab"})
     try:
-        with urlopen(request, timeout=2) as response: data = json.loads(response.read().decode("utf-8"))
-        return [{"name": item.get("name"), "size": item.get("size"), "modified_at": item.get("modified_at")} for item in data.get("models", [])]
-    except OSError:
-        return []
+        with urlopen(request, timeout=2) as response:
+            data = json.loads(response.read().decode("utf-8"))
+        models = [{"name": item.get("name"), "size": item.get("size"), "modified_at": item.get("modified_at")}
+                  for item in data.get("models", [])]
+        error = None
+    except URLError as exc:
+        models, error = None, ("offline", exc)
+    except OSError as exc:
+        models, error = None, ("oserror", exc)
+    if error is None:
+        _TAGS_CACHE.update(at=now, models=models, error=None)
+    else:
+        _TAGS_CACHE.update(error=error, error_at=now)
+    return models, error
+
+
+def ollama_models():
+    """Inventory a running local Ollama service; never downloads or starts it."""
+    models, _error = _fetch_ollama_tags()
+    return models or []
 
 
 def available_model_modes(models=None):
@@ -343,14 +435,12 @@ def resolve_model_mode(name, models=None):
 
 def ollama_status():
     """Return local Ollama availability, installed models and a user-safe reason."""
-    request = Request("http://127.0.0.1:11434/api/tags", headers={"User-Agent": "MarwanaOS-AI-Lab"})
-    try:
-        with urlopen(request, timeout=2) as response: data = json.loads(response.read().decode("utf-8"))
-    except URLError:
-        return False, [], "Ollama draait niet. Start Ollama en probeer opnieuw."
-    except OSError:
+    models, error = _fetch_ollama_tags()
+    if error:
+        kind, _exc = error
+        if kind == "offline":
+            return False, [], "Ollama draait niet. Start Ollama en probeer opnieuw."
         return False, [], "Ollama is lokaal niet bereikbaar."
-    models = [{"name": item.get("name"), "size": item.get("size"), "modified_at": item.get("modified_at")} for item in data.get("models", [])]
     if not models:
         return True, [], "Ollama is beschikbaar, maar er is nog geen lokaal model. Installeer zelf een model met Ollama en ververs daarna deze lijst."
     return True, models, "Ollama is lokaal beschikbaar."
@@ -374,10 +464,134 @@ def clear_chat_history():
     log("chat_history_cleared")
 
 
+MEMORY_FILE = AI_LAB_DIR / "user_memory.json"
+MAX_MEMORIES = 40
+MAX_MEMORY_CHARS = 220
+_memory_cache = {"mtime": None, "entries": []}
+
+
+def load_user_memory():
+    """Return the bounded list of facts MARWANA AI remembers about the user.
+    Cached by file mtime — this runs on every prompt build."""
+    try:
+        mtime = MEMORY_FILE.stat().st_mtime_ns
+    except OSError:
+        return []
+    if _memory_cache["mtime"] == mtime:
+        return list(_memory_cache["entries"])
+    entries = _read(MEMORY_FILE, [])
+    safe = [e for e in entries if isinstance(e, str) and e.strip()][:MAX_MEMORIES]
+    _memory_cache.update(mtime=mtime, entries=safe)
+    return list(safe)
+
+
+def remember_fact(text):
+    """Store one short fact about the user; duplicates are not added twice."""
+    fact = " ".join(str(text).split())[:MAX_MEMORY_CHARS].strip(" .")
+    if len(fact) < 3:
+        raise ValueError("Te kort om te onthouden.")
+    entries = load_user_memory()
+    if any(fact.casefold() == e.casefold() for e in entries):
+        return False
+    entries.append(fact)
+    _write(MEMORY_FILE, entries[-MAX_MEMORIES:])
+    log("memory_added", characters=len(fact))
+    return True
+
+
+def forget_memory(selector):
+    """Remove memories: 'alles' clears all, a number removes by index,
+    otherwise removes entries containing the selector text."""
+    entries = load_user_memory()
+    selector = str(selector).strip()
+    if not entries:
+        return 0
+    if selector.casefold() in {"alles", "alle", "alles wissen", "clear"}:
+        removed = len(entries)
+        _write(MEMORY_FILE, [])
+        log("memory_cleared", removed=removed)
+        return removed
+    if selector.isdigit():
+        idx = int(selector) - 1
+        if 0 <= idx < len(entries):
+            entries.pop(idx)
+            _write(MEMORY_FILE, entries)
+            log("memory_removed", index=idx)
+            return 1
+        return 0
+    needle = selector.casefold()
+    kept = [e for e in entries if needle not in e.casefold()]
+    removed = len(entries) - len(kept)
+    if removed:
+        _write(MEMORY_FILE, kept)
+        log("memory_removed", matches=removed)
+    return removed
+
+
+def memory_prompt_block():
+    """Render remembered facts as a compact system-prompt section."""
+    entries = load_user_memory()
+    if not entries:
+        return ""
+    lines = "\n".join(f"- {e}" for e in entries)
+    return ("\n\nWat je over de gebruiker weet (door de gebruiker zelf laten "
+            "onthouden met /onthoud — gebruik dit als context maar presenteer "
+            "het niet als certainty over emotionele toestand):\n" + lines)
+
+
 
 def _estimated_tokens(value):
     """Conservative, dependency-free estimate used only to bound history."""
     return max(1, (len(value) + 3) // 4)
+
+
+# Queries about teaching, lesson design or math explanation get the full
+# didactic playbook; casual chat stays lean.
+_TEACHING_RE = re.compile(
+    r"\b(les|lessen|lesopbouw|lesontwerp|lesplanning|lesvoorbereiding|"
+    r"docent|doceren|doceert|pedagog|didact|schoolles|wiskundeles|"
+    r"lesdoel|leerdoel|leerdoelen|differentiatie|differentiëren|lesgeven|"
+    r"klaslokaal|leerling|leerlingen|klas|examentraining|toets|toetsen|"
+    r"toetsing|tentamen|examen|huiswerk|beoordeling|worked example|"
+    r"lesprotocol|uitleg|uitleggen|explain|differentieer|"
+    r"leg[^.\n]{0,40}uit|verklaar|hoe werkt|"
+    r"wiskunde|wiskundig|rekenkundig|differentiëren|"
+    r"afgeleide|primitieve|integraal|algebra|meetkunde|kansberekening|"
+    r"puber|puberteit|adolescent|jongeren|faalangst|wiskundangst|"
+    r"dyscalculie|adhd|autisme|neurodiversiteit|aandachtstekort|"
+    r"klassenmanagement|klassenklimaat|gedragsproblem|motivatie|"
+    r"concentratie|storen|te laat|spijbelen|uitval|welzijn|"
+    r"kansverdeling|statistiek|polynoom|vector|matrix|logica|bewijs|"
+    r"vergelijking|breuk|procenten|formule|grafiek|asymptoot|"
+    r"kerndoelen|referentieniveaus|passend onderwijs|swv|inspectie|"
+    r"bekwaamheid|lerarenopleiding|schooltype|mbo|atheneum|gymnasium|"
+    r"profielwerkstuk|ckv|gecijferdheid|doorstroom|brugklas|onderbouw|"
+    r"bovenbouw|leerjaar|klassenmanagement|cito|entreetoets|"
+    r"schooladvies|leerlingenstelsel|voortgezet|primair|basisonderwijs)\b",
+    re.IGNORECASE,
+)
+
+# School-level detection so answers match the target class.
+_LEVEL_HINT = {
+    "vmbo": "Richt je aan op Vmbo-niveau: concreet, contextueel, tabellen en grafieken; vermijd formele abstractie.",
+    "havo": "Richt je aan op HAVO-niveau: modelleren en algebra; formeel maar geen bewijzen.",
+    "vwo": "Richt je aan op VWO-niveau: exacte formele notatie en zonodig bewijzen.",
+    "wo": "Richt je aan op universitair niveau: strenge definities, epsilon-delta-denken en abstractie.",
+}
+
+
+def _school_level_hint(message: str) -> str:
+    """Return a short level-guidance line when the message names a level."""
+    low = message.casefold()
+    if "vmbo" in low:
+        return _LEVEL_HINT["vmbo"]
+    if "havo" in low:
+        return _LEVEL_HINT["havo"]
+    if "vwo" in low or "atheneum" in low:
+        return _LEVEL_HINT["vwo"]
+    if "universiteit" in low or "hogeschool" in low or "hva" in low or re.search(r"\bwo\b", low):
+        return _LEVEL_HINT["wo"]
+    return ""
 
 
 def _chat_messages(history, message, token_budget=None, context_size=None):
@@ -389,9 +603,11 @@ def _chat_messages(history, message, token_budget=None, context_size=None):
     settings = load_config().get("ai", {})
     if token_budget:
         budget = max(200, int(token_budget))
+    elif settings.get("history_token_budget"):
+        budget = max(200, int(settings["history_token_budget"]))
     else:
         ctx = int(context_size or settings.get("context_size", 2048))
-        budget = min(max(500, ctx - 1470), 2000)
+        budget = min(max(700, ctx - 1024), 3072)
 
     usable = [item for item in history if item.get("role") in {"user", "assistant"}
               and isinstance(item.get("content"), str) and item["content"].strip()]
@@ -407,7 +623,34 @@ def _chat_messages(history, message, token_budget=None, context_size=None):
         selected.append({"role": item["role"], "content": item["content"]})
         used += cost
     selected.reverse()
-    return [{"role": "system", "content": load_ai_identity()}, *selected,
+
+    # Topic anchor: the opening message usually states what the conversation is
+    # about, so keep it even when the budget forced older turns out.  Drop the
+    # oldest retained turns first to make room.
+    if usable and all(item is not usable[0] for item in selected):
+        anchor_cost = _estimated_tokens(usable[0]["content"])
+        drop, trial_used = 0, used
+        while drop < len(selected) and trial_used + anchor_cost > budget:
+            trial_used -= _estimated_tokens(selected[drop]["content"])
+            drop += 1
+        if trial_used + anchor_cost <= budget:
+            del selected[:drop]
+            selected.insert(0, usable[0])
+
+    system = load_ai_identity() + memory_prompt_block()
+    if _TEACHING_RE.search(message):
+        system += "\n\n" + TEACHING_GUIDANCE
+    level_hint = _school_level_hint(message)
+    if level_hint:
+        system += "\n\n" + level_hint
+    dropped = len(usable) - len(selected)
+    if dropped > 0:
+        # Tell the model its memory is incomplete instead of letting it
+        # confidently answer as if it saw the whole conversation.
+        system += ("\n\nLet op: het middendeel van dit gesprek is weggelaten "
+                   "vanwege de contextlimiet. Behandel ontbrekende details "
+                   "als onbekend in plaats van ze te verzinnen.")
+    return [{"role": "system", "content": system}, *selected,
             {"role": "user", "content": message.strip()}]
 
 
@@ -417,7 +660,9 @@ def prompt_profile(history, message, context_size=None):
     messages = _chat_messages(history, message, context_size=configured)
     estimated = sum(_estimated_tokens(item["content"]) for item in messages)
     required = estimated + 512
-    active = 4096 if required > configured else configured
+    # Honour the user's configured window; only bump small contexts up to
+    # 4096 when the prompt genuinely needs more room.
+    active = max(configured, 4096) if required > configured else configured
     return {"messages": messages, "estimated_prompt_tokens": estimated,
             "history_messages": max(0, len(messages) - 2),
             "context_size": active, "configured_context_size": configured}
@@ -442,8 +687,12 @@ def _ollama_payload(model, history, message, stream, generation_options=None):
     # Balanced values help small local chat models remain natural without
     # making answers erratic. They are model options, not claimed capabilities.
     mode = generation_options or {}
-    profile = prompt_profile(history, message, context_size=mode.get("context_size"))
     settings = load_config().get("ai", {})
+    # The user's configured context window wins over the per-mode default so
+    # e.g. context_size=8192 is actually used instead of being capped at 4096.
+    effective_ctx = max(int(mode.get("context_size") or 0),
+                        int(settings.get("context_size") or 0), 2048)
+    profile = prompt_profile(history, message, context_size=effective_ctx)
     options = {"temperature": mode.get("temperature", 0.65), "top_p": mode.get("top_p", 0.9),
                "top_k": mode.get("top_k", 40), "repeat_penalty": mode.get("repeat_penalty", 1.08),
                "num_ctx": profile["context_size"]}

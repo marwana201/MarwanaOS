@@ -29,11 +29,19 @@ class MarwanaFormatter(logging.Formatter):
         return super().format(record)
 
 
-def init_logging(level: int = logging.INFO, max_bytes: int = 5 * 1024 * 1024, backup_count: int = 3) -> None:
+def init_logging(level: int | None = None, max_bytes: int = 5 * 1024 * 1024, backup_count: int = 3) -> None:
     """Initialize the root MarwanaOS logger hierarchy and ensure log directories exist."""
     global _initialized
     if _initialized:
         return
+    if level is None:
+        try:
+            from core.config import load_config
+            level_name = str(load_config().get("logging", {}).get("level", "info")).lower()
+        except Exception:
+            level_name = "info"
+        level = {"debug": logging.DEBUG, "info": logging.INFO,
+                 "warning": logging.WARNING}.get(level_name, logging.INFO)
 
     try:
         LOG_DIR.mkdir(parents=True, exist_ok=True)

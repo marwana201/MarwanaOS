@@ -23,6 +23,7 @@ from core.event_catalog import WindowEvents
 from core.logger import get_logger
 from ui.animation_engine import AnimationEngine
 from ui.focus import safe_focus
+from ui.motion import fade_in as _motion_fade_in
 
 logger = get_logger("WindowManager")
 
@@ -125,6 +126,13 @@ def register_window(window: Any, title: str) -> None:
         "animation": animation,
         "focus_job": None,
     }
+
+    # Subtle fade-in on first map — every registered app window gets the
+    # same calm entrance. Respects the user's motion settings.
+    try:
+        window.after_idle(lambda w=window: _motion_fade_in(w, steps=8, step_ms=22))
+    except Exception:
+        pass
 
     def _sync_initial_geometry() -> None:
         if window not in OPEN_WINDOWS:

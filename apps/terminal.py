@@ -1,64 +1,150 @@
+"""MarwanaOS Terminal — functional command runner (cmd.exe based).
+
+Not a full PTY: each entered line runs as ``cmd /c <command>`` and the
+combined output is appended to the scrollback. Supports command history
+with the Up/Down arrows.
+"""
+import subprocess
+import threading
+import queue
+
 import customtkinter as ctk
 
 from core.window_manager import register_window
 
+PROMPT = "marwana@os:~$"
+MAX_OUTPUT = 200_000
+
 
 def open_terminal(app):
-
     window = ctk.CTkToplevel(app)
+    window.title("MarwanaOS // TERMINAL")
+    window.geometry("820x540")
+    window.minsize(560, 360)
+    window.configure(fg_color="#0A0F14")
+    register_window(window, "TERMINAL")
 
-    window.title(
-        "MarwanaOS // TERMINAL"
-    )
-
-    window.geometry(
-        "750x500"
-    )
-
-    window.resizable(
-        False,
-        False
-    )
-
-    window.configure(
-        fg_color="#090909"
-    )
-
-    # ========================================================
-    # REGISTER WINDOW
-    # ========================================================
-
-    register_window(
-        window,
-        "TERMINAL"
-    )
-
-    # ========================================================
-    # TERMINAL
-    # ========================================================
-
-    terminal = ctk.CTkTextbox(
+    output = ctk.CTkTextbox(
         window,
         font=("Consolas", 13),
-        fg_color="#050505",
-        text_color="#AAAAAA"
+        fg_color="#05080C",
+        text_color="#C9D6E2",
+        state="disabled",
     )
+    output.pack(fill="both", expand=True, padx=12, pady=(12, 6))
 
-    terminal.pack(
-        padx=30,
-        pady=20,
-        fill="both",
-        expand=True
-    )
+    input_row = ctk.CTkFrame(window, fg_color="transparent")
+    input_row.pack(fill="x", padx=12, pady=(0, 12))
+    ctk.CTkLabel(input_row, text=PROMPT, font=("Consolas", 13), text_color="#58D6E8").pack(side="left")
+    entry = ctk.CTkEntry(input_row, font=("Consolas", 13), fg_color="#0E1620",
+                         border_color="#24455E", text_color="#EAF3F8")
+    entry.pack(side="left", fill="x", expand=True, padx=(8, 8))
 
-    terminal.insert(
-        "end",
-        "MarwanaOS Terminal v1.0\n"
-        "=======================\n\n"
-        "System online.\n\n"
-        "marwana@marwanaos:~$ "
-    )
+    state = {"history": [], "hindex": -1, "busy": False}
+    events = queue.Queue()
 
-    terminal.configure(
-        state="disabled"
-    )
+    def write(text, color=None):
+        output.configure(state="normal")
+        output.insert("end", text, ("cmd",) if color is None else (color,))
+        output.see("end")
+        output.configure(state="disabled")
+
+    output.tag_config("cmd", foreground="#EAF3F8")
+    output.tag_config("out", foreground="#C9D6E2")
+    output.tag_config("err", foreground="#FF9090")
+    output.tag_config("dim", foreground="#5A6B7A")
+
+    def print_line(text, tag="out"):
+        output.configure(state="normal")
+        output.insert("end", text + "\n", (tag,))
+        output.see("end")
+        output.configure(state="disabled")
+
+    def run_command(command):
+        if state["busy"]:
+            print_line("Er draait al een opdracht…", "err")
+            return
+        command = command.strip()
+        if not command:
+            return
+        if command.lower() in ("cls", "clear"):
+            output.configure(state="normal")
+            output.delete("1.0", "end")
+            output.configure(state="disabled")
+            return
+        if command.lower() in ("exit", "quit"):
+            window.destroy()
+            return
+        state["history"].append(command)
+        state["hindex"] = -1
+        print_line(f"{PROMPT} {command}", "cmd")
+        state["busy"] = True
+        entry.configure(state="disabled")
+
+        def worker():
+            try:
+                proc = subprocess.run(
+                    ["cmd", "/c", command],
+                    capture_output=True, text=True,
+                    timeout=30, errors="replace",
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                combined = (proc.stdout or "") + (proc.stderr or "")
+                events.put(("done", proc.returncode, combined[-MAX_OUTPUT:]))
+            except subprocess.TimeoutExpired:
+                events.put(("done", -1, "[timeout na 30s]"))
+            except OSError as error:
+                events.put(("done", -1, f"[fout: {error}]"))
+
+        threading.Thread(target=worker, daemon=True).start()
+        window.after(60, poll_events)
+
+    def poll_events():
+        try:
+            while True:
+                kind, code, text = events.get_nowait()
+                if kind == "done":
+                    for line in text.splitlines() or [""]:
+                        print_line(line, "err" if code not in (0, -1) else "out")
+                    if code not in (0, -1):
+                        print_line(f"[exit code {code}]", "dim")
+                    state["busy"] = False
+                    entry.configure(state="normal")
+                    entry.focus_set()
+        except queue.Empty:
+            pass
+        if state["busy"]:
+            window.after(60, poll_events)
+
+    def on_enter(_event=None):
+        run_command(entry.get())
+        entry.delete(0, "end")
+        return "break"
+
+    def on_history(event):
+        if event.keysym == "Up" and state["history"]:
+            if state["hindex"] == -1:
+                state["hindex"] = len(state["history"]) - 1
+            else:
+                state["hindex"] = max(0, state["hindex"] - 1)
+            entry.delete(0, "end")
+            entry.insert(0, state["history"][state["hindex"]])
+            return "break"
+        if event.keysym == "Down" and state["hindex"] != -1:
+            state["hindex"] += 1
+            entry.delete(0, "end")
+            if state["hindex"] < len(state["history"]):
+                entry.insert(0, state["history"][state["hindex"]])
+            else:
+                state["hindex"] = -1
+            return "break"
+
+    entry.bind("<Return>", on_enter)
+    entry.bind("<Up>", on_history)
+    entry.bind("<Down>", on_history)
+
+    print_line("MarwanaOS Terminal — cmd.exe runner", "dim")
+    print_line("Typ 'help' voor voorbeeldopdrachten. Escape sluit niet; gebruik exit.", "dim")
+    print_line("", "dim")
+    entry.focus_set()
+    return window

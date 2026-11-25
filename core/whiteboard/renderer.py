@@ -957,7 +957,8 @@ class CanvasRenderer:
         sy2 += pad
 
         # Selection frame
-        accent_color = "#58D6E8"  # Marwana Cyan
+        from core.config import accent_color as _accent
+        accent_color = _accent()  # Marwana accent
         self.canvas.create_rectangle(
             sx1, sy1, sx2, sy2,
             outline=accent_color,

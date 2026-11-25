@@ -1,7 +1,9 @@
 """Shared Scientific Minimalism palette and compact CTk component helpers."""
 import customtkinter as ctk
 
-NAVY="#09111D"; PANEL="#101B2A"; PANEL_ACTIVE="#193149"; CYAN="#58D6E8"; TEXT="#EAF3F8"; MUTED="#8FA9BB"
+from core.config import accent_color
+
+NAVY="#09111D"; PANEL="#101B2A"; PANEL_ACTIVE="#193149"; CYAN=accent_color(); TEXT="#EAF3F8"; MUTED="#8FA9BB"
 
 def primary(parent, text, command, **kwargs):
     kwargs.setdefault("fg_color", PANEL_ACTIVE)

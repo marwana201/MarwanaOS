@@ -23,6 +23,7 @@ from core.whiteboard.document import PageBackground, WhiteboardDocument, Whitebo
 from core.whiteboard.geometry_solver import GeometryDependencyGraph, GeometrySolver
 from core.whiteboard.history import (
     AddObjectCommand,
+    AddObjectsCommand,
     AddPageCommand,
     ChangeBackgroundCommand,
     ChangePropertiesCommand,
@@ -1535,6 +1536,40 @@ class ModernWhiteboardApp:
         self._refresh_page_cards()
         self.redraw()
 
+    def add_objects(self, objects: list, description: str = "Inhoud invoegen") -> int:
+        """Insert externally created objects (e.g. from Math Studio) on the active page.
+
+        The batch is centred on the current viewport so it is immediately visible
+        regardless of pan/zoom, and added as a single undoable history step.
+        Returns the number of objects inserted.
+        """
+        if not objects:
+            return 0
+        page = self.doc.active_page
+        # Function plots are expression-based and span the viewport, so they are
+        # excluded from the batch-centering calculation.
+        positioned = [o for o in objects if not isinstance(o, FunctionPlotObject)]
+        if positioned:
+            b_list = [o.bounds() for o in positioned]
+            min_x = min(b[0] for b in b_list)
+            min_y = min(b[1] for b in b_list)
+            max_x = max(b[2] for b in b_list)
+            max_y = max(b[3] for b in b_list)
+            sw = float(self.canvas.winfo_width() or 1000)
+            sh = float(self.canvas.winfo_height() or 700)
+            wx, wy = self.viewport.screen_to_world(sw / 2.0, sh / 2.0)
+            dx = wx - (min_x + max_x) / 2.0
+            dy = wy - (min_y + max_y) / 2.0
+            if dx or dy:
+                for obj in positioned:
+                    obj.translate(dx, dy)
+        cmd = AddObjectsCommand(page_id=page.id, objects=list(objects), description=description)
+        self.history.execute(cmd, self.doc)
+        self._refresh_sliders_ui()
+        self._refresh_page_cards()
+        self.redraw()
+        return len(objects)
+
     def _on_analyze_functions(self) -> None:
         """Open mathematical analysis window showing roots, extrema, tangents and value tables."""
         page = self.doc.active_page
@@ -1552,6 +1587,7 @@ class ModernWhiteboardApp:
         dlg.title(f"MarwanaOS // Analyse van {f_target.name}(x) = {f_target.expression}")
         dlg.geometry("520x420")
         dlg.configure(fg_color=PALETTE["bg_window"])
+        from ui.motion import animate_popup; animate_popup(dlg)
         ctk.CTkLabel(dlg, text=f"Functie: {f_target.name}(x) = {f_target.expression}", font=ctk.CTkFont(size=14, weight="bold"), text_color=PALETTE["accent"]).pack(padx=16, pady=(16, 8), anchor="w")
         # Roots section
         roots_str = ", ".join(f"x = {r}" for r in roots) if roots else "Geen reële nulpunten gevonden in [-10, 10]"

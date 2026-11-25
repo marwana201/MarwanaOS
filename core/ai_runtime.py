@@ -71,7 +71,36 @@ class AIRuntimeManager:
             return
         def work():
             ready = self.ensure_running()
+            if ready:
+                self._preload_model()
             if callback:
                 callback(ready, self.status())
         threading.Thread(target=work, daemon=True, name="marwana-ai-runtime").start()
+
+    def _preload_model(self):
+        """Warm the configured model into Ollama memory when preload_model is on."""
+        try:
+            settings = load_config().get("ai", {})
+            if not settings.get("preload_model", False):
+                return
+            from core.ai_lab import MODEL_MODES
+            mode_name = settings.get("last_mode", "Balanced+ Mode")
+            model = MODEL_MODES.get(mode_name, {}).get("model")
+            if not model:
+                return
+            import json
+            import urllib.request
+            payload = json.dumps({
+                "model": model,
+                "keep_alive": settings.get("keep_alive", "5m"),
+                "prompt": "",
+            }).encode("utf-8")
+            request = urllib.request.Request(
+                "http://127.0.0.1:11434/api/generate",
+                data=payload,
+                headers={"Content-Type": "application/json"},
+            )
+            urllib.request.urlopen(request, timeout=60).read()
+        except Exception:
+            pass
 

@@ -176,7 +176,11 @@ class AutoUpdateService:
         """
         from datetime import datetime
 
-        channel = "beta" if parse_semver(current_ver).prerelease else "stable"
+        from core.config import load_config
+
+        configured = str(load_config().get("updates", {}).get("channel", "") or "")
+        channel = configured if configured in ("stable", "beta") else (
+            "beta" if parse_semver(current_ver).prerelease else "stable")
         provider = GitHubReleaseProvider(DEFAULT_MANIFEST_URL)
         checker = UpdateChecker(provider, current_ver, channel=channel)
         result: UpdateResult = checker.check()

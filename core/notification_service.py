@@ -50,6 +50,53 @@ _PRIORITY_ORDER = {
 }
 
 
+def _calendar_event_today() -> bool:
+    """True when the calendar has at least one event dated today."""
+    try:
+        from core.data_store import read_json
+        today = datetime.now().date().isoformat()
+        events = read_json("calendar.json", []) or []
+        return any(isinstance(e, dict) and e.get("date") == today for e in events)
+    except Exception:
+        return False
+
+
+def _quiet_hours_active(config: dict, priority: str) -> bool:
+    """Return True when quiet hours suppress toast+sound for this priority."""
+    quiet = config.get("quiet_hours", {}) or {}
+    if not quiet.get("enabled", False):
+        return False
+    # High and critical alerts always break through quiet hours.
+    if priority in (
+        NotificationPriority.HIGH.value,
+        NotificationPriority.CRITICAL.value,
+    ):
+        return False
+    now_dt = datetime.now()
+    if quiet.get("weekdays_only", True) and now_dt.weekday() >= 5:
+        return False
+    # Schedule-linked mode: silent on days that have calendar events.
+    if quiet.get("follow_schedule", False):
+        return _calendar_event_today()
+    try:
+        start = datetime.strptime(str(quiet.get("start", "08:00")), "%H:%M").time()
+        end = datetime.strptime(str(quiet.get("end", "15:15")), "%H:%M").time()
+    except ValueError:
+        return False
+    now = now_dt.time()
+    if start <= end:
+        return start <= now <= end
+    # Overnight window, e.g. 22:00 → 07:00.
+    return now >= start or now <= end
+
+
+def _meets_min_priority(config: dict, priority: str) -> bool:
+    """True when the notification priority is at or above the configured floor."""
+    order = {"low": 0, "normal": 1, "high": 2, "critical": 3}
+    floor = order.get(str(config.get("min_priority", "low")).lower(), 0)
+    return order.get(str(priority).lower(), 1) >= floor
+
+
 @dataclass
 class Notification:
     id: str
@@ -215,8 +262,10 @@ class NotificationService:
 
             listener = self._toast_listener
 
-        # Trigger toast UI callback if registered
-        if listener is not None and config.get("enabled", True):
+        # Trigger toast UI callback if registered (quiet hours mute low/normal toasts)
+        if (listener is not None and config.get("enabled", True)
+                and _meets_min_priority(config, p_val)
+                and not _quiet_hours_active(config, p_val)):
             try:
                 listener(notif)
             except Exception as err:

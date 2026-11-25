@@ -11,17 +11,33 @@ from core.ai_lab import AI_LAB_DIR, CHAT_FILE, load_chat_history
 
 SESSIONS_FILE = AI_LAB_DIR / "chat_sessions.json"
 
+_read_cache: dict = {"key": None, "data": None}
+
 
 def _now():
     return datetime.now(timezone.utc).isoformat()
 
 
+def _cache_key():
+    try:
+        stat = SESSIONS_FILE.stat()
+        return (stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        return None
+
+
 def _read():
+    key = _cache_key()
+    if _read_cache["key"] == key and _read_cache["data"] is not None:
+        return _read_cache["data"]
     try:
         data = json.loads(SESSIONS_FILE.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) and isinstance(data.get("sessions"), list) else {"version": 1, "sessions": []}
+        data = data if isinstance(data, dict) and isinstance(data.get("sessions"), list) else {"version": 1, "sessions": []}
     except (OSError, json.JSONDecodeError):
-        return {"version": 1, "sessions": []}
+        data = {"version": 1, "sessions": []}
+    _read_cache["key"] = key
+    _read_cache["data"] = data
+    return data
 
 
 def _write(data):
@@ -29,6 +45,8 @@ def _write(data):
     temporary = SESSIONS_FILE.with_suffix(".tmp")
     temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     temporary.replace(SESSIONS_FILE)
+    _read_cache["key"] = _cache_key()
+    _read_cache["data"] = data
 
 
 def _sanitize_messages(messages):
@@ -38,16 +56,23 @@ def _sanitize_messages(messages):
             record = {
                 "id": str(item.get("id") or uuid.uuid4()),
                 "role": item["role"],
-                "content": item["content"][:24000],
+                "content": item["content"],
                 "at": item.get("at") or _now(),
             }
+            if isinstance(item.get("attachments"), list):
+                record["attachments"] = [str(name) for name in item["attachments"]]
             if "variants" in item and isinstance(item["variants"], list):
                 record["variants"] = [str(v) for v in item["variants"]]
-                record["active_variant"] = int(item.get("active_variant", 0))
+                try:
+                    record["active_variant"] = int(item.get("active_variant", 0))
+                except (TypeError, ValueError):
+                    record["active_variant"] = 0
             if "reactions" in item and isinstance(item["reactions"], list):
                 record["reactions"] = [str(r) for r in item["reactions"]]
             if "favorite" in item:
                 record["favorite"] = bool(item["favorite"])
+            if isinstance(item.get("model_message"), str):
+                record["model_message"] = item["model_message"]
             sanitized.append(record)
     return sanitized
 
@@ -194,8 +219,8 @@ def cleanup_empty_sessions(exclude_id: str | None = None) -> int:
 def date_category(iso_timestamp: str) -> str:
     try:
         dt = datetime.fromisoformat(iso_timestamp.replace("Z", "+00:00"))
-        now = datetime.now(timezone.utc)
-        diff = (now.date() - dt.date()).days
+        today = datetime.now().astimezone().date()
+        diff = (today - dt.astimezone().date()).days
         if diff <= 0:
             return "Vandaag"
         elif diff == 1:
@@ -236,7 +261,15 @@ def export_session(session, target, markdown=False):
         stamp = message.get("at", "")[:19].replace("T", " ")
         lines.extend(([f"## {role} — {stamp}", message.get("content", ""), ""] if markdown else
                       [f"{role} — {stamp}", message.get("content", ""), ""]))
+        attachments = message.get("attachments") or []
+        if attachments:
+            lines.insert(len(lines) - 1, "📎 " + ", ".join(str(a) for a in attachments))
     Path(target).write_text("\n".join(lines), encoding="utf-8")
+
+
+def _escape_html(value: str) -> str:
+    return (str(value).replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;").replace('"', "&quot;"))
 
 
 def export_session_advanced(session: dict, target: str | Path, format_type: str = "markdown") -> Path:
@@ -262,14 +295,17 @@ def export_session_advanced(session: dict, target: str | Path, format_type: str 
             role = "Jij" if m.get("role") == "user" else "MARWANA AI"
             stamp = (m.get("at", "")[:19]).replace("T", " ")
             cls = "user" if m.get("role") == "user" else "assistant"
-            content = m.get("content", "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\n", "<br>")
-            rows.append(f"""<div class="msg {cls}"><div class="author">{role} <span class="time">{stamp}</span></div><div class="bubble">{content}</div></div>""")
+            content = _escape_html(m.get("content", "")).replace("\n", "<br>")
+            attachments = m.get("attachments") or []
+            att_html = (f'<div class="atts">📎 {_escape_html(", ".join(str(a) for a in attachments))}</div>'
+                        if attachments else "")
+            rows.append(f"""<div class="msg {cls}"><div class="author">{role} <span class="time">{stamp}</span></div><div class="bubble">{content}</div>{att_html}</div>""")
         
         html = f"""<!DOCTYPE html>
 <html lang="nl">
 <head>
 <meta charset="utf-8">
-<title>{title} — MARWANA CHAT</title>
+<title>{_escape_html(title)} — MARWANA CHAT</title>
 <style>
   body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background: #070E17; color: #E8ECEF; max-width: 860px; margin: 40px auto; padding: 0 20px; line-height: 1.6; }}
   h1 {{ color: #58D6E8; border-bottom: 1px solid #1E2D3D; padding-bottom: 12px; font-size: 24px; }}
@@ -279,11 +315,12 @@ def export_session_advanced(session: dict, target: str | Path, format_type: str 
   .author {{ font-size: 13px; font-weight: bold; color: #C6B895; margin-bottom: 6px; }}
   .time {{ font-weight: normal; color: #7B8794; font-size: 11px; margin-left: 8px; }}
   .bubble {{ font-size: 14px; word-break: break-word; }}
+  .atts {{ font-size: 12px; color: #7B8794; margin-top: 6px; }}
   footer {{ text-align: center; color: #52606D; font-size: 11px; margin-top: 50px; border-top: 1px solid #14202C; padding-top: 15px; }}
 </style>
 </head>
 <body>
-<h1>{title}</h1>
+<h1>{_escape_html(title)}</h1>
 {"".join(rows)}
 <footer>Geëxporteerd uit MarwanaOS MARWANA CHAT</footer>
 </body>
@@ -298,6 +335,9 @@ def export_session_advanced(session: dict, target: str | Path, format_type: str 
             stamp = (m.get("at", "")[:19]).replace("T", " ")
             lines.append(f"{role} [{stamp}]:")
             lines.append(m.get("content", ""))
+            attachments = m.get("attachments") or []
+            if attachments:
+                lines.append("📎 " + ", ".join(str(a) for a in attachments))
             lines.append("")
         path.write_text("\n".join(lines), encoding="utf-8")
         return path

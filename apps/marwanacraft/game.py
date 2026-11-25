@@ -411,12 +411,8 @@ def save_world():
     }
 
     try:
-        temp_file = SAVE_FILE.with_suffix(".tmp")
-
-        with open(temp_file, "w", encoding="utf-8") as file:
-            json.dump(data, file)
-
-        temp_file.replace(SAVE_FILE)
+        from core.storage import write_json as _atomic_write_json
+        _atomic_write_json(SAVE_FILE, data)
 
         print("Wereld succesvol opgeslagen!")
 
