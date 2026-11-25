@@ -207,6 +207,14 @@ class MarwanaOS(ctk.CTk):
         # Background update check & broadcast poll at startup (non-blocking)
         self.after(3000, self._run_startup_checks)
 
+        # Tell the updater (if this launch follows an update) that the new
+        # build reached a working desktop.  Never raises.
+        try:
+            from core.boot_marker import write_boot_marker
+            write_boot_marker()
+        except Exception:
+            pass
+
     def rebind_palette_hotkey(self):
         """Apply a changed palette_hotkey from settings without restart."""
         new_sequence = load_config().get("palette_hotkey", "<Control-space>")

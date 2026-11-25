@@ -25,6 +25,11 @@ from .package import PackageError, extract_package, package_version, validate_ar
 from .rollback import RollbackError, create_backup, restore_backup
 from .update_checker import normalized_architecture, newer_than
 
+try:
+    from core.boot_marker import MARKER_DIR as _DEFAULT_MARKER_DIR
+except Exception:  # pragma: no cover - core always ships with the updater
+    _DEFAULT_MARKER_DIR = None
+
 
 class UpdateEngineError(RuntimeError):
     """Raised when an update cannot be applied safely."""
@@ -79,7 +84,8 @@ class UpdateEngine:
         backup_root: Path | None = None,
         work_root: Path | None = None,
         parent_pid: int | None = None,
-        verify_delay: float = 10.0,
+        startup_timeout: float = 60.0,
+        marker_dir: Path | None = None,
         download_fn=None,
         launch_fn=None,
         sleep_fn=time.sleep,
@@ -91,7 +97,12 @@ class UpdateEngine:
         )
         self.work_root = Path(work_root) if work_root else Path(tempfile.gettempdir()) / "marwanaos-updates"
         self.parent_pid = parent_pid
-        self.verify_delay = verify_delay
+        self.startup_timeout = startup_timeout
+        self.marker_dir = Path(marker_dir) if marker_dir else (
+            Path(_DEFAULT_MARKER_DIR)
+            if _DEFAULT_MARKER_DIR is not None
+            else Path.home() / "AppData" / "Local" / "MarwanaOS" / "boot-markers"
+        )
         self._download = download_fn or _default_download
         self._launch = launch_fn or _launch_app
         self._sleep = sleep_fn
@@ -166,24 +177,63 @@ class UpdateEngine:
                     f"Installed version mismatch: expected {manifest.version}, found {installed_version}."
                 )
 
-            # 8. Relaunch and verify the process stays alive.
+            # 8. Relaunch and verify startup via the boot-marker handshake.
+            #    Stale markers are cleared BEFORE launch so a recycled pid can
+            #    never satisfy the check; the child then writes a fresh marker
+            #    only after its desktop actually started.  A process that
+            #    merely stays alive (e.g. on a modal error dialog) never
+            #    writes a marker, so it cannot pass as success.
+            try:
+                for stale in self.marker_dir.glob("boot-ok-*.json"):
+                    stale.unlink(missing_ok=True)
+            except OSError:
+                pass
             process = self._launch(self.app_exe)
-            self._sleep(self.verify_delay)
-            if process is not None and process.poll() is not None:
-                raise UpdateEngineError("MarwanaOS exited immediately after update.")
+            if process is None:
+                raise UpdateEngineError("MarwanaOS could not be launched after update.")
+            child_pid = getattr(process, "pid", None)
+            if child_pid is None:
+                raise UpdateEngineError("Launched process did not expose a pid.")
+            expected_marker = self.marker_dir / f"boot-ok-{child_pid}.json"
+            ok, startup_detail = self._wait_for_boot_marker(process, expected_marker)
+            if not ok:
+                raise UpdateEngineError(f"Startup verification failed: {startup_detail}")
 
             # 9. Success: clean staging leftovers, keep backup for safety.
             shutil.rmtree(staged, ignore_errors=True)
             package.unlink(missing_ok=True)
             if previous_dir and previous_dir.exists():
                 shutil.rmtree(previous_dir, ignore_errors=True)
-            return EngineResult(True, f"Updated to {manifest.version}.", manifest.version)
+            return EngineResult(
+                True, f"Updated to {manifest.version}. {startup_detail}", manifest.version
+            )
 
         except Exception as error:
             return self._rollback(error, backup, previous_dir, package, staged,
                                   relaunch=parent_waited or previous_dir is not None)
 
     # ------------------------------------------------------------------
+    def _wait_for_boot_marker(self, process, marker: Path) -> tuple[bool, str]:
+        """Poll until the child writes its boot marker, exits, or times out."""
+        deadline = time.monotonic() + max(0.0, self.startup_timeout)
+        while True:
+            exit_code = process.poll()
+            if exit_code is not None:
+                return False, f"MarwanaOS exited during startup (exit code {exit_code})."
+            try:
+                data = json.loads(marker.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                data = None
+            if isinstance(data, dict) and data.get("pid") == getattr(process, "pid", None):
+                version = data.get("version", "unknown")
+                return True, f"Boot marker received from pid {process.pid} (v{version})."
+            if time.monotonic() >= deadline:
+                return False, (
+                    f"No boot marker within {self.startup_timeout:.0f}s; "
+                    "the new installation did not reach a working desktop."
+                )
+            self._sleep(0.4)
+
     def _read_installed_version(self) -> str | None:
         for candidate in (
             self.install_dir / "_internal" / "version.json",
