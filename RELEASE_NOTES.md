@@ -1,4 +1,4 @@
-# MarwanaOS 1.0.0-beta.1 Release Notes
+# MarwanaOS 1.0.0-beta.2 Release Notes
 
 **Release Date:** November 2026
 **Platform:** Windows x64 (portable, no installation required)
@@ -8,38 +8,46 @@
 
 ## About This Release
 
-This is the **first public beta** of MarwanaOS — a desktop environment built
-specifically for mathematics teachers.
-
-MarwanaOS provides a complete workspace with lesson planning, an interactive
-whiteboard, math tools, classroom utilities, and a polished desktop experience,
-all in a single portable Windows application.
+Second public beta of MarwanaOS — a desktop environment built specifically
+for mathematics teachers. This release focuses on classroom workflow,
+cross-machine owner broadcasts, and a polished, fluid desktop experience.
 
 ## Highlights
 
 ### For Mathematics Teachers
-- **Interactive Whiteboard** with an infinite canvas, drawing tools, geometric
-  shapes, zoom, and pan. Perfect for live classroom demonstrations.
-- **Math Studio** for focused mathematical work.
-- **Lesson Planner** to organize your curriculum.
-- **Teaching Library** to manage your educational resources.
-- **Classroom Timer** for timed activities and exams.
-- **Classroom Mode** for distraction-free presentations.
+- **Math Studio ↔ Whiteboard bridge** — send whole worksheets, single blocks,
+  graphs, figures, optional answers, and step-by-step algebra solutions to
+  the interactive whiteboard as editable objects.
+- **Exam & grading mode in Math Studio** — fullscreen student view plus a
+  teacher grading assistant with normalized answer checking.
+- **Teaching Library 2.0** — categories, favorites, metadata, notes,
+  edit/delete.
+- **Teacher Workspace hub** — one-click workspace presets (Preparation,
+  Teaching, Presentation, Focus) with automatic window snapping.
+- **Classroom Timer** — presets, volume, alarm, and progress bar in
+  presentation mode.
+- **Classroom Mode** — real lesson flow: auto-launches Display Guard,
+  Timer, Toolbox and Whiteboard in a tiled layout.
+- **Marwana Chat upgrades** — WYSIWYG math editor (LaTeX preview), lesson
+  design prompt, and didactic coaching guidance for math explanations.
 
-### Desktop Experience
-- Full desktop shell with taskbar, start menu, and window management.
-- **Command Palette** (Ctrl+Space) for quick application launch.
-- **Notification Center** for system and application alerts.
-- Customizable appearance with multiple themes.
-- English and Dutch language support.
+### Owner Broadcasts (new)
+- **Cross-machine announcements** — broadcasts published in the Owner
+  Console are pushed to the official feed; every MarwanaOS install with
+  internet receives them within ~5 minutes as notifications.
 
-### Technical
-- Portable: extract and run. No Python or other prerequisites.
-- All user data stored locally in `%LOCALAPPDATA%\MarwanaOS`.
-- Automatic update notifications at startup.
-- Ed25519 signed-manifest verification and SHA-256 package integrity
-  support built in (the first signed manifest ships with the next release).
-- Secure owner administration with cryptographic authentication.
+### Fluid Desktop Experience
+- Consistent eased motion across the OS: boot sequence, app windows,
+  command palette, notification center, toasts, and dialogs.
+- Faster, smoother boot handoff to the desktop.
+
+### Improvements & Fixes
+- Universal search now covers the question bank, notes, lesson plans,
+  worksheets, teaching materials, agenda items and whiteboards.
+- File Manager: folder navigation, filter, and preview pane.
+- Terminal is now a real command runner; Notes has debounced autosave,
+  delete and favorites; Calendar supports edit/delete.
+- Atomic writes for settings, display guard and game saves.
 
 ## System Requirements
 
@@ -48,46 +56,24 @@ all in a single portable Windows application.
 - 4 GB RAM
 - 300 MB disk space
 
-Windows ARM64 devices (Snapdragon, etc.) can run MarwanaOS through the
-built-in Windows x64 emulation layer. There is no native ARM64 build
-at this time.
-
 ## Getting Started
 
-1. Download `MarwanaOS-1.0.0-beta.1-win-x64.zip`.
+1. Download `MarwanaOS-1.0.0-beta.2-win-x64.zip`.
 2. Extract the ZIP to any folder.
 3. Run `MarwanaOS.exe`.
-4. See [INSTALL.md](INSTALL.md) for detailed instructions.
 
 ## Known Issues and Limitations
 
 - This is a **beta release**. You may encounter bugs or incomplete features.
-- AI-powered features (Marwana AI, Marwana Chat) require a local
-  [Ollama](https://ollama.com) installation and are entirely optional.
-- MarwanaCraft is an experimental recreational feature included for testing.
-- The first beta release manifest is not yet cryptographically signed
-  (Ed25519 infrastructure is in place; signing begins with the next release).
+- AI-powered features require a local [Ollama](https://ollama.com)
+  installation and are entirely optional.
+- Owner broadcasts require internet access and propagate within ~5 minutes.
 
 ## Reporting Bugs
 
 Please report bugs via
 [GitHub Issues](https://github.com/marwana20/MarwanaOS/issues).
 
-Include:
-- Your MarwanaOS version (Settings → System)
-- Windows version and processor architecture
-- Steps to reproduce the issue
-- Error messages or screenshots if applicable
-
-## What's Next
-
-- Bug fixes based on beta feedback.
-- Performance improvements.
-- Additional mathematics tools.
-- Ed25519-signed release manifests.
-- Expanded documentation.
-
 ---
 
 **Thank you for trying MarwanaOS!**
-Your feedback helps shape the future of this tool for mathematics education.

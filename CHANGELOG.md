@@ -6,6 +6,39 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [1.0.0-beta.2] — 2026-11-25
+
+### Second Public Beta Release
+
+### Added
+
+- **Owner broadcast sync** — broadcasts published in the Owner Console are
+  pushed to `broadcasts.json` on the official repository; every install
+  polls the feed every ~5 minutes and receives them as notifications.
+- **Math Studio ↔ Whiteboard bridge** — worksheets, blocks, graphs, figures,
+  optional answers and algebra steps become editable whiteboard objects.
+- **Exam & grading mode** in Math Studio (fullscreen student view +
+  normalized answer checking).
+- **Teacher Workspace hub** with workspace presets and window snapping.
+- **Teaching Library 2.0** — categories, favorites, metadata, edit/delete.
+- **Classroom Timer** presets, volume, alarm and presentation progress.
+- **Real Classroom Mode** lesson flow with auto-launched tools.
+- **Marwana Chat** — WYSIWYG LaTeX math editor, lesson-design prompt and
+  didactic coaching guidance.
+- **Universal search providers** for the question bank and user content.
+
+### Improved
+
+- Consistent eased motion across boot, windows, palette, notification
+  center, toasts and dialogs (`ui/motion.py`).
+- File Manager navigation, filter and preview pane.
+- Notes debounced autosave, delete and favorites.
+- Calendar edit/delete; Lesson Planner copy/export.
+- Terminal is a real command runner; AHK Center hidden pending rebuild.
+- Atomic writes for settings profiles, display guard config and saves.
+
+---
+
 ## [1.0.0-beta.1] — 2026-11-23
 
 ### First Public Beta Release
