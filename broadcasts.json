@@ -1,0 +1,14 @@
+[
+  {
+    "id": "bc_4f5bf500bd",
+    "title": "Test",
+    "body": "Hello world",
+    "category": "update",
+    "priority": "high",
+    "published_at": "2026-11-22T19:30:13.214769",
+    "publisher_handle": "marwana20",
+    "expires_at": "2026-12-06T19:30:13.214769",
+    "target_version": null,
+    "signature": "c00359aae9cf4831078211a501b66eca36cb2a99ccc873c52cfd5e1212e3385b"
+  }
+]
