@@ -6,6 +6,16 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [1.0.0-beta.2.1] — 2026-11-25
+
+### Patch Release
+
+- **Release notes in Settings** — Settings → Updates gained a
+  "Release notes" button opening the bundled `RELEASE_NOTES.md` in-app
+  (works frozen and from source, NL/EN labels).
+
+---
+
 ## [1.0.0-beta.2] — 2026-11-25
 
 ### Second Public Beta Release

@@ -1051,6 +1051,51 @@ def open_settings(app):
         )
         install_button.pack(anchor="w", padx=20, pady=(0, 5))
 
+        def show_release_notes():
+            from core.config import PROJECT_ROOT
+            candidates = []
+            if getattr(sys, "frozen", False):
+                candidates.append(Path(sys.executable).resolve().parent / "RELEASE_NOTES.md")
+            candidates.append(PROJECT_ROOT / "RELEASE_NOTES.md")
+            path = next((p for p in candidates if p.is_file()), None)
+
+            dlg = ctk.CTkToplevel(window)
+            dlg.title("MarwanaOS // " + T("release_notes"))
+            dlg.geometry("680x560")
+            dlg.minsize(520, 420)
+            dlg.configure(fg_color="#090909")
+            dlg.transient(window)
+            from ui.motion import animate_popup
+            animate_popup(dlg)
+
+            if path is None:
+                ctk.CTkLabel(
+                    dlg, text=T("release_notes_missing"),
+                    font=("Segoe UI", 12), text_color="#8FA9BB",
+                    justify="left", wraplength=560
+                ).pack(anchor="w", padx=20, pady=20)
+                return
+
+            try:
+                content = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                content = ""
+            box = ctk.CTkTextbox(
+                dlg, font=("Segoe UI", 11), wrap="word",
+                fg_color="#0B0B0B", text_color="#EAF3F8"
+            )
+            box.pack(fill="both", expand=True, padx=14, pady=(14, 10))
+            box.insert("1.0", content or T("release_notes_missing"))
+            box.configure(state="disabled")
+
+        ctk.CTkButton(
+            p,
+            text=T("release_notes"),
+            width=250, height=36, corner_radius=8,
+            fg_color="#151515", hover_color="#252525",
+            command=show_release_notes
+        ).pack(anchor="w", padx=20, pady=(4, 5))
+
     def _autostart_command():
         import sys as _sys
         if getattr(_sys, "frozen", False):

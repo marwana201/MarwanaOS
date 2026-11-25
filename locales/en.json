@@ -231,5 +231,6 @@
     "restored_failed": "Restore failed: {error}",
     "log_level": "Log level",
     "log_level_restart": "Takes effect after restarting MarwanaOS."
-  }
+  },
+  "settings.release_notes_missing": "Release notes file not found."
 }

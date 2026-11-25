@@ -1,4 +1,4 @@
-# MarwanaOS 1.0.0-beta.2 Release Notes
+# MarwanaOS 1.0.0-beta.2.1 Release Notes
 
 **Release Date:** November 2026
 **Platform:** Windows x64 (portable, no installation required)
@@ -8,11 +8,16 @@
 
 ## About This Release
 
-Second public beta of MarwanaOS — a desktop environment built specifically
-for mathematics teachers. This release focuses on classroom workflow,
-cross-machine owner broadcasts, and a polished, fluid desktop experience.
+Patch release on top of `1.0.0-beta.2` — same feature set, plus in-app
+release notes.
 
-## Highlights
+## What's New in beta.2.1
+
+- **Release notes in Settings** — Settings → Updates now has a
+  "Release notes" button that opens the full notes for the installed
+  version directly inside MarwanaOS.
+
+## Highlights (from beta.2, unchanged)
 
 ### For Mathematics Teachers
 - **Math Studio ↔ Whiteboard bridge** — send whole worksheets, single blocks,
@@ -31,7 +36,7 @@ cross-machine owner broadcasts, and a polished, fluid desktop experience.
 - **Marwana Chat upgrades** — WYSIWYG math editor (LaTeX preview), lesson
   design prompt, and didactic coaching guidance for math explanations.
 
-### Owner Broadcasts (new)
+### Owner Broadcasts
 - **Cross-machine announcements** — broadcasts published in the Owner
   Console are pushed to the official feed; every MarwanaOS install with
   internet receives them within ~5 minutes as notifications.
@@ -58,7 +63,8 @@ cross-machine owner broadcasts, and a polished, fluid desktop experience.
 
 ## Getting Started
 
-1. Download `MarwanaOS-1.0.0-beta.2-win-x64.zip`.
+1. Download the latest `MarwanaOS-*-win-x64.zip` from
+   [Releases](https://github.com/marwana20/MarwanaOS/releases).
 2. Extract the ZIP to any folder.
 3. Run `MarwanaOS.exe`.
 

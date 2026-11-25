@@ -232,5 +232,6 @@
     "restored_failed": "Herstellen mislukt: {error}",
     "log_level": "Logniveau",
     "log_level_restart": "Effectief na herstart van MarwanaOS."
-  }
+  },
+  "settings.release_notes_missing": "Release notes-bestand niet gevonden."
 }
