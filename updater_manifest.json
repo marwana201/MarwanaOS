@@ -1,14 +1,14 @@
 {
   "version": "1.0.0-beta.2",
   "channel": "beta",
-  "release_notes": "MarwanaOS 1.0.0-beta.2 — teacher workflow, owner broadcasts, fluid motion",
+  "release_notes": "MarwanaOS 1.0.0-beta.2 — rebuilt with latest code: teacher workflow, owner broadcasts, fluid motion",
   "assets": [
     {
       "architecture": "x64",
       "url": "https://github.com/marwana20/MarwanaOS/releases/download/v1.0.0-beta.2/MarwanaOS-1.0.0-beta.2-win-x64.zip",
-      "sha256": "a1c177ede089549561c9983197c5e5230284ff61259f1fc67ec544fc1e871974",
+      "sha256": "b1eba3b734d70e627ebdacb12cda2d6979c427c7f40d4e0c39d85556dc196a26",
       "filename": "MarwanaOS-1.0.0-beta.2-win-x64.zip"
     }
   ],
-  "ed25519_signature": "6ca105a9b82314c47bf417f5cebef41fe2e7d6c7c2556b7fab56e1d7d1172ab31657833f19425ddd4d17a18b1e46c1136da593d45232d89c30829f72fbaafb0a"
+  "ed25519_signature": "b81f63cf8bc73c75a0864f0ce165cf424a0d1f708204715283c3c79b828d8f542f4f91c92b7d8bac77af4588155acbea913f72792ea7f3e9be2b0f4304c6ba0d"
 }
