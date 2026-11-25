@@ -17,6 +17,7 @@ from typing import Any
 import customtkinter as ctk
 
 from core.auto_update import auto_update_service
+from core.config import accent_color
 from core.broadcast_service import (
     BroadcastCategory,
     BroadcastMessage,
@@ -35,7 +36,7 @@ SIDEBAR_BG = "#0B131E"
 CONTENT_BG = "#0D1724"
 CARD_BG = "#111E2E"
 BORDER_COLOR = "#1B2E46"
-CYAN_ACCENT = "#58D6E8"
+CYAN_ACCENT = accent_color()
 TEXT_COLOR = "#EAF3F8"
 MUTED_COLOR = "#8FA9BB"
 
@@ -461,6 +462,19 @@ class OwnerConsoleController:
                 body_text.delete("1.0", "end")
                 # Immediately poll on local client
                 broadcast_service.fetch_and_apply_new_broadcasts()
+                # Push the shared feed so remote installs receive it (~5 min poll)
+                import threading
+                def _push():
+                    try:
+                        from core.broadcast_sync import push_local_broadcasts
+                        ok, note = push_local_broadcasts()
+                        if self.window.winfo_exists():
+                            self.window.after(0, lambda: status_msg.configure(
+                                text=status_msg.cget("text") + f" | Remote: {note}",
+                                text_color="#55CC88" if ok else "#FFB74D"))
+                    except Exception:
+                        pass
+                threading.Thread(target=_push, daemon=True).start()
             else:
                 status_msg.configure(text=f"Publish failed: {err}", text_color="#FF8A80")
 

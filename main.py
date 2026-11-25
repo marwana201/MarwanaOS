@@ -48,6 +48,14 @@ class MarwanaOS(ctk.CTk):
             fg_color="#050505"
         )
 
+        # Accessibility: user-chosen interface scale (applies to all CTk widgets live).
+        try:
+            ctk.set_widget_scaling(
+                float(load_config().get("accessibility", {}).get("text_scale", 1.0))
+            )
+        except Exception:
+            pass
+
         # ====================================================
         # STATE
         # ====================================================
@@ -185,8 +193,10 @@ class MarwanaOS(ctk.CTk):
 
 
         self.desktop = create_desktop(self, self.registry, self.animation)
-        self.bind_all("<Control-space>", self.open_command_palette)
+        self._palette_sequence = load_config().get("palette_hotkey", "<Control-space>")
+        self.bind_all(self._palette_sequence, self.open_command_palette)
         self.bind_all("<Control-n>", lambda _e: self.toggle_notification_center())
+        self.bind_all("<Control-comma>", lambda _e: self._open_settings())
         self._easter_progress = []
         self._craft_hold_job = None
         self.bind_all("<KeyPress>", self._handle_easter_egg, add="+")
@@ -197,13 +207,98 @@ class MarwanaOS(ctk.CTk):
         # Background update check & broadcast poll at startup (non-blocking)
         self.after(3000, self._run_startup_checks)
 
+    def rebind_palette_hotkey(self):
+        """Apply a changed palette_hotkey from settings without restart."""
+        new_sequence = load_config().get("palette_hotkey", "<Control-space>")
+        old_sequence = getattr(self, "_palette_sequence", None)
+        if old_sequence == new_sequence:
+            return
+        if old_sequence:
+            try:
+                self.unbind_all(old_sequence, self.open_command_palette)
+            except Exception:
+                pass
+        self._palette_sequence = new_sequence
+        if new_sequence:
+            self.bind_all(new_sequence, self.open_command_palette)
+
+    def _open_settings(self):
+        app_def = self.registry.by_name("Settings", include_hidden=True)
+        if app_def:
+            self.registry.launch(app_def)
+
     def _run_startup_checks(self):
         """Asynchronously check for official updates and incoming broadcasts without stalling desktop."""
         try:
             from core.auto_update import auto_update_service
             from core.broadcast_service import broadcast_service
-            auto_update_service.check_for_updates_async(manual=False)
+            if load_config().get("updates", {}).get("auto_check_on_startup", True):
+                auto_update_service.check_for_updates_async(manual=False)
             broadcast_service.fetch_and_apply_new_broadcasts()
+            self._maybe_auto_backup()
+        except Exception:
+            pass
+        # Recurring remote broadcast poll (~every 5 minutes, network off-thread)
+        try:
+            self.after(300_000, self._broadcast_sync_tick)
+        except Exception:
+            pass
+
+    def _broadcast_sync_tick(self):
+        """Pull remote broadcasts from the GitHub feed, then surface them."""
+        import threading
+
+        def _worker():
+            try:
+                from core.broadcast_sync import pull_remote_broadcasts
+                added, _ = pull_remote_broadcasts()
+                if added and self.winfo_exists():
+                    self.after(0, lambda: self._apply_remote_broadcasts())
+            except Exception:
+                pass
+
+        threading.Thread(target=_worker, daemon=True).start()
+        try:
+            self.after(300_000, self._broadcast_sync_tick)
+        except Exception:
+            pass
+
+    def _apply_remote_broadcasts(self):
+        try:
+            from core.broadcast_service import broadcast_service
+            broadcast_service.fetch_and_apply_new_broadcasts()
+        except Exception:
+            pass
+
+    def _maybe_auto_backup(self):
+        """Create a scheduled snapshot when backups.auto is daily/weekly and overdue."""
+        import time as _time
+        from core.config import APP_DATA_DIR, CONFIG_FILE
+        mode = str(load_config().get("backups", {}).get("auto", "off"))
+        if mode not in ("daily", "weekly"):
+            return
+        interval = 86400 if mode == "daily" else 604800
+        backup_dir = APP_DATA_DIR / "backups"
+        try:
+            newest = max((f.stat().st_mtime for f in backup_dir.glob("*.mbak")), default=0)
+        except OSError:
+            newest = 0
+        if _time.time() - newest < interval:
+            return
+        try:
+            from core.backup import BackupManager
+            from core.ai_lab import CHAT_FILE
+            from core.chat_sessions import SESSIONS_FILE
+            sources = [
+                path for path in [
+                    CONFIG_FILE,
+                    APP_DATA_DIR / "notifications.json",
+                    SESSIONS_FILE,
+                    CHAT_FILE,
+                ] if path.exists()
+            ]
+            if sources:
+                BackupManager().create_snapshot(sources, label="auto", max_retention=10)
         except Exception:
             pass
 
