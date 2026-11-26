@@ -187,7 +187,7 @@ class BackupManager:
                         continue
                     # Safe extraction avoiding zip-slip
                     dest_path = (dest / name).resolve()
-                    if not str(dest_path).startswith(str(dest)):
+                    if not dest_path.is_relative_to(dest):
                         raise SecurityError("Malicious archive path traversal detected")
                     dest_path.parent.mkdir(parents=True, exist_ok=True)
                     dest_path.write_bytes(zf.read(name))

@@ -43,7 +43,11 @@ def main():
             long_history = [{"role": "user", "content": "u" * 400}, {"role": "assistant", "content": "a" * 400}] * 30
             profile = lab.prompt_profile(long_history, "Nieuwe vraag", context_size=2048)
             assert profile["history_messages"] < len(long_history)
-            assert profile["context_size"] == 2048
+            # prompt_profile bumps undersized windows to 4096 when the prompt
+            # would otherwise be truncated; the user's configured size is
+            # still recorded separately.
+            assert profile["context_size"] >= 2048
+            assert profile["configured_context_size"] == 2048
             assert "MARWANA AI" in lab.load_ai_identity()
             try: lab.ollama_chat("missing", history, "Test")
             except RuntimeError: pass

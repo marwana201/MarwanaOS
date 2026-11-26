@@ -12,7 +12,7 @@ import uuid
 
 import customtkinter as ctk
 
-from core.config import accent_color, load_config
+from core.config import load_config
 from core.display_geometry import primary_monitor_geometry
 from core.logger import get_logger
 from core.notification_service import (
@@ -20,20 +20,23 @@ from core.notification_service import (
     NotificationPriority,
     notification_service,
 )
+from ui.design import (
+    ACCENT, BORDER, DANGER, MUTED, PANEL_HOVER, TEXT, WARNING, font,
+)
 
 logger = get_logger("ToastSystem")
 
-# Scientific Minimalism Palette for Toast Cards
-TOAST_BG = "#121A24"
-TOAST_BORDER = "#1E2C3D"
-TEXT_COLOR = "#EAF3F8"
-MUTED_COLOR = "#8FA9BB"
-ACCENT_CYAN = accent_color()
+# Toast cards reuse the shared design-system surfaces.
+TOAST_BG = "#0E1723"
+TOAST_BORDER = BORDER
+TEXT_COLOR = TEXT
+MUTED_COLOR = MUTED
+ACCENT_CYAN = ACCENT
 PRIORITY_COLORS = {
-    NotificationPriority.LOW.value: "#607D8B",
+    NotificationPriority.LOW.value: MUTED,
     NotificationPriority.NORMAL.value: ACCENT_CYAN,
-    NotificationPriority.HIGH.value: "#FFB74D",
-    NotificationPriority.CRITICAL.value: "#EF5350",
+    NotificationPriority.HIGH.value: WARNING,
+    NotificationPriority.CRITICAL.value: DANGER,
 }
 
 
@@ -74,7 +77,7 @@ class ToastCard:
         self.frame = ctk.CTkFrame(
             self.window,
             fg_color=TOAST_BG,
-            corner_radius=10,
+            corner_radius=12,
             border_width=1,
             border_color=TOAST_BORDER,
         )
@@ -99,7 +102,7 @@ class ToastCard:
             header_frame,
             text=app_title,
             text_color=MUTED_COLOR,
-            font=("Consolas", 9, "bold"),
+            font=font("micro", "bold", mono=True),
         )
         self.app_label.pack(side="left", padx=5)
 
@@ -111,9 +114,9 @@ class ToastCard:
             height=20,
             corner_radius=4,
             fg_color="transparent",
-            hover_color="#1E2C3D",
+            hover_color=PANEL_HOVER,
             text_color=MUTED_COLOR,
-            font=("Segoe UI", 10),
+            font=font("small"),
             command=self.dismiss,
         )
         self.close_btn.pack(side="right")
@@ -123,7 +126,7 @@ class ToastCard:
             self.frame,
             text=self.notification.title,
             text_color=TEXT_COLOR,
-            font=("Segoe UI", 12, "bold"),
+            font=font("small", "bold"),
             anchor="w",
             justify="left",
             wraplength=280,
@@ -135,7 +138,7 @@ class ToastCard:
             self.frame,
             text=self.notification.message,
             text_color=MUTED_COLOR,
-            font=("Segoe UI", 11),
+            font=font("small"),
             anchor="w",
             justify="left",
             wraplength=280,

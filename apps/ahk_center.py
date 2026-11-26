@@ -1,6 +1,7 @@
 import customtkinter as ctk
 
 from core.window_manager import register_window
+from ui.design import ACCENT, BG, BORDER, MUTED, PANEL, TEXT, font, section_label
 
 
 def open_ahk_center(app):
@@ -16,7 +17,7 @@ def open_ahk_center(app):
     )
 
     window.configure(
-        fg_color="#090909"
+        fg_color=BG
     )
 
     register_window(
@@ -31,8 +32,8 @@ def open_ahk_center(app):
     title = ctk.CTkLabel(
         window,
         text="AHK CENTER",
-        font=("Arial", 24, "bold"),
-        text_color="#FFFFFF"
+        font=font("title", "bold"),
+        text_color=TEXT
     )
 
     title.pack(
@@ -44,8 +45,8 @@ def open_ahk_center(app):
     subtitle = ctk.CTkLabel(
         window,
         text="AutoHotkey integration",
-        font=("Arial", 12),
-        text_color="#666666"
+        font=font("body"),
+        text_color=MUTED
     )
 
     subtitle.pack(
@@ -60,8 +61,10 @@ def open_ahk_center(app):
 
     status_frame = ctk.CTkFrame(
         window,
-        fg_color="#101010",
-        corner_radius=12
+        fg_color=PANEL,
+        corner_radius=12,
+        border_width=1,
+        border_color=BORDER
     )
 
     status_frame.pack(
@@ -72,8 +75,8 @@ def open_ahk_center(app):
     status = ctk.CTkLabel(
         status_frame,
         text="●  AHK ENGINE READY",
-        font=("Consolas", 14),
-        text_color="#55CC88"
+        font=font("body", "bold", mono=True),
+        text_color="#4CC38A"
     )
 
     status.pack(
@@ -98,8 +101,8 @@ def open_ahk_center(app):
             "• MarwanaOS automation"
         ),
         justify="left",
-        font=("Consolas", 12),
-        text_color="#888888"
+        font=font("body"),
+        text_color=MUTED
     )
 
     info.pack(

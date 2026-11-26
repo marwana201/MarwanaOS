@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Math Input Prototype — 3C.6.3</title>
+  <link rel="stylesheet" href="../vendor/mathlive/mathlive-static.css" />
+  <link rel="stylesheet" href="../vendor/mathlive/mathlive-fonts.css" />
+  <style>
+    :root { --bg:#14161a; --panel:#1b1e24; --border:#2c313b; --text:#c7cdd6; --dim:#8b93a1; --accent:#5b8dd9; }
+    * { box-sizing: border-box; }
+    body { margin:0; background:var(--bg); color:var(--text); font:13px/1.5 -apple-system,'Segoe UI',sans-serif; padding:24px; }
+    h1 { font-size:15px; font-weight:600; margin:0 0 4px; }
+    .sub { color:var(--dim); font-size:12px; margin-bottom:20px; }
+    .card { background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:16px; max-width:760px; }
+    .row { display:flex; gap:10px; align-items:center; margin-bottom:12px; flex-wrap:wrap; }
+    button { font:inherit; font-size:12px; padding:7px 14px; border-radius:6px; border:1px solid var(--border); background:#21252d; color:var(--text); cursor:pointer; }
+    button:hover { border-color:#3a4150; }
+    button.on { border-color:var(--accent); color:var(--accent); }
+    math-field { width:100%; }
+    .out { margin-top:14px; border-top:1px solid var(--border); padding-top:12px; }
+    .out h2 { font-size:11px; text-transform:uppercase; letter-spacing:.08em; color:var(--dim); margin:0 0 6px; }
+    pre { background:#101216; border:1px solid var(--border); border-radius:6px; padding:10px; font:11px/1.5 ui-monospace,Consolas,monospace; overflow:auto; white-space:pre-wrap; word-break:break-all; margin:0 0 10px; }
+    .ok { color:#7fbf7f; } .warn { color:#d9a441; }
+  </style>
+</head>
+<body>
+  <h1>Wiskunde-invoertest — MathLive 0.111.4 (MIT)</h1>
+  <div class="sub">Prototype voor Fase 3C.6.3 — WYSIWYG-formule-editor zonder LaTeX-kennis. Typ below of gebruik het virtual keyboard.</div>
+
+  <div class="card">
+    <div class="row">
+      <button id="vk-toggle">⌨ Virtual keyboard: aan</button>
+      <button id="sample1">x² + sin(x)</button>
+      <button id="sample2">a/(b+c)</button>
+      <button id="sample3">∫₀¹ x² dx</button>
+      <button id="clear">Wissen</button>
+    </div>
+    <math-field id="mf" math-virtual-keyboard-policy="manual" style="font-size:20px"></math-field>
+
+    <div class="out">
+      <h2>LaTeX (interne representatie)</h2>
+      <pre id="out-latex">—</pre>
+      <h2>MathJSON (gestructureerde data)</h2>
+      <pre id="out-json">—</pre>
+      <h2>Compatibiliteit met plot-parser (parseExpr)</h2>
+      <pre id="out-expr">—</pre>
+    </div>
+  </div>
+
+  <script type="module">
+    import { MathfieldElement } from '../vendor/mathlive/mathlive.min.mjs'
+    import { parseExpr } from '../src/math/expr.js'
+
+    const mf = document.getElementById('mf')
+    const $ = (id) => document.getElementById(id)
+
+    // virtual keyboard: 'auto' = verschijnt bij focus; 'manual' = via API
+    let vk = true
+    const setVk = (on) => {
+      vk = on
+      mf.mathVirtualKeyboardPolicy = on ? 'auto' : 'manual'
+      if (!on && window.mathVirtualKeyboard?.visible) window.mathVirtualKeyboard.hide()
+      $('vk-toggle').textContent = `⌨ Virtual keyboard: ${on ? 'aan' : 'uit'}`
+      $('vk-toggle').classList.toggle('on', on)
+    }
+    $('vk-toggle').addEventListener('click', () => setVk(!vk))
+    setVk(true)
+
+    const samples = {
+      sample1: 'x^2+\\sin(x)',
+      sample2: '\\frac{a}{b+c}',
+      sample3: '\\int_0^1 x^2\\,dx',
+    }
+    for (const [id, tex] of Object.entries(samples)) {
+      $(id).addEventListener('click', () => { mf.value = tex; mf.focus() })
+    }
+    $('clear').addEventListener('click', () => { mf.value = ''; mf.focus() })
+
+    // Mini LaTeX→onze-expr conversie (alleen voor de demo;
+    // production: aparte translator-laag)
+    function latexToExpr(latex) {
+      return latex
+        .replace(/\\d?frac\{([^{}]+)\}\{([^{}]+)\}/g, '(($1)/($2))')
+        .replace(/\\sqrt\{([^{}]+)\}/g, 'sqrt($1)')
+        .replace(/\\(sin|cos|tan|ln|log|exp|abs)\b/g, '$1')
+        .replace(/[{}\\]/g, '')
+        .replace(/\^\{?(-?\d+)\}?/g, '^$1')
+        .replace(/_/g, '')
+    }
+
+    function update() {
+      const latex = mf.getValue('latex')
+      let mathjson = ''
+      try { mathjson = JSON.stringify(mf.getValue('math-json'), null, 1) } catch { mathjson = '(niet beschikbaar)' }
+      $('out-latex').textContent = latex || '(leeg)'
+      $('out-json').textContent = mathjson || '(leeg)'
+      const expr = latexToExpr(latex)
+      let verdict = '—'
+      try {
+        parseExpr(expr)
+        verdict = `<span class="ok">✔ parseerbaar als functie-expressie: ${expr || '(leeg)'}</span>`
+      } catch (e) {
+        verdict = `<span class="warn">✘ niet direct plotbaar (${e.message}) — ${expr || '(leeg)'}</span>`
+      }
+      $('out-expr').innerHTML = verdict
+    }
+    mf.addEventListener('input', update)
+    mf.addEventListener('change', update)
+    update()
+  </script>
+</body>
+</html>

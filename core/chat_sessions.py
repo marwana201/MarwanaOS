@@ -73,6 +73,8 @@ def _sanitize_messages(messages):
                 record["favorite"] = bool(item["favorite"])
             if isinstance(item.get("model_message"), str):
                 record["model_message"] = item["model_message"]
+            if isinstance(item.get("quality"), dict):
+                record["quality"] = item["quality"]
             sanitized.append(record)
     return sanitized
 

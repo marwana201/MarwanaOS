@@ -6,6 +6,10 @@ from core.app_contract import AppContract
 from core.data_store import read_json, write_json
 from core.event_catalog import CalendarEvents, SystemEvents
 from core.window_manager import register_window
+from ui.design import (
+    ACCENT, BG, BORDER, MUTED, PANEL, PANEL_ACTIVE, PANEL_HOVER, TEXT,
+    font, primary,
+)
 
 MONTHS_NL = ["", "januari", "februari", "maart", "april", "mei", "juni",
              "juli", "augustus", "september", "oktober", "november", "december"]
@@ -22,8 +26,8 @@ def _month_matrix(year, month):
 def open_calendar(app):
     w = ctk.CTkToplevel(app)
     w.title("MarwanaOS // AGENDA")
-    w.geometry("850x620")
-    w.configure(fg_color="#09111D")
+    w.geometry("880x640")
+    w.configure(fg_color=BG)
     register_window(w, "AGENDA")
 
     # Connect with MarwanaOS Application Contract
@@ -31,10 +35,13 @@ def open_calendar(app):
 
     events = read_json("calendar.json", [])
     state = {"year": date.today().year, "month": date.today().month}
-    header = ctk.CTkFrame(w, fg_color="#101B2A")
-    header.pack(fill="x", padx=16, pady=16)
-    label = ctk.CTkLabel(header, font=("Segoe UI", 20, "bold"))
-    label.pack(side="left", padx=12)
+    header = ctk.CTkFrame(w, fg_color="#0B1420", corner_radius=12,
+                          border_width=1, border_color=BORDER)
+    header.pack(fill="x", padx=18, pady=(18, 12))
+    ctk.CTkLabel(header, text="▦", font=font("heading", "bold"),
+                 text_color=ACCENT).pack(side="left", padx=(14, 8), pady=10)
+    label = ctk.CTkLabel(header, font=font("heading", "bold"), text_color=TEXT)
+    label.pack(side="left")
     grid = ctk.CTkFrame(w, fg_color="transparent")
     grid.pack(fill="both", expand=True, padx=16, pady=(0, 16))
 
@@ -81,24 +88,30 @@ def open_calendar(app):
             return
         dialog = ctk.CTkToplevel(w)
         dialog.title(f"Afspraken — {stamp}")
-        dialog.geometry("420x320")
-        dialog.configure(fg_color="#09111D")
+        dialog.geometry("440x340")
+        dialog.configure(fg_color=BG)
         dialog.transient(w)
         from ui.motion import animate_popup; animate_popup(dialog)
         frame = ctk.CTkScrollableFrame(dialog, fg_color="transparent")
         frame.pack(fill="both", expand=True, padx=14, pady=14)
-        ctk.CTkLabel(dialog, text=f"{stamp} — {len(todays)} afspraak(pen)", font=("Segoe UI", 15, "bold")).pack(anchor="w", padx=14, pady=(0, 6))
+        ctk.CTkLabel(dialog, text=f"{stamp} — {len(todays)} afspraak(pen)",
+                     font=font("heading", "bold"), text_color=TEXT).pack(anchor="w", padx=14, pady=(0, 6))
 
         def refresh():
             for child in frame.winfo_children():
                 child.destroy()
             for event in [e for e in events if e.get("date") == stamp]:
-                row = ctk.CTkFrame(frame, fg_color="#101B2A", corner_radius=8)
+                row = ctk.CTkFrame(frame, fg_color=PANEL, corner_radius=10,
+                                   border_width=1, border_color=BORDER)
                 row.pack(fill="x", pady=3)
-                ctk.CTkLabel(row, text=event["title"], anchor="w").pack(side="left", fill="x", expand=True, padx=10, pady=8)
-                ctk.CTkButton(row, text="WIJZIG", width=80, command=lambda ev=event: edit_event(ev, refresh)).pack(side="right", padx=4, pady=6)
-                ctk.CTkButton(row, text="VERWIJDER", width=90, fg_color="#5A2630", command=lambda ev=event: remove_event(ev, refresh)).pack(side="right", padx=4, pady=6)
-            ctk.CTkButton(frame, text="+ AFSPRAAK TOEVOEGEN", command=lambda: (dialog.destroy(), add(day))).pack(fill="x", pady=(8, 0))
+                ctk.CTkLabel(row, text=event["title"], anchor="w",
+                             font=font("small"), text_color=TEXT).pack(side="left", fill="x", expand=True, padx=10, pady=8)
+                primary(row, "WIJZIG", lambda ev=event: edit_event(ev, refresh),
+                        width=80, height=30, font=font("micro", "bold", mono=True)).pack(side="right", padx=4, pady=6)
+                primary(row, "VERWIJDER", lambda ev=event: remove_event(ev, refresh),
+                        kind="danger", width=96, height=30, font=font("micro", "bold", mono=True)).pack(side="right", padx=4, pady=6)
+            primary(frame, "+  Afspraak toevoegen", lambda: (dialog.destroy(), add(day)),
+                    kind="accent", height=34, font=font("small", "bold")).pack(fill="x", pady=(8, 0))
 
         def edit_event(event, done):
             prompt = ctk.CTkInputDialog(text=f"Nieuwe titel voor '{event['title']}'", title="Afspraak wijzigen")
@@ -124,18 +137,30 @@ def open_calendar(app):
             x.destroy()
         label.configure(text=f"{MONTHS_NL[state['month']]} {state['year']}")
         for i, name in enumerate(DAYS_NL):
-            ctk.CTkLabel(grid, text=name, text_color="#58D6E8").grid(row=0, column=i, pady=4)
+            ctk.CTkLabel(grid, text=name.upper(), font=font("micro", "bold", mono=True),
+                         text_color=MUTED).grid(row=0, column=i, pady=6)
+        today = date.today()
         for row, week in enumerate(_month_matrix(state["year"], state["month"]), 1):
             for col, day in enumerate(week):
                 if day:
                     titles = [e["title"] for e in day_events(day)]
-                    ctk.CTkButton(
+                    is_today = (day == today.day and state["month"] == today.month
+                                and state["year"] == today.year)
+                    btn = ctk.CTkButton(
                         grid,
                         text=f"{day}\n" + "\n".join(titles[:2]),
                         anchor="nw",
-                        height=70,
+                        height=72,
+                        corner_radius=10,
+                        fg_color=PANEL_ACTIVE if is_today else PANEL,
+                        hover_color=PANEL_HOVER,
+                        border_width=1,
+                        border_color=ACCENT if is_today else BORDER,
+                        text_color=TEXT,
+                        font=font("small"),
                         command=lambda d=day: manage_day(d),
-                    ).grid(row=row, column=col, sticky="nsew", padx=2, pady=2)
+                    )
+                    btn.grid(row=row, column=col, sticky="nsew", padx=3, pady=3)
         for i in range(7):
             grid.grid_columnconfigure(i, weight=1)
 
@@ -147,7 +172,13 @@ def open_calendar(app):
             state.update(month=1, year=state['year'] + 1)
         render()
 
-    ctk.CTkButton(header, text="‹", width=36, command=lambda: change(-1)).pack(side="right", padx=3)
-    ctk.CTkButton(header, text="›", width=36, command=lambda: change(1)).pack(side="right", padx=3)
+    nav = ctk.CTkFrame(header, fg_color="transparent")
+    nav.pack(side="right", padx=12)
+    primary(nav, "‹", lambda: change(-1), width=40, height=34,
+            font=font("body", "bold"), fg_color="transparent",
+            hover_color=PANEL_HOVER, text_color=MUTED).pack(side="left", padx=2)
+    primary(nav, "›", lambda: change(1), width=40, height=34,
+            font=font("body", "bold"), fg_color="transparent",
+            hover_color=PANEL_HOVER, text_color=MUTED).pack(side="left", padx=2)
     render()
     return w

@@ -499,21 +499,25 @@ def update_taskbar() -> None:
         if getattr(widget, "_marwana_window_button", False):
             widget.destroy()
 
+    from ui.design import ACCENT, BORDER, MUTED, PANEL, PANEL_ACTIVE, PANEL_HOVER, TEXT, font
+
     for window, data in OPEN_WINDOWS.items():
         if not _window_alive(window):
             continue
 
+        active = not data["minimized"]
         button = ctk.CTkButton(
             taskbar,
             text=data["title"],
-            width=140,
+            width=150,
             height=38,
-            corner_radius=7,
-            fg_color="#202020" if not data["minimized"] else "#111111",
-            hover_color="#292929",
+            corner_radius=8,
+            fg_color=PANEL_ACTIVE if active else PANEL,
+            hover_color=PANEL_HOVER,
             border_width=1,
-            border_color="#303030",
-            font=("Consolas", 11),
+            border_color=ACCENT if active else BORDER,
+            font=font("small", "bold" if active else None),
+            text_color=TEXT if active else MUTED,
             command=lambda w=window: toggle_window(w),
         )
         button._marwana_window_button = True

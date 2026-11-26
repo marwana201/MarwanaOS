@@ -12,7 +12,10 @@ from core.ai_lab import (approve_candidate, catalog, clear_chat_history, evaluat
                          save_chat_history, search_github, stage_download)
 from core.ai_lab import unload_ollama_model
 from core.window_manager import register_window
-from ui.design import NAVY, PANEL, PANEL_ACTIVE, CYAN, TEXT, MUTED, primary
+from ui.design import (
+    BG, BORDER, CYAN, MUTED, PANEL, PANEL_ACTIVE, PANEL_HOVER,
+    TEXT, font, primary, section_label, style_entry, style_scroll,
+)
 from ui.chat_formatting import render_transcript
 
 
@@ -20,42 +23,45 @@ class MarwanaAI:
     def __init__(self, app):
         initialize()
         self.window = ctk.CTkToplevel(app); self.window.title("MarwanaOS // MARWANA AI LAB")
-        self.window.geometry("1120x720"); self.window.minsize(930, 580); self.window.configure(fg_color=NAVY)
+        self.window.geometry("1120x720"); self.window.minsize(930, 580); self.window.configure(fg_color=BG)
         register_window(self.window, "MARWANA AI")
         self.selected = None
         self._build(); self.render_catalog(); self.refresh_local_models()
 
     def _build(self):
-        heading = ctk.CTkFrame(self.window, fg_color="#080E16", height=60, corner_radius=0); heading.pack(fill="x")
-        ctk.CTkLabel(heading, text="MARWANA AI LAB", font=("Segoe UI", 21, "bold"), text_color=TEXT).pack(side="left", padx=20, pady=13)
-        ctk.CTkLabel(heading, text="Onderzoek • vergelijk • keur handmatig goed", text_color=MUTED).pack(side="left")
+        heading = ctk.CTkFrame(self.window, fg_color="#0B1420", height=60, corner_radius=0); heading.pack(fill="x")
+        ctk.CTkFrame(heading, height=1, fg_color=BORDER, corner_radius=0).pack(fill="x", side="bottom")
+        ctk.CTkLabel(heading, text="◈", font=font("heading", "bold"), text_color=CYAN).pack(side="left", padx=(18, 8), pady=13)
+        ctk.CTkLabel(heading, text="Marwana AI Lab", font=font("title", "bold"), text_color=TEXT).pack(side="left")
+        ctk.CTkLabel(heading, text="Onderzoek • vergelijk • keur handmatig goed", font=font("small"), text_color=MUTED).pack(side="left", padx=14)
         primary(heading, "Open lokale chat", self.open_chat, width=145).pack(side="right", padx=18, pady=12)
         body = ctk.CTkFrame(self.window, fg_color="transparent"); body.pack(fill="both", expand=True, padx=14, pady=14)
         left = ctk.CTkFrame(body, width=290, fg_color=PANEL, corner_radius=12); left.pack(side="left", fill="y", padx=(0, 10)); left.pack_propagate(False)
-        center = ctk.CTkFrame(body, fg_color="#0C1521", corner_radius=12); center.pack(side="left", fill="both", expand=True, padx=(0, 10))
+        center = ctk.CTkFrame(body, fg_color="#0B1420", corner_radius=12); center.pack(side="left", fill="both", expand=True, padx=(0, 10))
         right = ctk.CTkFrame(body, width=255, fg_color=PANEL, corner_radius=12); right.pack(side="left", fill="y"); right.pack_propagate(False)
 
-        ctk.CTkLabel(left, text="PUBLIEKE GITHUB-ONDERZOEKEN", font=("Consolas", 10, "bold"), text_color=CYAN).pack(anchor="w", padx=14, pady=(16, 6))
-        self.query = ctk.CTkEntry(left, placeholder_text="Zoek publieke repositories")
+        ctk.CTkLabel(left, text="PUBLIEKE GITHUB-ONDERZOEKEN", font=font("micro", "bold", mono=True), text_color=CYAN).pack(anchor="w", padx=14, pady=(16, 6))
+        self.query = ctk.CTkEntry(left, placeholder_text="Zoek publieke repositories", height=38)
+        style_entry(self.query, font=font("small"))
         self.query.pack(fill="x", padx=12, pady=4); self.query.bind("<Return>", lambda _e: self.search())
         primary(left, "GitHub doorzoeken", self.search).pack(fill="x", padx=12, pady=4)
-        self.catalog_frame = ctk.CTkScrollableFrame(left, fg_color="transparent"); self.catalog_frame.pack(fill="both", expand=True, padx=8, pady=(8, 10))
+        self.catalog_frame = ctk.CTkScrollableFrame(left, fg_color="transparent"); style_scroll(self.catalog_frame); self.catalog_frame.pack(fill="both", expand=True, padx=8, pady=(8, 10))
 
-        self.title = ctk.CTkLabel(center, text="Selecteer een kandidaat", font=("Segoe UI", 20, "bold"), text_color=TEXT)
+        self.title = ctk.CTkLabel(center, text="Selecteer een kandidaat", font=font("title", "bold"), text_color=TEXT)
         self.title.pack(anchor="w", padx=22, pady=(20, 6))
-        self.details = ctk.CTkTextbox(center, fg_color="#08111D", font=("Consolas", 12)); self.details.pack(fill="both", expand=True, padx=18, pady=(0, 14)); self.details.configure(state="disabled")
+        self.details = ctk.CTkTextbox(center, fg_color="#0B1420", font=font("small", mono=True), corner_radius=10, border_width=1, border_color=BORDER); self.details.pack(fill="both", expand=True, padx=18, pady=(0, 14)); self.details.configure(state="disabled")
         actions = ctk.CTkFrame(center, fg_color="transparent"); actions.pack(fill="x", padx=18, pady=(0, 16))
         primary(actions, "README beoordelen", self.readme).pack(side="left", padx=(0, 6))
         primary(actions, "Releases bekijken", self.releases).pack(side="left", padx=6)
         primary(actions, "Goedkeuren / intrekken", self.toggle_approval).pack(side="left", padx=6)
         primary(actions, "Download klaarzetten", self.stage).pack(side="right")
 
-        ctk.CTkLabel(right, text="VEILIGE OMGEVING", font=("Consolas", 10, "bold"), text_color=CYAN).pack(anchor="w", padx=14, pady=(16, 8))
+        ctk.CTkLabel(right, text="VEILIGE OMGEVING", font=font("micro", "bold", mono=True), text_color=CYAN).pack(anchor="w", padx=14, pady=(16, 8))
         self.host = ctk.CTkLabel(right, text="", justify="left", wraplength=225, text_color=TEXT); self.host.pack(anchor="w", padx=14)
-        ctk.CTkLabel(right, text="LOKALE OLLAMA-MODELLEN", font=("Consolas", 10, "bold"), text_color=CYAN).pack(anchor="w", padx=14, pady=(22, 6))
+        ctk.CTkLabel(right, text="LOKALE OLLAMA-MODELLEN", font=font("micro", "bold", mono=True), text_color=CYAN).pack(anchor="w", padx=14, pady=(22, 6))
         self.ollama = ctk.CTkLabel(right, text="", justify="left", wraplength=225, text_color=MUTED); self.ollama.pack(anchor="w", padx=14)
         primary(right, "Lokale modellen verversen", self.refresh_local_models).pack(fill="x", padx=14, pady=10)
-        ctk.CTkLabel(right, text="EVALUATIES", font=("Consolas", 10, "bold"), text_color=CYAN).pack(anchor="w", padx=14, pady=(16, 6))
+        ctk.CTkLabel(right, text="EVALUATIES", font=font("micro", "bold", mono=True), text_color=CYAN).pack(anchor="w", padx=14, pady=(16, 6))
         self.evaluations = ctk.CTkLabel(right, text="", justify="left", wraplength=225, text_color=MUTED); self.evaluations.pack(anchor="w", padx=14)
         self.status = ctk.CTkLabel(right, text="Geen externe code wordt uitgevoerd.", justify="left", wraplength=225, text_color="#C6B895"); self.status.pack(anchor="w", padx=14, pady=(18, 0))
 
@@ -80,7 +86,7 @@ class MarwanaAI:
         for child in self.catalog_frame.winfo_children(): child.destroy()
         for item in catalog():
             suffix = " ✓" if item.get("approved") else ""
-            ctk.CTkButton(self.catalog_frame, text=item.get("name", item.get("identifier")) + suffix, anchor="w", fg_color="transparent", hover_color=PANEL_ACTIVE, command=lambda candidate=item: self.select(candidate)).pack(fill="x", pady=2)
+            ctk.CTkButton(self.catalog_frame, text=item.get("name", item.get("identifier")) + suffix, anchor="w", height=36, corner_radius=9, fg_color=PANEL, hover_color=PANEL_HOVER, border_width=1, border_color=BORDER, text_color=TEXT, font=font("small"), command=lambda candidate=item: self.select(candidate)).pack(fill="x", pady=2)
 
     def select(self, candidate):
         self.selected = candidate; self.title.configure(text=candidate.get("name", "Kandidaat"))
@@ -100,9 +106,9 @@ class MarwanaAI:
         if not self.require_selection(): return
         identifier = self.selected["identifier"]
         def show(text):
-            dialog = ctk.CTkToplevel(self.window); dialog.title(f"README — {identifier}"); dialog.geometry("780x620"); dialog.configure(fg_color=NAVY)
+            dialog = ctk.CTkToplevel(self.window); dialog.title(f"README — {identifier}"); dialog.geometry("780x620"); dialog.configure(fg_color=BG)
             from ui.motion import animate_popup; animate_popup(dialog)
-            content = ctk.CTkTextbox(dialog, fg_color="#08111D", font=("Consolas", 11)); content.pack(fill="both", expand=True, padx=12, pady=12); content.insert("1.0", text); content.configure(state="disabled")
+            content = ctk.CTkTextbox(dialog, fg_color="#0B1420", font=font("small", mono=True), corner_radius=10, border_width=1, border_color=BORDER); content.pack(fill="both", expand=True, padx=12, pady=12); content.insert("1.0", text); content.configure(state="disabled")
             self.status.configure(text="README is alleen ter beoordeling geladen.", text_color=CYAN)
         self.background(lambda: github_readme(identifier, self.selected.get("default_branch", "")), show)
 
@@ -110,9 +116,9 @@ class MarwanaAI:
         if not self.require_selection(): return
         identifier = self.selected["identifier"]
         def show(items):
-            dialog = ctk.CTkToplevel(self.window); dialog.title(f"Releases — {identifier}"); dialog.geometry("620x480"); dialog.configure(fg_color=NAVY)
+            dialog = ctk.CTkToplevel(self.window); dialog.title(f"Releases — {identifier}"); dialog.geometry("620x480"); dialog.configure(fg_color=BG)
             from ui.motion import animate_popup; animate_popup(dialog)
-            content = ctk.CTkTextbox(dialog, fg_color="#08111D", font=("Consolas", 11)); content.pack(fill="both", expand=True, padx=12, pady=12)
+            content = ctk.CTkTextbox(dialog, fg_color="#0B1420", font=font("small", mono=True), corner_radius=10, border_width=1, border_color=BORDER); content.pack(fill="both", expand=True, padx=12, pady=12)
             for item in items: content.insert("end", f"{item['tag']} — {item['name']}\n{item['published_at']}\n" + "\n".join(f"  • {a['name']} ({a['size']} bytes)" for a in item['assets']) + "\n\n")
             content.configure(state="disabled"); self.status.configure(text=f"{len(items)} release(s) alleen ter beoordeling geladen.", text_color=CYAN)
         self.background(lambda: github_releases(identifier), show)
@@ -139,7 +145,7 @@ class MarwanaAIChat:
         self.window.title("MARWANA AI // Lokale chat")
         self.window.geometry("820x660")
         self.window.minsize(650, 500)
-        self.window.configure(fg_color=NAVY)
+        self.window.configure(fg_color=BG)
         from ui.motion import fade_in; fade_in(self.window, steps=8)
         self.history = load_chat_history()
         self.sending = False
@@ -154,34 +160,37 @@ class MarwanaAIChat:
         self.window.protocol("WM_DELETE_WINDOW", self._close)
 
     def _build(self):
-        header = ctk.CTkFrame(self.window, fg_color="#080E16", height=60, corner_radius=0)
+        header = ctk.CTkFrame(self.window, fg_color="#0B1420", height=60, corner_radius=0)
         header.pack(fill="x")
-        ctk.CTkLabel(header, text="MARWANA AI — LOKALE OLLAMA-CHAT", font=("Segoe UI", 18, "bold"), text_color=TEXT).pack(side="left", padx=18, pady=14)
+        ctk.CTkFrame(header, height=1, fg_color=BORDER, corner_radius=0).pack(fill="x", side="bottom")
+        ctk.CTkLabel(header, text="◉", font=font("heading", "bold"), text_color=CYAN).pack(side="left", padx=(16, 8), pady=14)
+        ctk.CTkLabel(header, text="Marwana AI — Lokale Ollama-chat", font=font("heading", "bold"), text_color=TEXT).pack(side="left")
         primary(header, "Geschiedenis wissen", self.clear_history, width=135).pack(side="right", padx=16, pady=11)
         top = ctk.CTkFrame(self.window, fg_color="transparent")
         top.pack(fill="x", padx=16, pady=(14, 6))
         ctk.CTkLabel(top, text="Model", text_color=MUTED).pack(side="left")
-        self.model = ctk.CTkOptionMenu(top, values=["Geen model beschikbaar"], width=240)
+        self.model = ctk.CTkOptionMenu(top, values=["Geen model beschikbaar"], width=240, height=34,
+                                          fg_color=PANEL, button_color=PANEL_HOVER, text_color=TEXT, font=font("small"))
         self.model.pack(side="left", padx=8); self.model.configure(command=self._model_changed)
         primary(top, "Modellen verversen", self.refresh_models, width=140).pack(side="left")
         self.status = ctk.CTkLabel(self.window, text="Lokale Ollama-status wordt gecontroleerd…", text_color=MUTED, anchor="w")
         self.status.pack(fill="x", padx=18, pady=(0, 6))
         self.diagnostics = ctk.CTkLabel(self.window, text="Diagnostiek: nog geen lokale meting.", text_color=MUTED,
-                                        anchor="w", justify="left", font=("Segoe UI", 10))
+                                        anchor="w", justify="left", font=font("micro"))
         self.diagnostics.pack(fill="x", padx=18, pady=(0, 6))
         # Segoe UI provides a reliable Windows fallback chain for common emoji.
-        self.messages = ctk.CTkTextbox(self.window, fg_color="#07101B", text_color=TEXT, font=("Segoe UI", 13), wrap="word")
+        self.messages = ctk.CTkTextbox(self.window, fg_color="#050A12", text_color=TEXT, font=font("body"), wrap="word", corner_radius=12, border_width=1, border_color=BORDER)
         self.messages.pack(fill="both", expand=True, padx=16, pady=(0, 10)); self.messages.configure(state="disabled")
         compose = ctk.CTkFrame(self.window, fg_color="transparent")
         compose.pack(fill="x", padx=16, pady=(0, 16))
-        self.input = ctk.CTkTextbox(compose, height=76, fg_color=PANEL, text_color=TEXT, wrap="word")
+        self.input = ctk.CTkTextbox(compose, height=76, fg_color=PANEL, text_color=TEXT, wrap="word", corner_radius=10, border_width=1, border_color=BORDER)
         self.input.pack(side="left", fill="both", expand=True, padx=(0, 8)); self.input.bind("<Control-Return>", lambda _event: self.send())
         self.send_button = primary(compose, "Versturen", self.send, width=105)
         self.send_button.pack(side="left", fill="y")
-        self.stop_button = ctk.CTkButton(compose, text="Stop", width=70, fg_color="#4D3035",
-                                          hover_color="#69363E", command=self.stop, state="disabled")
+        self.stop_button = ctk.CTkButton(compose, text="Stop", width=70, fg_color="#3A1E24",
+                                          hover_color="#3A1E24", command=self.stop, state="disabled")
         self.stop_button.pack(side="left", fill="y", padx=(6, 0))
-        ctk.CTkLabel(self.window, text="Ctrl+Enter verstuurt. Gesprekken blijven lokaal op deze computer.", text_color=MUTED, font=("Segoe UI", 10)).pack(anchor="w", padx=18, pady=(0, 10))
+        ctk.CTkLabel(self.window, text="Ctrl+Enter verstuurt. Gesprekken blijven lokaal op deze computer.", text_color=MUTED, font=font("micro")).pack(anchor="w", padx=18, pady=(0, 10))
 
     def refresh_models(self):
         available, models, message = ollama_status()

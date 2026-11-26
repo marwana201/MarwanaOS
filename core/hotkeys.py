@@ -506,17 +506,19 @@ class ShortcutManager:
 
         self.running = False
 
+        old_thread = self.hotkey_thread
+        old_thread_id = self.thread_id
 
         # ----------------------------------------------------
         # Message loop wakker maken
         # ----------------------------------------------------
 
-        if self.thread_id is not None:
+        if old_thread_id is not None:
 
             try:
 
                 user32.PostThreadMessageW(
-                    self.thread_id,
+                    old_thread_id,
                     WM_QUIT,
                     0,
                     0
@@ -526,10 +528,14 @@ class ShortcutManager:
 
                 pass
 
-
         self.hotkey_thread = None
         self.thread_id = None
         self.registered = False
+
+        # Wacht tot de oude thread REALLY gestopt is, anders kan die de
+        # zojuist geregistreerde nieuwe hotkey weer unregisteren.
+        if old_thread is not None and old_thread.is_alive():
+            old_thread.join(timeout=2.0)
 
 
     # ========================================================

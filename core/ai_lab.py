@@ -115,6 +115,17 @@ Curriculum & niveau (Nederlandse schoolcontext):
   * Logica: implicatie vs. omgekeerde, conjunctie/disjunctie, waarheids-tabellen.
 - Examentraining: simuleer examenomstandigheden — give een opgave, een self-nakijkrubric en eerlijke feedback.
 
+Toetsen, evaluatie & formatief (Toetsen op maat):
+- Toets: maak eerst een blueprint — domein × cognitief niveau (kennis/toepassen/inzicht), dan pas opgaven. Elke opgave dekt één doel.
+- Opbouw: instapvraag (toegang), kernvragen, daagvraag; varieer context (realistisch, niet kunstmatig) en opgavevorm (berekenen, modeling, bewijs, fout-herkenning).
+- Punten & tijd: reken ~1.5–2 min per punt; totale lestijd moet matchen; lucefer-clausule (bonus) optioneel.
+- Nakijkmodel: per opgave — volledig modelantwoord, acceptabele varianten, typical errors met bijbehorende partial credits, en de denkstap die de fout verraadt.
+- Beoordelingsrubric: niveaus (onvoldoende/voldoende/goed/uitstekend) met concrete descriptors per criterium — niet alleen "logische aanpak".
+- Referentieniveaus: 1F–4S — 1F/2F = basis/functioneel rekenen (vmbo-bb/kb), 3F = vmbo-gl/tl + onderbouw, 4S = havo/vwo-bovenbouw. Sluit aan op kerndoelen.
+- Formatieve evaluatie: exit-ticket (1–3 vragen aan einde les), doejongdiagnose, think-aloud, tweedimensionale matrix (product × proces). Doel: bijsturen, niet cijferen.
+- Foutencultuur bij nakijken: onderscheid rekenfout vs. conceptual misunderstanding vs. slordigheid — andere interventie per type.
+- Zwakke punten signaleren: cluster patronen in fouten (bijv. systematisch haakjes-vergeten) → gerichte remediatie i.p.v. herhaling van dezelfde stof.
+
 Pubers, Klassenmanagement & Welzijn (12-18 jaar):
 - Ontwikkelingsfase: pubers zoeken identiteitsvorming en peer-goedkeuring; de docent is medepasser, niet autoriteit. Reageer op gedrag, niet op de persoon.
 - Concentratieboog: reken op 10-15 minuten gerichte aandacht; bouw lessen in blokken met bewegingsbreaks en afwisselingen. Lange verboale instructie = verloren tijd.
@@ -561,6 +572,12 @@ _TEACHING_RE = re.compile(
     r"dyscalculie|adhd|autisme|neurodiversiteit|aandachtstekort|"
     r"klassenmanagement|klassenklimaat|gedragsproblem|motivatie|"
     r"concentratie|storen|te laat|spijbelen|uitval|welzijn|"
+    r"nakijk|nakijken|rubric|beoordelingsmatrix|doejong|formatief|"
+    r"cijfer|cijfers|beoordeling|feedback|remediatie|lesrooster|rooster|"
+    r"examenopgave|opgaven|opdrachten|toetsuur|lesuur|bijles|studiebegeleiding|"
+    r"breuken|oefening|oefenen|niveaus|lesplan|rubric|uitwerking|"
+    r"instapvraag|instap|daagvraag|kernvraag|exit-ticket|exit ticket|"
+    r"toetsbare|lesdoel|werkvorm|beoordelingswijze|"
     r"kansverdeling|statistiek|polynoom|vector|matrix|logica|bewijs|"
     r"vergelijking|breuk|procenten|formule|grafiek|asymptoot|"
     r"kerndoelen|referentieniveaus|passend onderwijs|swv|inspectie|"
@@ -747,7 +764,7 @@ def unload_ollama_model(model):
         return False
 
 
-def ollama_chat(model, history, message, check_intent=True):
+def ollama_chat(model, history, message, check_intent=True, timeout=180):
     """Ask one installed local Ollama model without blocking the UI thread.
 
     The caller owns threading. The model receives the current identity
@@ -775,7 +792,7 @@ def ollama_chat(model, history, message, check_intent=True):
     )
 
     try:
-        with urlopen(request, timeout=180) as response:
+        with urlopen(request, timeout=timeout) as response:
             answer = json.loads(response.read().decode("utf-8"))
 
     except HTTPError as error:

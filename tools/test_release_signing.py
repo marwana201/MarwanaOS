@@ -387,12 +387,14 @@ class TestVersionConfiguration(unittest.TestCase):
 
     def test_configured_version(self):
         v = get_version()
-        self.assertEqual(v, "1.0.0-beta.1")
+        vj = PROJECT_ROOT / "version.json"
+        expected = json.loads(vj.read_text(encoding="utf-8"))["version"]
+        self.assertEqual(v, expected)
 
     def test_version_json_matches(self):
         vj = PROJECT_ROOT / "version.json"
         data = json.loads(vj.read_text(encoding="utf-8"))
-        self.assertEqual(data["version"], "1.0.0-beta.1")
+        self.assertEqual(data["version"], get_version())
 
 
 if __name__ == "__main__":

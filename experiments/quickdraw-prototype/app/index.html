@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MarwanaOS Whiteboard 3.0 — Prototype</title>
+  <link rel="stylesheet" href="../quickdraw/packages/core/src/quickdraw.css" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app">
+    <aside id="sidebar">
+      <div class="side-head">
+        <span class="side-title">Pagina's</span>
+        <span class="side-head-right">
+          <span id="page-count" class="side-count"></span>
+          <button id="doc-menu-btn" class="doc-menu-btn" title="Document">&#8942;</button>
+          <button id="side-collapse" class="doc-menu-btn" title="Zijpaneel inklappen">&#8249;</button>
+        </span>
+      </div>
+      <div id="sidebar-body"></div>
+    </aside>
+    <main id="board-wrap">
+      <button id="side-rail" class="side-rail" title="Pagina's tonen">&#8250;</button>
+      <div id="toolbar">
+        <span class="tb-caption">Oneindig canvas</span>
+        <span class="tb-spacer"></span>
+        <button id="tb-lesson" class="tb-btn" title="Lesmodus: temporary werksessie zonder auto-opslaan">Lesmodus</button>
+        <button id="tb-math" class="tb-btn" title="Wiskunde: objecten, formules, coördinatenstelsel">Wiskunde</button>
+        <button id="tb-bg" class="tb-btn" title="Achtergrond van deze pagina">Achtergrond</button>
+      </div>
+      <div id="board">
+        <div id="page-nav" class="page-nav" hidden>
+          <button id="nav-prev" class="nav-btn" title="Vorige pagina">&#8249;</button>
+          <span id="nav-pos" class="nav-pos"></span>
+          <button id="nav-next" class="nav-btn" title="Volgende pagina">&#8250;</button>
+        </div>
+        <div id="lesson-bar" class="lesson-bar" hidden>
+          <span class="lb-tag">LES</span>
+          <button id="lb-prev" class="lb-btn" title="Vorige pagina">&#8249;</button>
+          <button id="lb-overview" class="lb-btn lb-pos" title="Paginaoverzicht"><span id="lb-pos">1 / 1</span></button>
+          <button id="lb-next" class="lb-btn" title="Volgende pagina">&#8250;</button>
+          <span class="lb-sep"></span>
+          <button id="lb-math" class="lb-btn lb-wide" title="Wiskunde: objecten, formules, coördinatenstelsel">Wiskunde</button>
+          <button id="lb-full" class="lb-btn" title="Volledig scherm">&#x26F6;</button>
+          <span class="lb-sep"></span>
+          <button id="lb-exit" class="lb-btn lb-exit" title="Terug naar normale modus">Normaal</button>
+        </div>
+      </div>
+      <footer id="statusbar">
+        <span id="lesson-badge" class="lesson-badge" hidden>LES MODUS</span>
+        <span id="doc-name" class="doc-name"></span>
+        <span class="status-right">
+          <span id="st-coord" class="st-coord" title="Wiskundige coördinaten onder cursor"></span>
+          <span class="status-nav">
+            <button id="st-prev" class="st-btn" title="Vorige pagina">&#8249;</button>
+            <button id="st-pos" class="st-btn st-pos" title="Paginaoverzicht">– / –</button>
+            <button id="st-next" class="st-btn" title="Volgende pagina">&#8250;</button>
+          </span>
+          <span id="page-pos" hidden></span>
+          <span id="save-state" class="save-state"></span>
+        </span>
+      </footer>
+    </main>
+  </div>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>

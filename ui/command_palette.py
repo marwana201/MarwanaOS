@@ -2,6 +2,10 @@ import customtkinter as ctk
 
 from core.config import load_config, save_config
 from core.search_engine import search as universal_search
+from ui.design import (
+    ACCENT, BORDER, BORDER_STRONG, MUTED, PANEL, PANEL_ACTIVE, PANEL_HOVER,
+    TEXT, font, style_entry, style_scroll,
+)
 from ui.focus import schedule_focus
 from ui.motion import slide_fade_in
 from ui.search_actions import open_search_result
@@ -12,53 +16,53 @@ class CommandPalette(ctk.CTkToplevel):
         super().__init__(master)
         self.registry = registry
         self.matches = []
+        self.actions = []
+        self.selected = 0
+        self._row_widgets = []
         self.title("MarwanaOS Command Palette")
-        self.geometry("680x460")
+        self.geometry("700x500")
         self.resizable(False, False)
-        self.configure(fg_color="#0B0B0B")
+        self.configure(fg_color="#0A1018")
         self.transient(master)
         self.grab_set()
         self.protocol("WM_DELETE_WINDOW", self.destroy)
 
-        ctk.CTkLabel(self, text="COMMAND PALETTE", font=("Consolas", 13, "bold"), text_color="#777777").pack(anchor="w", padx=24, pady=(22, 8))
-        self.query = ctk.CTkEntry(self, placeholder_text="Search apps, notes, lessons, worksheets…", height=42, font=("Arial", 15))
+        header = ctk.CTkFrame(self, fg_color="transparent")
+        header.pack(fill="x", padx=24, pady=(20, 8))
+        ctk.CTkLabel(header, text="⌘", font=font("heading", "bold"),
+                     text_color=ACCENT).pack(side="left", padx=(0, 8))
+        ctk.CTkLabel(header, text="Command Palette", font=font("heading", "bold"),
+                     text_color=TEXT).pack(side="left")
+        ctk.CTkLabel(header, text="Ctrl+Space", font=font("micro", mono=True),
+                     text_color=MUTED).pack(side="right", pady=6)
+
+        self.query = ctk.CTkEntry(self, placeholder_text="Zoek apps, notities, lessen, werkbladen…",
+                                  height=44)
+        style_entry(self.query, font=font("body"))
         self.query.pack(fill="x", padx=24)
         self.query.bind("<KeyRelease>", self.refresh)
+        self.query.bind("<Down>", self._navigate)
+        self.query.bind("<Up>", self._navigate)
+        self.query.bind("<Return>", self._activate)
         self.query.bind("<Escape>", lambda _event: self.destroy())
+
         self.results = ctk.CTkScrollableFrame(self, fg_color="transparent")
+        style_scroll(self.results)
         self.results.pack(fill="both", expand=True, padx=16, pady=14)
+
+        footer = ctk.CTkFrame(self, fg_color="transparent")
+        footer.pack(fill="x", padx=24, pady=(0, 14))
+        for hint in ("↑↓ navigeren", "Enter openen", "Esc sluiten"):
+            ctk.CTkLabel(footer, text=hint, font=font("micro", mono=True),
+                         text_color=MUTED).pack(side="left", padx=(0, 14))
+
         self.refresh()
         self._focus_job = schedule_focus(self.query, 50)
         slide_fade_in(self, dy=-26, steps=9)
 
-    def refresh(self, _event=None):
-        for child in self.results.winfo_children():
-            child.destroy()
-        self.matches = universal_search(self.query.get(), registry=self.registry, limit=50)
-        if not self.matches:
-            ctk.CTkLabel(self.results, text="No matching results", text_color="#888888").pack(pady=20)
-        for action in self._actions():
-            if action[3] and action[3].casefold() not in self.query.get().casefold():
-                continue
-            ctk.CTkButton(
-                self.results,
-                text=f"{action[0]}  {action[1]}\n     {action[2]}  •  Action",
-                anchor="w",
-                height=58,
-                fg_color="#151520",
-                hover_color="#252535",
-                command=lambda cmd=action[4]: self._run_action(cmd),
-            ).pack(fill="x", pady=3)
-        for result in self.matches:
-            ctk.CTkButton(
-                self.results,
-                text=f"{result.icon}  {result.title}\n     {result.subtitle}  •  {result.category}",
-                anchor="w",
-                height=58,
-                fg_color="#151515",
-                hover_color="#252525",
-                command=lambda item=result: self.launch(item),
-            ).pack(fill="x", pady=3)
+    # ------------------------------------------------------------------
+    # Data
+    # ------------------------------------------------------------------
 
     def _actions(self):
         """(icon, title, subtitle, keywords, command) quick actions."""
@@ -66,13 +70,13 @@ class CommandPalette(ctk.CTkToplevel):
         notif_on = cfg.get("notifications", {}).get("enabled", True)
         quiet_on = cfg.get("notifications", {}).get("quiet_hours", {}).get("enabled", False)
         return [
-            ("⚙", "Open Settings", "Preferences, shortcuts and updates",
+            ("⚙", "Open Settings", "Voorkeuren, snelkoppelingen en updates",
              "settings voorkeuren", lambda: self._launch_named("Settings")),
             ("🔕" if notif_on else "🔇", f"Notifications: {'ON' if notif_on else 'OFF'}",
-             "Toggle all notifications",
+             "Alle meldingen aan/uit",
              "notifications meldingen toggle", self._toggle_notifications),
             ("🌙" if not quiet_on else "☀️", f"Quiet hours: {'OFF' if not quiet_on else 'ON'}",
-             "Toggle silent hours for lessons",
+             "Stille uren voor lessen aan/uit",
              "quiet silent focus stille", self._toggle_quiet_hours),
         ]
 
@@ -97,6 +101,101 @@ class CommandPalette(ctk.CTkToplevel):
             node = node.setdefault(part, {})
         node[parts[-1]] = not bool(node.get(parts[-1], False))
         save_config(config)
+
+    # ------------------------------------------------------------------
+    # Rendering & keyboard navigation
+    # ------------------------------------------------------------------
+
+    def refresh(self, _event=None):
+        # Navigation keys are handled separately; rebuilding here would reset
+        # the selection on every arrow press.
+        if _event is not None and getattr(_event, "keysym", "") in (
+                "Up", "Down", "Return", "Escape", "Prior", "Next"):
+            return
+        query = self.query.get()
+        for child in self.results.winfo_children():
+            child.destroy()
+        self._row_widgets = []
+
+        self.matches = universal_search(query, registry=self.registry, limit=50)
+        self.actions = [a for a in self._actions()
+                        if not a[3] or a[3].casefold() in query.casefold()]
+
+        # Unified selectable list: quick actions first, then search results.
+        self._entries = [("action", a) for a in self.actions] + \
+                        [("result", r) for r in self.matches]
+        self.selected = 0
+
+        if not self._entries:
+            ctk.CTkLabel(self.results, text="Geen resultaten", font=font("body"),
+                         text_color=MUTED).pack(pady=24)
+            return
+
+        last_section = None
+        for kind, payload in self._entries:
+            section = "Acties" if kind == "action" else "Resultaten"
+            if section != last_section:
+                ctk.CTkLabel(self.results, text=section.upper(), font=font("micro", "bold", mono=True),
+                             text_color=MUTED, anchor="w").pack(fill="x", pady=(8, 4), padx=4)
+                last_section = section
+            index = len(self._row_widgets)
+            if kind == "action":
+                icon, title, subtitle, _kw, command = payload
+                text = f"{icon}  {title}\n     {subtitle}"
+            else:
+                text = f"{payload.icon}  {payload.title}\n     {payload.subtitle}  ·  {payload.category}"
+            row = ctk.CTkButton(
+                self.results,
+                text=text,
+                anchor="w",
+                height=54,
+                corner_radius=10,
+                fg_color=PANEL,
+                hover_color=PANEL_HOVER,
+                border_width=1,
+                border_color=BORDER,
+                text_color=TEXT,
+                font=font("small"),
+                command=lambda k=kind, p=payload: self._run(k, p),
+            )
+            row.pack(fill="x", pady=3)
+            self._row_widgets.append(row)
+        self._paint_selection()
+
+    def _paint_selection(self):
+        for i, row in enumerate(self._row_widgets):
+            chosen = i == self.selected
+            try:
+                row.configure(
+                    fg_color=PANEL_ACTIVE if chosen else PANEL,
+                    border_color=ACCENT if chosen else BORDER,
+                )
+            except Exception:
+                pass
+
+    def _navigate(self, event):
+        if not self._row_widgets:
+            return "break"
+        delta = 1 if event.keysym == "Down" else -1
+        self.selected = (self.selected + delta) % len(self._row_widgets)
+        self._paint_selection()
+        try:
+            self._row_widgets[self.selected].event_generate("<Configure>")
+        except Exception:
+            pass
+        return "break"
+
+    def _activate(self, _event=None):
+        if 0 <= self.selected < len(self._entries):
+            kind, payload = self._entries[self.selected]
+            self._run(kind, payload)
+        return "break"
+
+    def _run(self, kind, payload):
+        if kind == "action":
+            payload[4]()
+        else:
+            self.launch(payload)
 
     def launch(self, result):
         self.destroy()

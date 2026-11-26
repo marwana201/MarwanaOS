@@ -5,6 +5,10 @@ from tkinter import filedialog, messagebox
 
 from core.data_store import read_json, write_json
 from core.window_manager import register_window
+from ui.design import (
+    ACCENT, BG, BORDER, DANGER_SOFT, MUTED, PANEL, PANEL_HOVER, TEXT,
+    empty_state, font, primary, section_label, style_entry, style_scroll,
+)
 
 DEFAULT_CATEGORIES = ("Lesmateriaal", "Werkbladen", "Toetsen", "Presentaties", "Video's", "Overig")
 
@@ -12,30 +16,49 @@ DEFAULT_CATEGORIES = ("Lesmateriaal", "Werkbladen", "Toetsen", "Presentaties", "
 def open_teaching_library(app):
     window = ctk.CTkToplevel(app)
     window.title("MarwanaOS // LESMATERIAAL")
-    window.geometry("980x640")
-    window.configure(fg_color="#09111D")
+    window.geometry("1000x660")
+    window.configure(fg_color=BG)
     register_window(window, "LES MATERIAAL")
 
     records = read_json("library.json", [])
     state = {"category": "Alle", "favorites_only": False}
 
+    title_bar = ctk.CTkFrame(window, fg_color="transparent")
+    title_bar.pack(fill="x", padx=22, pady=(18, 4))
+    ctk.CTkLabel(title_bar, text="▦", font=font("heading", "bold"),
+                 text_color=ACCENT).pack(side="left", padx=(0, 10))
+    ctk.CTkLabel(title_bar, text="Lesmateriaal", font=font("heading", "bold"),
+                 text_color=TEXT).pack(side="left")
+    section_label(title_bar, "Bibliotheek", text_color=MUTED).pack(side="right", pady=8)
+
     header = ctk.CTkFrame(window, fg_color="transparent")
-    header.pack(fill="x", padx=22, pady=(18, 6))
-    search = ctk.CTkEntry(header, placeholder_text="Zoek op naam of categorie")
+    header.pack(fill="x", padx=22, pady=(0, 8))
+    search = ctk.CTkEntry(header, placeholder_text="Zoek op naam of categorie", height=38)
+    style_entry(search, font=font("small"))
     search.pack(side="left", fill="x", expand=True, padx=(0, 8))
 
     categories = sorted({str(r.get("category") or "Overig") for r in records} | set(DEFAULT_CATEGORIES))
-    cat_menu = ctk.CTkOptionMenu(header, values=["Alle"] + categories, width=150,
+    cat_menu = ctk.CTkOptionMenu(header, values=["Alle"] + categories, width=150, height=38,
+                                 fg_color=PANEL, button_color=PANEL_HOVER,
+                                 text_color=TEXT, font=font("small"),
                                  command=lambda value: setattr(state, "category", value) or render())
     cat_menu.set("Alle")
     cat_menu.pack(side="left", padx=(0, 8))
-    fav_only = ctk.CTkCheckBox(header, text="Alleen favorieten", command=lambda: setattr(state, "favorites_only", fav_only.get()) or render())
+    fav_only = ctk.CTkCheckBox(header, text="Alleen favorieten", font=font("small"),
+                               text_color=TEXT, fg_color="#1D3145", hover_color=PANEL_HOVER,
+                               checkmark_color=ACCENT,
+                               command=lambda: setattr(state, "favorites_only", fav_only.get()) or render())
     fav_only.pack(side="left", padx=(0, 8))
-    ctk.CTkButton(header, text="+ MATERIAAL", width=120, command=lambda: add_material()).pack(side="left")
-    ctk.CTkButton(header, text="+ CATEGORIE", width=110, fg_color="#16263A", command=lambda: add_category()).pack(side="left", padx=(6, 0))
+    primary(header, "+  Materiaal", lambda: add_material(), kind="accent",
+            height=38, font=font("small", "bold")).pack(side="left")
+    primary(header, "+  Categorie", lambda: add_category(), height=38,
+            fg_color=PANEL, hover_color=PANEL_HOVER, border_width=1,
+            border_color=BORDER, text_color=TEXT,
+            font=font("small", "bold")).pack(side="left", padx=(6, 0))
 
-    frame = ctk.CTkScrollableFrame(window, fg_color="#101B2A")
-    frame.pack(fill="both", expand=True, padx=22, pady=8)
+    frame = ctk.CTkScrollableFrame(window, fg_color="transparent")
+    style_scroll(frame)
+    frame.pack(fill="both", expand=True, padx=22, pady=(0, 12))
 
     def persist():
         write_json("library.json", records)
@@ -74,17 +97,30 @@ def open_teaching_library(app):
         dialog = ctk.CTkToplevel(window)
         dialog.title("Materiaal bewerken")
         dialog.geometry("460x380")
-        dialog.configure(fg_color="#09111D")
+        dialog.configure(fg_color=BG)
         dialog.transient(window)
         from ui.motion import animate_popup; animate_popup(dialog)
-        ctk.CTkLabel(dialog, text="NAAM", font=("Consolas", 10, "bold")).pack(anchor="w", padx=16, pady=(14, 2))
-        name_entry = ctk.CTkEntry(dialog); name_entry.insert(0, record.get("name", "")); name_entry.pack(fill="x", padx=16)
-        ctk.CTkLabel(dialog, text="CATEGORIE", font=("Consolas", 10, "bold")).pack(anchor="w", padx=16, pady=(10, 2))
-        cat_entry = ctk.CTkOptionMenu(dialog, values=categories + ["Nieuw…"]); cat_entry.set(record.get("category", "Overig")); cat_entry.pack(fill="x", padx=16)
-        ctk.CTkLabel(dialog, text="NOTITIES", font=("Consolas", 10, "bold")).pack(anchor="w", padx=16, pady=(10, 2))
-        notes_box = ctk.CTkTextbox(dialog, height=90); notes_box.insert("1.0", record.get("notes", "")); notes_box.pack(fill="x", padx=16)
+        ctk.CTkLabel(dialog, text="NAAM", font=font("micro", "bold", mono=True),
+                     text_color=MUTED).pack(anchor="w", padx=16, pady=(14, 2))
+        name_entry = ctk.CTkEntry(dialog, height=38); style_entry(name_entry, font=font("small"))
+        name_entry.insert(0, record.get("name", "")); name_entry.pack(fill="x", padx=16)
+        ctk.CTkLabel(dialog, text="CATEGORIE", font=font("micro", "bold", mono=True),
+                     text_color=MUTED).pack(anchor="w", padx=16, pady=(10, 2))
+        cat_entry = ctk.CTkOptionMenu(dialog, values=categories + ["Nieuw…"], width=150,
+                                      fg_color=PANEL, button_color=PANEL_HOVER,
+                                      text_color=TEXT, font=font("small"))
+        cat_entry.set(record.get("category", "Overig")); cat_entry.pack(fill="x", padx=16)
+        ctk.CTkLabel(dialog, text="NOTITIES", font=font("micro", "bold", mono=True),
+                     text_color=MUTED).pack(anchor="w", padx=16, pady=(10, 2))
+        notes_box = ctk.CTkTextbox(dialog, height=90, font=font("small"), corner_radius=10,
+                                   border_width=1, border_color=BORDER, fg_color="#0B1420",
+                                   text_color=TEXT)
+        notes_box.insert("1.0", record.get("notes", "")); notes_box.pack(fill="x", padx=16)
         fav_var = ctk.BooleanVar(value=bool(record.get("favorite")))
-        ctk.CTkCheckBox(dialog, text="Favoriet", variable=fav_var).pack(anchor="w", padx=16, pady=8)
+        ctk.CTkCheckBox(dialog, text="Favoriet", variable=fav_var,
+                        font=font("small"), text_color=TEXT,
+                        fg_color="#1D3145",
+                        hover_color=PANEL_HOVER, checkmark_color=ACCENT).pack(anchor="w", padx=16, pady=8)
 
         def save():
             category = cat_entry.get()
@@ -96,31 +132,44 @@ def open_teaching_library(app):
             record["favorite"] = fav_var.get()
             persist(); render(); dialog.destroy()
 
-        ctk.CTkButton(dialog, text="OPSLAAN", command=save).pack(fill="x", padx=16, pady=14)
+        primary(dialog, "OPSLAAN", save, kind="accent", height=38,
+                font=font("small", "bold")).pack(fill="x", padx=16, pady=14)
 
     def render(*_):
         for child in frame.winfo_children():
             child.destroy()
         items = visible_records()
         if not items:
-            ctk.CTkLabel(frame, text="Geen materiaal gevonden.\nVoeg bestanden toe met '+ MATERIAAL'.", text_color="#91AABD", justify="center").pack(pady=40)
+            empty_state(frame, icon="▦", title="Geen materiaal gevonden",
+                        hint="Voeg bestanden toe met '+ Materiaal'.").pack(pady=40)
             return
         for record in items:
-            row = ctk.CTkFrame(frame, fg_color="#16263A" if record.get("favorite") else "#101B2A", corner_radius=8)
-            row.pack(fill="x", pady=3)
+            fav = bool(record.get("favorite"))
+            row = ctk.CTkFrame(frame, fg_color="#152A3D" if fav else PANEL,
+                               corner_radius=12, border_width=1,
+                               border_color=ACCENT if fav else BORDER)
+            row.pack(fill="x", pady=4)
             info = ctk.CTkFrame(row, fg_color="transparent")
-            info.pack(side="left", fill="x", expand=True, padx=10, pady=8)
-            ctk.CTkLabel(info, text=f"{'★ ' if record.get('favorite') else ''}{record.get('name', 'Materiaal')}",
-                         anchor="w", font=("Segoe UI", 13, "bold")).pack(anchor="w")
+            info.pack(side="left", fill="x", expand=True, padx=12, pady=10)
+            ctk.CTkLabel(info, text=f"{'★ ' if fav else ''}{record.get('name', 'Materiaal')}",
+                         anchor="w", font=font("body", "bold"), text_color=TEXT).pack(anchor="w")
             meta = record.get("category", "Overig")
             if record.get("notes"):
                 meta += f"  •  {record['notes'][:80]}"
-            ctk.CTkLabel(info, text=meta, anchor="w", text_color="#91AABD", font=("Segoe UI", 11)).pack(anchor="w")
-            ctk.CTkButton(row, text="OPENEN", width=80, command=lambda r=record: open_file(r)).pack(side="right", padx=4, pady=8)
-            ctk.CTkButton(row, text="★" if record.get("favorite") else "☆", width=32, fg_color="transparent",
+            ctk.CTkLabel(info, text=meta, anchor="w", font=font("small"),
+                         text_color=MUTED).pack(anchor="w")
+            primary(row, "OPENEN", lambda r=record: open_file(r), width=84, height=32,
+                    font=font("micro", "bold", mono=True)).pack(side="right", padx=4, pady=8)
+            ctk.CTkButton(row, text="★" if fav else "☆", width=34, height=32, corner_radius=8,
+                          fg_color="transparent", hover_color=PANEL_HOVER,
+                          text_color=ACCENT, font=font("small"),
                           command=lambda r=record: toggle_favorite(r)).pack(side="right", padx=2, pady=8)
-            ctk.CTkButton(row, text="WIJZIG", width=76, fg_color="transparent", command=lambda r=record: edit_record(r)).pack(side="right", padx=2, pady=8)
-            ctk.CTkButton(row, text="×", width=32, fg_color="transparent", hover_color="#53303A",
+            primary(row, "WIJZIG", lambda r=record: edit_record(r), width=80, height=32,
+                    fg_color="transparent", hover_color=PANEL_HOVER, text_color=TEXT,
+                    font=font("micro", "bold", mono=True)).pack(side="right", padx=2, pady=8)
+            ctk.CTkButton(row, text="×", width=34, height=32, corner_radius=8,
+                          fg_color="transparent", hover_color=DANGER_SOFT,
+                          text_color="#FF8A80", font=font("body", "bold"),
                           command=lambda r=record: remove_record(r)).pack(side="right", padx=4, pady=8)
 
     def add_material():

@@ -1,0 +1,19 @@
+// Publieke face van de wiskundelaag.
+export { mathToPage, pageToMath, mathViewportBounds, niceStep } from './transform.js'
+export { mathConfig, setMathConfig, MATH_DEFAULTS, MATH_VERSION, patternConflicts } from './config.js'
+export { renderMathLayer } from './renderer.js'
+export { renderMathObjects } from './objectRender.js'
+export {
+  OBJECT_TYPES, INSERT_LIBRARY, createObject, dist, angleDegrees,
+  recomputeDerived, editablePtIndices,
+  translateObject, hitTestObject, objectMathBounds,
+  mathObjects, mutateMath, mathUndo, mathRedo, mathCanUndo, mathCanRedo,
+} from './objects.js'
+export { parseExpr } from './expr.js'
+export { buildSnapData, snapResolve, KIND_LABEL } from './snap.js'
+export { compileFunc, funcY, funcRuns, funcRoots, funcYAxisHit } from './func.js'
+export { MathOverlay } from './interact.js'
+export {
+  rasterizeFormula, ensureFormulaImage, formulaLayerFor, ensureFormulaLayer,
+  FORMULA_VERSION, FORMULA_H,
+} from './formula.js'

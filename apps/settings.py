@@ -30,7 +30,7 @@ def open_settings(app):
     )
 
     window.configure(
-        fg_color="#090909"
+        fg_color="#0A1018"
     )
 
     register_window(
@@ -94,7 +94,7 @@ def open_settings(app):
 
         value_label = ctk.CTkLabel(
             row, text=current_getter(),
-            font=("Consolas", 14), text_color="#55CC88"
+            font=("Consolas", 14), text_color="#4CC38A"
         )
         value_label.pack(side="left")
 
@@ -111,7 +111,7 @@ def open_settings(app):
             window.unbind("<Key>")
             window.unbind("<Escape>")
             if cancelled:
-                value_label.configure(text=current_getter(), text_color="#55CC88")
+                value_label.configure(text=current_getter(), text_color="#4CC38A")
 
         def capture(event):
             if event.keysym in (
@@ -142,7 +142,7 @@ def open_settings(app):
 
             apply_fn(shortcut)
             finish_capture()
-            value_label.configure(text=current_getter(), text_color="#55CC88")
+            value_label.configure(text=current_getter(), text_color="#4CC38A")
 
         def start_capture():
             if state["changing"]:
@@ -152,7 +152,7 @@ def open_settings(app):
             state["changing"] = True
             active_capture["fn"] = finish_capture
             value_label.configure(
-                text=T("press_combo"), text_color="#AAAAAA"
+                text=T("press_combo"), text_color="#8FA9BB"
             )
             window.focus_force()
             window.bind("<Key>", capture)
@@ -160,18 +160,18 @@ def open_settings(app):
 
         def reset_default():
             apply_fn(DEFAULT_CONFIG[default_key])
-            value_label.configure(text=current_getter(), text_color="#55CC88")
+            value_label.configure(text=current_getter(), text_color="#4CC38A")
 
         btns = ctk.CTkFrame(row, fg_color="transparent")
         btns.pack(side="right")
         ctk.CTkButton(
             btns, text=T("change_shortcut"), width=140, height=32,
-            fg_color="#151515", hover_color="#252525",
+            fg_color="#111B28", hover_color="#182636",
             command=start_capture
         ).pack(side="left", padx=(0, 6))
         ctk.CTkButton(
             btns, text=T("reset_default"), width=110, height=32,
-            fg_color="#303847", hover_color="#40485a",
+            fg_color="#1D3145", hover_color="#28536F",
             command=reset_default
         ).pack(side="left")
 
@@ -202,7 +202,7 @@ def open_settings(app):
     root = ctk.CTkFrame(window, fg_color="transparent")
     root.pack(fill="both", expand=True, padx=10, pady=10)
 
-    nav = ctk.CTkFrame(root, width=200, fg_color="#0D0D0D", corner_radius=12)
+    nav = ctk.CTkFrame(root, width=200, fg_color="#111B28", corner_radius=12)
     nav.pack(side="left", fill="y")
     nav.pack_propagate(False)
 
@@ -243,7 +243,7 @@ def open_settings(app):
                 frame.pack_forget()
         for nav_key, button in nav_buttons.items():
             if nav_key == key:
-                button.configure(fg_color="#1E2C3D", text_color="#FFFFFF")
+                button.configure(fg_color="#1D3145", text_color="#FFFFFF")
             else:
                 button.configure(fg_color="transparent", text_color="#8FA9BB")
         try:
@@ -265,7 +265,7 @@ def open_settings(app):
             text_color="#8FA9BB", justify="left", wraplength=560
         ).pack(anchor="w", padx=20, pady=(0, 12))
 
-        info = ctk.CTkFrame(p, fg_color="#101010", corner_radius=12)
+        info = ctk.CTkFrame(p, fg_color="#111B28", corner_radius=12)
         info.pack(fill="x", padx=20, pady=4)
         ctk.CTkLabel(
             info,
@@ -274,7 +274,7 @@ def open_settings(app):
                 f"Python: {sys.version.split()[0]}\n"
                 f"Platform: {platform.platform()}"
             ),
-            justify="left", font=("Consolas", 12), text_color="#888888"
+            justify="left", font=("Consolas", 12), text_color="#8FA9BB"
         ).pack(anchor="w", padx=20, pady=14)
 
         config_error = last_config_error()
@@ -286,7 +286,7 @@ def open_settings(app):
             ).pack(anchor="w", padx=20, pady=(0, 14))
 
         # ---- Quick stats card ----
-        stats = ctk.CTkFrame(p, fg_color="#101010", corner_radius=12)
+        stats = ctk.CTkFrame(p, fg_color="#111B28", corner_radius=12)
         stats.pack(fill="x", padx=20, pady=4)
         try:
             from core.notification_service import notification_service
@@ -316,7 +316,7 @@ def open_settings(app):
                 f"{T('stat_favorites')}: {fav_count}   {T('stat_recent')}: {recent_count}\n"
                 f"{T('stat_last_backup')}: {last_backup_txt}"
             ),
-            justify="left", font=("Consolas", 12), text_color="#888888"
+            justify="left", font=("Consolas", 12), text_color="#8FA9BB"
         ).pack(anchor="w", padx=20, pady=14)
 
     def build_appearance(p):
@@ -384,7 +384,7 @@ def open_settings(app):
         ).pack(side="left", padx=(0, 6))
         ctk.CTkButton(
             wallpaper_actions, text=T("restore_default"), width=150,
-            fg_color="#303847", command=restore_wallpaper
+            fg_color="#1D3145", command=restore_wallpaper
         ).pack(side="left")
         segmented(
             p,
@@ -452,7 +452,7 @@ def open_settings(app):
         accent_status.pack(anchor="w", padx=20, pady=(0, 6))
 
         ACCENT_PRESETS = [
-            "#58D6E8", "#4A90E2", "#55CC88",
+            "#58D6E8", "#4A90E2", "#4CC38A",
             "#7C3AED", "#FF9800", "#EC407A",
         ]
         swatch_row = ctk.CTkFrame(p, fg_color="transparent")
@@ -558,7 +558,7 @@ def open_settings(app):
             def done(ready, status):
                 window.after(0, lambda: runtime_status.configure(
                     text=(T("runtime_ok") if ready else status.get("last_error") or status.get("message")),
-                    text_color="#55CC88" if ready else "#CC5555"
+                    text_color="#4CC38A" if ready else "#CC5555"
                 ))
 
             manager.ensure_running_background(done, force=True)
@@ -579,7 +579,7 @@ def open_settings(app):
 
         ctk.CTkButton(
             p, text=T("open_marwana_chat"), width=220, height=36,
-            fg_color="#151515", hover_color="#252525",
+            fg_color="#111B28", hover_color="#182636",
             command=open_chat
         ).pack(anchor="w", padx=20, pady=(0, 6))
 
@@ -732,7 +732,7 @@ def open_settings(app):
         ctk.CTkButton(sound_row, text=T("save"), width=70, command=lambda: (save_sound_file(),)).pack(side="left")
 
         # ---- Clear history ----
-        history_status = ctk.CTkLabel(p, text="", font=("Segoe UI", 11), text_color="#55CC88")
+        history_status = ctk.CTkLabel(p, text="", font=("Segoe UI", 11), text_color="#4CC38A")
         history_status.pack(anchor="w", padx=20, pady=(6, 0))
 
         def clear_history():
@@ -742,7 +742,7 @@ def open_settings(app):
 
         ctk.CTkButton(
             p, text=T("clear_history"), width=220, height=32,
-            fg_color="#303847", hover_color="#40485a", command=clear_history
+            fg_color="#1D3145", hover_color="#28536F", command=clear_history
         ).pack(anchor="w", padx=20, pady=(4, 6))
 
         # ---- Per-app notification filters ----
@@ -758,7 +758,7 @@ def open_settings(app):
             if not filters:
                 ctk.CTkLabel(
                     filters_box, text=T("no_filters"),
-                    font=("Segoe UI", 11), text_color="#5A6B7A"
+                    font=("Segoe UI", 11), text_color="#5E7386"
                 ).pack(anchor="w", pady=2)
             for app_name, allowed in list(filters.items()):
                 row = ctk.CTkFrame(filters_box, fg_color="transparent")
@@ -816,7 +816,7 @@ def open_settings(app):
             if not favorites:
                 ctk.CTkLabel(
                     fav_box, text=T("no_favorites"),
-                    font=("Segoe UI", 11), text_color="#5A6B7A"
+                    font=("Segoe UI", 11), text_color="#5E7386"
                 ).pack(anchor="w", pady=2)
             for name in favorites:
                 row = ctk.CTkFrame(fav_box, fg_color="transparent")
@@ -865,7 +865,7 @@ def open_settings(app):
         recent_label = ctk.CTkLabel(
             recent_frame,
             text=", ".join(recent) if recent else T("none"),
-            font=("Segoe UI", 11), text_color="#5A6B7A"
+            font=("Segoe UI", 11), text_color="#5E7386"
         )
         recent_label.pack(side="left", padx=(0, 10))
 
@@ -877,7 +877,7 @@ def open_settings(app):
 
         ctk.CTkButton(
             recent_frame, text=T("clear_recent"), width=110, height=28,
-            fg_color="#303847", hover_color="#40485a", command=clear_recent
+            fg_color="#1D3145", hover_color="#28536F", command=clear_recent
         ).pack(side="right")
 
     def build_privacy(p):
@@ -892,7 +892,7 @@ def open_settings(app):
 
         ctk.CTkButton(
             p, text=T("open_display_guard"), width=220, height=36,
-            fg_color="#151515", hover_color="#252525",
+            fg_color="#111B28", hover_color="#182636",
             command=open_display_guard
         ).pack(anchor="w", padx=20, pady=(0, 6))
 
@@ -927,7 +927,7 @@ def open_settings(app):
             row.pack(fill="x", padx=20, pady=1)
             ctk.CTkLabel(
                 row, text=keys, font=("Consolas", 11),
-                text_color="#55CC88", width=170, anchor="w"
+                text_color="#4CC38A", width=170, anchor="w"
             ).pack(side="left")
             ctk.CTkLabel(
                 row, text=desc, font=("Segoe UI", 11),
@@ -963,7 +963,7 @@ def open_settings(app):
             ),
             justify="left",
             font=("Consolas", 13),
-            text_color="#888888"
+            text_color="#8FA9BB"
         )
         update_status.pack(anchor="w", padx=20, pady=(0, 10))
 
@@ -990,7 +990,7 @@ def open_settings(app):
                                 f"{(status.release_notes or T('update_available'))[:400]}\n\n"
                                 f"{T('press_install')}"
                             ),
-                            text_color="#55CC88"
+                            text_color="#4CC38A"
                         )
                     else:
                         update_status.configure(
@@ -999,7 +999,7 @@ def open_settings(app):
                                 f"{T('latest_version')}:  {status.latest_version}\n\n"
                                 f"{T('up_to_date')}"
                             ),
-                            text_color="#55CC88"
+                            text_color="#4CC38A"
                         )
                 window.after(0, _apply)
 
@@ -1009,7 +1009,7 @@ def open_settings(app):
             p,
             text=T("check_updates"),
             width=250, height=40, corner_radius=8,
-            fg_color="#151515", hover_color="#252525",
+            fg_color="#111B28", hover_color="#182636",
             command=check_updates
         )
         update_button.pack(anchor="w", padx=20, pady=5)
@@ -1063,7 +1063,7 @@ def open_settings(app):
             dlg.title("MarwanaOS // " + T("release_notes"))
             dlg.geometry("680x560")
             dlg.minsize(520, 420)
-            dlg.configure(fg_color="#090909")
+            dlg.configure(fg_color="#0A1018")
             dlg.transient(window)
             from ui.motion import animate_popup
             animate_popup(dlg)
@@ -1082,7 +1082,7 @@ def open_settings(app):
                 content = ""
             box = ctk.CTkTextbox(
                 dlg, font=("Segoe UI", 11), wrap="word",
-                fg_color="#0B0B0B", text_color="#EAF3F8"
+                fg_color="#0A1018", text_color="#EAF3F8"
             )
             box.pack(fill="both", expand=True, padx=14, pady=(14, 10))
             box.insert("1.0", content or T("release_notes_missing"))
@@ -1092,7 +1092,7 @@ def open_settings(app):
             p,
             text=T("release_notes"),
             width=250, height=36, corner_radius=8,
-            fg_color="#151515", hover_color="#252525",
+            fg_color="#111B28", hover_color="#182636",
             command=show_release_notes
         ).pack(anchor="w", padx=20, pady=(4, 5))
 
@@ -1118,7 +1118,7 @@ def open_settings(app):
              lambda: __import__("apps.display_guard", fromlist=["open_display_guard"]).open_display_guard(app)),
         ]
         for title, desc, opener in panels:
-            card = ctk.CTkFrame(p, fg_color="#101010", corner_radius=12)
+            card = ctk.CTkFrame(p, fg_color="#111B28", corner_radius=12)
             card.pack(fill="x", padx=20, pady=4)
             ctk.CTkLabel(card, text=title, font=("Segoe UI", 13, "bold"),
                          text_color="#FFFFFF").pack(anchor="w", padx=16, pady=(10, 0))
@@ -1127,7 +1127,7 @@ def open_settings(app):
                          ).pack(anchor="w", padx=16, pady=(0, 6))
             ctk.CTkButton(
                 card, text=T("open"), width=120, height=30,
-                fg_color="#151515", hover_color="#252525", command=opener
+                fg_color="#111B28", hover_color="#182636", command=opener
             ).pack(anchor="w", padx=16, pady=(0, 12))
 
     def build_system(p):
@@ -1141,7 +1141,7 @@ def open_settings(app):
             ),
             justify="left",
             font=("Consolas", 12),
-            text_color="#888888"
+            text_color="#8FA9BB"
         ).pack(anchor="w", padx=20, pady=(8, 10))
 
         sublabel(p, T("startup"))
@@ -1172,7 +1172,7 @@ def open_settings(app):
                 key = winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY_PATH)
                 if autostart_var.get():
                     winreg.SetValueEx(key, "MarwanaOS", 0, winreg.REG_SZ, _autostart_command())
-                    autostart_status.configure(text=T("autostart_on"), text_color="#55CC88")
+                    autostart_status.configure(text=T("autostart_on"), text_color="#4CC38A")
                 else:
                     try:
                         winreg.DeleteValue(key, "MarwanaOS")
@@ -1210,7 +1210,7 @@ def open_settings(app):
             except Exception:
                 pass
 
-        profile_status = ctk.CTkLabel(p, text="", font=("Segoe UI", 11), text_color="#55CC88")
+        profile_status = ctk.CTkLabel(p, text="", font=("Segoe UI", 11), text_color="#4CC38A")
         profile_status.pack(anchor="w", padx=20, pady=(0, 4))
         profile_box = ctk.CTkFrame(p, fg_color="transparent")
         profile_box.pack(anchor="w", padx=20, pady=(0, 4), fill="x")
@@ -1221,7 +1221,7 @@ def open_settings(app):
             profiles = load_profiles()
             if not profiles:
                 ctk.CTkLabel(profile_box, text=T("no_profiles"),
-                             font=("Segoe UI", 11), text_color="#5A6B7A").pack(anchor="w", pady=2)
+                             font=("Segoe UI", 11), text_color="#5E7386").pack(anchor="w", pady=2)
             for name in profiles:
                 row = ctk.CTkFrame(profile_box, fg_color="transparent")
                 row.pack(fill="x", pady=1)
@@ -1229,7 +1229,7 @@ def open_settings(app):
                              text_color="#FFFFFF").pack(side="left")
                 ctk.CTkButton(
                     row, text=T("use_profile"), width=90, height=26,
-                    fg_color="#151515", hover_color="#252525",
+                    fg_color="#111B28", hover_color="#182636",
                     command=lambda n=name: use_profile(n)
                 ).pack(side="right", padx=(4, 0))
                 ctk.CTkButton(
@@ -1242,7 +1242,7 @@ def open_settings(app):
             profiles = load_profiles()
             if name in profiles:
                 save_config(copy.deepcopy(profiles[name]))
-                profile_status.configure(text=T("profile_loaded", name=name), text_color="#55CC88")
+                profile_status.configure(text=T("profile_loaded", name=name), text_color="#4CC38A")
 
         def save_current_profile():
             name = profile_name.get().strip()
@@ -1291,7 +1291,7 @@ def open_settings(app):
             text_color="#8FA9BB", justify="left", wraplength=560
         ).pack(anchor="w", padx=20, pady=(8, 10))
 
-        data_status = ctk.CTkLabel(p, text="", font=("Segoe UI", 11), text_color="#55CC88")
+        data_status = ctk.CTkLabel(p, text="", font=("Segoe UI", 11), text_color="#4CC38A")
         data_status.pack(anchor="w", padx=20, pady=(0, 6))
 
         # ---- Scheduled backups ----
@@ -1325,7 +1325,7 @@ def open_settings(app):
                            key=lambda f: f.stat().st_mtime, reverse=True)[:10]
             if not files:
                 ctk.CTkLabel(restore_box, text=T("no_backups"),
-                             font=("Segoe UI", 11), text_color="#5A6B7A").pack(anchor="w", pady=2)
+                             font=("Segoe UI", 11), text_color="#5E7386").pack(anchor="w", pady=2)
                 return
             for path in files:
                 row = ctk.CTkFrame(restore_box, fg_color="transparent")
@@ -1334,7 +1334,7 @@ def open_settings(app):
                              text_color="#8FA9BB").pack(side="left")
                 ctk.CTkButton(
                     row, text=T("restore"), width=90, height=26,
-                    fg_color="#151515", hover_color="#252525",
+                    fg_color="#111B28", hover_color="#182636",
                     command=lambda f=path: do_restore(f)
                 ).pack(side="right")
 
@@ -1349,7 +1349,7 @@ def open_settings(app):
                 ok, msg = BackupManager().restore_snapshot(path, APP_DATA_DIR)
                 data_status.configure(
                     text=(T("restored_ok") if ok else T("restored_failed", error=msg)),
-                    text_color="#55CC88" if ok else "#FF8080"
+                    text_color="#4CC38A" if ok else "#FF8080"
                 )
             except Exception as err:
                 data_status.configure(text=str(err), text_color="#FF8080")
@@ -1412,7 +1412,7 @@ def open_settings(app):
                 if CONFIG_FILE.exists():
                     shutil.copy2(CONFIG_FILE, safety)
                 shutil.copy2(path, CONFIG_FILE)
-                data_status.configure(text=T("import_done"), text_color="#55CC88")
+                data_status.configure(text=T("import_done"), text_color="#4CC38A")
                 messagebox.showinfo(T("import_config"), T("import_done"), parent=window)
             except OSError as err:
                 data_status.configure(text=str(err), text_color="#FF8080")
@@ -1433,20 +1433,20 @@ def open_settings(app):
         btns.pack(anchor="w", padx=20, pady=(0, 6))
         ctk.CTkButton(
             btns, text=T("backup_now"), width=200, height=36,
-            fg_color="#151515", hover_color="#252525", command=make_backup
+            fg_color="#111B28", hover_color="#182636", command=make_backup
         ).pack(side="left", padx=(0, 6))
         ctk.CTkButton(
             btns, text=T("export_config"), width=200, height=36,
-            fg_color="#151515", hover_color="#252525", command=export_config
+            fg_color="#111B28", hover_color="#182636", command=export_config
         ).pack(side="left", padx=(0, 6))
         ctk.CTkButton(
             btns, text=T("import_config"), width=200, height=36,
-            fg_color="#151515", hover_color="#252525", command=import_config
+            fg_color="#111B28", hover_color="#182636", command=import_config
         ).pack(side="left")
 
         ctk.CTkButton(
             p, text=T("wipe_chats"), width=220, height=34,
-            fg_color="#5A2630", hover_color="#7f1d1d",
+            fg_color="#3A1E24", hover_color="#7f1d1d",
             command=wipe_chats
         ).pack(anchor="w", padx=20, pady=(10, 20))
 
@@ -1459,7 +1459,7 @@ def open_settings(app):
         log_box = ctk.CTkTextbox(
             p, height=360,
             font=("Consolas", 11),
-            fg_color="#0B0B0B", text_color="#8FA9BB",
+            fg_color="#0A1018", text_color="#8FA9BB",
             corner_radius=8
         )
         log_box.pack(fill="both", expand=True, padx=20, pady=(0, 8))
@@ -1486,7 +1486,7 @@ def open_settings(app):
         btns.pack(anchor="w", padx=20, pady=(0, 16))
         ctk.CTkButton(
             btns, text=T("refresh_logs"), width=140, height=32,
-            fg_color="#151515", hover_color="#252525", command=refresh_logs
+            fg_color="#111B28", hover_color="#182636", command=refresh_logs
         ).pack(side="left", padx=(0, 6))
 
         def open_log_folder():
@@ -1499,7 +1499,7 @@ def open_settings(app):
 
         ctk.CTkButton(
             btns, text=T("open_log_folder"), width=160, height=32,
-            fg_color="#151515", hover_color="#252525", command=open_log_folder
+            fg_color="#111B28", hover_color="#182636", command=open_log_folder
         ).pack(side="left")
 
         refresh_logs()
@@ -1595,7 +1595,7 @@ def open_settings(app):
             height=38,
             corner_radius=8,
             fg_color="transparent",
-            hover_color="#1a1a1a",
+            hover_color="#111B28",
             text_color="#8FA9BB",
             font=("Segoe UI", 12),
             command=lambda k=key: select_page(k)

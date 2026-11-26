@@ -474,7 +474,7 @@ class DisplayGuard(ctk.CTkToplevel):
         )
 
         self.configure(
-            fg_color="#090909"
+            fg_color="#0A1018"
         )
 
         self.protocol(
@@ -552,7 +552,7 @@ class DisplayGuard(ctk.CTkToplevel):
                 size=14
             ),
 
-            text_color="#777777"
+            text_color="#5E7386"
         )
 
         subtitle.grid(
@@ -571,7 +571,7 @@ class DisplayGuard(ctk.CTkToplevel):
         self.status = ctk.CTkFrame(
             self,
             corner_radius=16,
-            fg_color="#101010"
+            fg_color="#111B28"
         )
 
         self.status.grid(
@@ -786,8 +786,8 @@ class DisplayGuard(ctk.CTkToplevel):
             text="🔍 SCAN DISPLAYS",
             command=self.debug_displays,
             height=40,
-            fg_color="#151515",
-            hover_color="#252525"
+            fg_color="#111B28",
+            hover_color="#182636"
         )
 
         debug_button.pack(
@@ -1206,7 +1206,7 @@ class DisplayGuard(ctk.CTkToplevel):
 
                 text="🔒 PRESENTATION MODE",
 
-                text_color="#55CC88"
+                text_color="#4CC38A"
             )
 
         else:
@@ -1220,7 +1220,7 @@ class DisplayGuard(ctk.CTkToplevel):
 
                 text="NORMAL WINDOWS MODE",
 
-                text_color="#777777"
+                text_color="#5E7386"
             )
 
 

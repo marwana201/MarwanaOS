@@ -86,10 +86,23 @@ class SafeFunctionParser:
         # Replace power notation
         s = s.replace("^", "**")
 
+        # Preserve scientific notation (1e-3, 2.5E+2) before the implicit
+        # multiplication pass would turn "1e-3" into "1*e-3" (= e - 3).
+        sci_tokens: list[str] = []
+
+        def _stash(match: re.Match) -> str:
+            sci_tokens.append(match.group(0))
+            return f"__SCI{len(sci_tokens) - 1}__"
+
+        s = re.sub(r"\d(?:\.\d+)?[eE][+-]?\d+", _stash, s)
+
         # Implicit multiplication: number followed by variable or function, e.g. 2x -> 2*x, 3sin -> 3*sin
         s = re.sub(r"(\d+)([a-zA-Z(])", r"\1*\2", s)
         # Implicit multiplication: closing parenthesis followed by variable or opening parenthesis: (x+1)(x-1) -> (x+1)*(x-1)
         s = re.sub(r"(\))([a-zA-Z0-9(])", r"\1*\2", s)
+
+        for index, token in enumerate(sci_tokens):
+            s = s.replace(f"__SCI{index}__", token)
 
         return s
 

@@ -11,6 +11,7 @@ import queue
 import customtkinter as ctk
 
 from core.window_manager import register_window
+from ui.design import ACCENT, BG, BORDER, MUTED, TEXT, font
 
 PROMPT = "marwana@os:~$"
 MAX_OUTPUT = 200_000
@@ -19,25 +20,30 @@ MAX_OUTPUT = 200_000
 def open_terminal(app):
     window = ctk.CTkToplevel(app)
     window.title("MarwanaOS // TERMINAL")
-    window.geometry("820x540")
+    window.geometry("860x560")
     window.minsize(560, 360)
-    window.configure(fg_color="#0A0F14")
+    window.configure(fg_color=BG)
     register_window(window, "TERMINAL")
 
     output = ctk.CTkTextbox(
         window,
-        font=("Consolas", 13),
+        font=font("body", mono=True),
         fg_color="#05080C",
         text_color="#C9D6E2",
         state="disabled",
+        corner_radius=12,
+        border_width=1,
+        border_color=BORDER,
     )
-    output.pack(fill="both", expand=True, padx=12, pady=(12, 6))
+    output.pack(fill="both", expand=True, padx=14, pady=(14, 6))
 
     input_row = ctk.CTkFrame(window, fg_color="transparent")
-    input_row.pack(fill="x", padx=12, pady=(0, 12))
-    ctk.CTkLabel(input_row, text=PROMPT, font=("Consolas", 13), text_color="#58D6E8").pack(side="left")
-    entry = ctk.CTkEntry(input_row, font=("Consolas", 13), fg_color="#0E1620",
-                         border_color="#24455E", text_color="#EAF3F8")
+    input_row.pack(fill="x", padx=14, pady=(0, 14))
+    ctk.CTkLabel(input_row, text=PROMPT, font=font("body", mono=True),
+                 text_color=ACCENT).pack(side="left")
+    entry = ctk.CTkEntry(input_row, font=font("body", mono=True), fg_color="#0B1420",
+                         border_color=BORDER, text_color=TEXT, corner_radius=9,
+                         border_width=1, height=38)
     entry.pack(side="left", fill="x", expand=True, padx=(8, 8))
 
     state = {"history": [], "hindex": -1, "busy": False}

@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8" />
+  <title>Whiteboard 3.0 — tests</title>
+  <link rel="stylesheet" href="../../quickdraw/packages/core/src/quickdraw.css" />
+  <style>
+    body { font: 13px/1.5 monospace; background:#14161a; color:#c7cdd6; padding:24px; }
+    #results div { padding:2px 0; }
+    .pass { color:#7fc98f; } .fail { color:#e07070; } .skip { color:#8b93a1; }
+    #summary { margin-top:16px; font-weight:bold; }
+    canvas#thumb { border:1px solid #333; }
+  </style>
+</head>
+<body>
+  <h2>MarwanaOS Whiteboard 3.0 — geautomatiseerde tests</h2>
+  <div id="results"></div>
+  <div id="summary"></div>
+  <canvas id="thumb" width="248" height="140"></canvas>
+  <script type="module" src="test.js"></script>
+</body>
+</html>

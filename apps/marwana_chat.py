@@ -127,6 +127,10 @@ PROMPT_TEMPLATES = [
     ("✨ Korter", "Vat dit korter en bondiger samen."),
     ("🌍 Vertaal", "Vertaal dit naar het Engels."),
     ("📚 Lesontwerp", "Ontwerp een les over dit onderwerp: toetsbaar doel, opbouw, werkvormen, differentiatie en evaluatie."),
+    ("📝 Toets", "Maak een toets over dit onderwerp: blueprint, opgaven met punten, nakijkmodel en beoordelingsrubric."),
+    ("🎯 Oefening", "Geef 10 opgaven op het gevraagde niveau over dit onderwerp, oplopend in moeilijkheid, mét uitwerking."),
+    ("🎫 Exit-ticket", "Ontwerp een exit-ticket (3 vragen) om te checken of de klas het zojuist behandelde onderwerp beheerst."),
+    ("📅 Examen 2029", "Leg uit wat er verandert in dit examenonderwerp met de nieuwe examenprogramma's (invoering 2029-2030)."),
 ]
 
 # Patterns that suggest the user is correcting or doubting the previous answer.
@@ -170,6 +174,347 @@ def _read_text_file(path: Path) -> str | None:
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
+# QUALITY REPORT — display model (Fase 5B.8B)
+# Pure functions over the persisted QualityReport dict — no Tk, fully
+# testable headless and robust against old/partial session data.
+# ═══════════════════════════════════════════════════════════════════════════════
+
+_ANSWER_TYPE_NL = {
+    "lesson_plan": "Lesplan",
+    "worked_math": "Uitgewerkte wiskunde",
+    "explanation": "Uitleg",
+    "general": "Algemene vraag",
+}
+_OVERALL_NL = {
+    "approved": "Goedgekeurd",
+    "attention": "Aandachtspunten",
+    "insufficient": "Gedeeltelijk gecontroleerd",
+    "not_checked": "Niet gecontroleerd",
+    "failed": "Controle mislukt",
+}
+_OVERALL_EXPLAIN = {
+    "approved": "De uitgevoerde controles zijn geslaagd — geen absolute "
+                "garantie voor de volledige inhoudelijke kwaliteit.",
+    "attention": "Er zijn concrete aandachtspunten gevonden.",
+    "insufficient": "Onvoldoende bewijs voor een volledig oordeel — "
+                     "ontbrekend bewijs is geen bewezen fout.",
+    "not_checked": "Er zijn geen controles uitgevoerd.",
+    "failed": "De controle is technisch mislukt.",
+}
+_MATH_NL = {
+    "verified": "Geverifieerd",
+    "incorrect": "Fout gevonden",
+    "unsupported": "Buiten bereik van de controle",
+    "failed": "Controle mislukt",
+    "not_checked": "Niet gecontroleerd",
+}
+_STRUCT_STATE_NL = {
+    "present": "Aanwezig",
+    "missing": "Ontbreekt",
+    "insufficient": "Onvoldoende",
+    "not_applicable": "Niet van toepassing",
+    "unknown": "Onbekend",
+}
+_DIDACTIC_RESULT_NL = {"pass": "Voldoet", "fail": "Voldoet niet",
+                       "unknown": "Onbekend"}
+_STRUCTURE_LABEL_NL = {
+    "has_lesson_goal": "Lesdoel",
+    "goal_testable": "Toetsbaarheid doel",
+    "has_lesson_structure": "Lesopbouw",
+    "goal_activity_link": "Doel-activiteit-koppeling",
+    "has_differentiation": "Differentiering",
+    "has_formative_evaluation": "Formatieve evaluatie",
+    "has_summative_evaluation": "Summatieve evaluatie",
+    "time_planning": "Tijdsindeling",
+    "materials_prerequisites": "Materialen/voorkennis",
+    "_error": "Fout in structurele controle",
+}
+_RULE_LABEL_NL = {
+    "goal_observability": "Observeerbaarheid doel",
+    "activity_goal_overlap": "Doel-activiteit-overlap",
+    "eval_matches_goal": "Evaluatie past bij doel",
+    "differentiation_substance": "Inhoudelijke differentiatie",
+    "time_realism": "Tijdrealiteit",
+    "contradiction_check": "Tegenstrijdigheden",
+    "_error": "Fout in didactische controle",
+}
+_AI_CRITERIA_NL = {
+    "doel_toetsbaar": "Toetsbaar doel",
+    "doel_activiteit": "Doel-activiteit-aansluiting",
+    "lesopbouw": "Lesopbouw",
+    "werkvormen": "Werkvormen",
+    "differentiering": "Differentiering",
+    "formatieve_evaluatie": "Formatieve evaluatie",
+    "summatieve_evaluatie": "Summatieve evaluatie",
+    "tijdsindeling": "Tijdsindeling",
+}
+_AI_VALUE_NL = {"pass": "Voldoet", "warn": "Aandacht", "fail": "Voldoet niet",
+                "unknown": "Onbekend"}
+_AI_VERDICT_NL = {"approved": "Goedgekeurd", "attention": "Aandachtspunten",
+                  "insufficient": "Onvoldoende", "failed": "Mislukt"}
+
+_TONE_COLOR = {"": None, "muted": "muted", "good": "good",
+               "warn": "warn", "bad": "bad", "cyan": "cyan"}
+
+
+def _tone_for_status(status: str, kind: str = "") -> str:
+    """Map a check status to a display tone."""
+    good = {"verified", "present", "pass", "approved", "supported"}
+    bad = {"incorrect", "missing", "fail", "failed", "insufficient"}
+    warn = {"attention", "unsupported", "unknown"}
+    if status in good:
+        return "good"
+    if status in bad:
+        return "bad" if status != "insufficient" else "warn"
+    if status in warn:
+        return "warn" if status != "unsupported" else "muted"
+    return ""
+
+
+def _fmt_seconds(value) -> str:
+    try:
+        return f"{float(value):.1f}s".replace(".", ",")
+    except (TypeError, ValueError):
+        return ""
+
+
+def _quality_ai_review_status(q: dict) -> tuple[str, str]:
+    """Infer the technical AI-review status from persisted data only.
+
+    Returns (label, tone). Never invents a cause the data doesn't carry.
+    """
+    review = q.get("ai_review")
+    timings = q.get("timings") or {}
+    review_s = timings.get("review_s")
+    suffix = f" ({_fmt_seconds(review_s)})" if review_s is not None else ""
+    if isinstance(review, dict) and review:
+        err = str(review.get("error") or "")
+        if review.get("ok") is False or err:
+            low = err.casefold()
+            if "time" in low or "timeout" in low:
+                return f"AI-review: timeout{suffix}", "warn"
+            return "AI-review: technische fout" + (
+                f" — {err[:120]}" if err else "") + suffix, "bad"
+        if review.get("verdict") or review.get("criteria") is not None:
+            verdict = _AI_VERDICT_NL.get(str(review.get("verdict", "")),
+                                         str(review.get("verdict", "?")))
+            label = f"AI-review voltooid — {verdict}{suffix}"
+            if not review.get("criteria"):
+                label += " (onvolledige uitvoer)"
+            return label, "good" if review.get("verdict") == "approved" else "warn"
+    # No review data at all.
+    if q.get("answer_type") == "lesson_plan":
+        return "AI-review: niet uitgevoerd" + suffix, "muted"
+    return "AI-review: niet van toepassing (geen lesplan)", "muted"
+
+
+def _quality_error_status(q: dict) -> str | None:
+    """Classify report.error into a technical status label."""
+    err = str(q.get("error") or "")
+    if not err:
+        return None
+    low = err.casefold()
+    if "geannuleerd" in low or "geannulleerd" in low:
+        return "Geannuleerd door gebruiker"
+    if low.startswith("verbetering"):
+        return f"Verbetering: {err[:160]}"
+    return f"Technische fout: {err[:160]}"
+
+
+def _quality_report_model(q) -> list[dict]:
+    """Build the display model for the quality report popup.
+
+    ``q`` is the persisted ``msg["quality"]`` dict (or a QualityReport —
+    both supported). Returns a list of sections:
+    ``{"title": str, "rows": [(label, text, tone)]}`` where tone is one of
+    "", "muted", "good", "warn", "bad", "cyan". Pure data — rendering is
+    the caller's job. Never raises on missing/old fields.
+    """
+    if not isinstance(q, dict):
+        try:
+            q = q.to_dict() if q is not None else {}
+        except Exception:
+            q = {}
+    q = q or {}
+    timings = q.get("timings") or {}
+    if not isinstance(timings, dict):
+        timings = {}
+    sections: list[dict] = []
+
+    # ---- A. Algemen ----------------------------------------------------
+    overall = str(q.get("overall_status") or "")
+    overall_label = _OVERALL_NL.get(overall, overall or "Onbekend")
+    overall_tone = _tone_for_status(overall) if overall else "muted"
+    rows = [
+        ("Antwoordtype",
+         _ANSWER_TYPE_NL.get(str(q.get("answer_type") or ""),
+                             str(q.get("answer_type") or "onbekend")), ""),
+        ("Algemene status", overall_label, overall_tone),
+    ]
+    explain = _OVERALL_EXPLAIN.get(overall)
+    if explain:
+        rows.append(("Toelichting", explain, "muted"))
+    try:
+        cov = float(q.get("coverage") or 0.0)
+    except (TypeError, ValueError):
+        cov = 0.0
+    if cov:
+        rows.append(("Dekking", f"{round(cov * 100)}% van de controles had "
+                                "een uitkomst", "muted"))
+    try:
+        conf = float(q.get("confidence") or 0.0)
+    except (TypeError, ValueError):
+        conf = 0.0
+    if conf:
+        rows.append(("Confidence", f"{round(conf * 100)}%", "muted"))
+    tech_ok = q.get("technical_ok", True)
+    if tech_ok is False:
+        rows.append(("Deterministische controles",
+                     "Een controle liep tegen een fout — zie technische status",
+                     "warn"))
+    sections.append({"title": "Beoordeling", "rows": rows})
+
+    # ---- B. Wiskundige controle ---------------------------------------
+    math_status = str(q.get("math_status") or "not_checked")
+    rows = [
+        ("Status", _MATH_NL.get(math_status, math_status),
+         _tone_for_status(math_status)),
+    ]
+    note = str(q.get("math_note") or "")
+    if note:
+        rows.append(("Toelichting", note[:400], "muted"))
+    ms = timings.get("math_s")
+    if ms is not None:
+        rows.append(("Duur", _fmt_seconds(ms), "muted"))
+    # Fase 5B.8C: per-claim results (persisted math_claims). Only shown
+    # when the pipeline actually ran claim detection — never invented.
+    claims = q.get("math_claims")
+    claim_rows = 0
+    if isinstance(claims, list):
+        for c in claims:
+            if not isinstance(c, dict):
+                continue
+            cstatus = str(c.get("status") or "")
+            ctext = str(c.get("claim") or "")
+            cdetail = str(c.get("detail") or "")
+            if not ctext:
+                continue
+            cNL = {"verified": "Geverifieerd", "incorrect": "Onjuist",
+                   "unverifiable": "Niet verifieerbaar"}.get(cstatus, cstatus or "Onbekend")
+            ctone = {"verified": "good", "incorrect": "bad",
+                     "unverifiable": "muted"}.get(cstatus, "")
+            value = cNL + (f" — {cdetail[:140]}" if cdetail else "")
+            rows.append((f"Claim {claim_rows + 1}", f"{ctext[:110]} → {value}", ctone))
+            claim_rows += 1
+    if claim_rows == 0 and str(q.get("answer_type") or "") in {
+            "lesson_plan", "worked_math", "explanation"}:
+        rows.append(("Claims", "Geen afzonderlijke verifieerbare claims "
+                               "gevonden.", "muted"))
+    sections.append({"title": "Wiskundige controle (deterministisch)",
+                     "rows": rows})
+
+    # ---- C. Structurele controle --------------------------------------
+    structure = q.get("structure_checks")
+    if isinstance(structure, dict) and structure:
+        rows = []
+        for cid, c in structure.items():
+            if not isinstance(c, dict):
+                continue
+            state = str(c.get("state") or "unknown")
+            detail = str(c.get("detail") or "")
+            text = _STRUCT_STATE_NL.get(state, state)
+            if detail:
+                text += f" — {detail[:140]}"
+            rows.append((_STRUCTURE_LABEL_NL.get(str(cid), str(cid)),
+                         text, _tone_for_status(state)))
+        sections.append({"title": "Structurele controle", "rows": rows})
+
+    # ---- D. Didactische controle ---------------------------------------
+    rules = q.get("didactic_checks")
+    drows = []
+    if isinstance(rules, dict) and rules:
+        for rid, r in rules.items():
+            if not isinstance(r, dict):
+                continue
+            result = str(r.get("result") or "unknown")
+            evidence = str(r.get("evidence") or "")
+            text = _DIDACTIC_RESULT_NL.get(result, result)
+            if evidence:
+                text += f" — {evidence[:140]}"
+            drows.append((_RULE_LABEL_NL.get(str(rid), str(rid)),
+                          text, _tone_for_status(result)))
+    did_status = str(q.get("didactic_status") or "")
+    if did_status and did_status != "not_checked":
+        drows.insert(0, ("Samenvattende status",
+                         _DIDACTIC_RESULT_NL.get(did_status, did_status)
+                         if did_status in _DIDACTIC_RESULT_NL
+                         else _OVERALL_NL.get(did_status, did_status),
+                         _tone_for_status(did_status)))
+    notes = q.get("didactic_notes") or []
+    for n in notes[:5]:
+        drows.append(("•", str(n)[:200], "muted"))
+    criteria = q.get("didactic_criteria")
+    if not (isinstance(criteria, dict) and criteria):
+        # Older/partial reports may only carry the criteria inside
+        # ai_review — same data, different persisted field.
+        _ar = q.get("ai_review")
+        if isinstance(_ar, dict):
+            criteria = _ar.get("criteria")
+    if isinstance(criteria, dict) and criteria:
+        for key, val in criteria.items():
+            drows.append((_AI_CRITERIA_NL.get(str(key), str(key)),
+                          _AI_VALUE_NL.get(str(val), str(val)),
+                          _tone_for_status(str(val))))
+        try:
+            dconf = float(q.get("didactic_confidence") or 0.0)
+        except (TypeError, ValueError):
+            dconf = 0.0
+        if dconf:
+            drows.append(("AI-confidence", f"{round(dconf * 100)}%", "muted"))
+    if drows:
+        sections.append({"title": "Didactische controle", "rows": drows})
+
+    # ---- E. Technische status ------------------------------------------
+    trows = []
+    ai_label, ai_tone = _quality_ai_review_status(q)
+    trows.append(("AI-review", ai_label, ai_tone))
+    err_status = _quality_error_status(q)
+    if err_status:
+        tone = "muted" if "annuleerd" in err_status.casefold() else "warn"
+        trows.append(("Foutstatus", err_status, tone))
+    for key, label in (("deterministic_s", "Deterministische controles"),
+                       ("review_s", "AI-review"), ("improve_s", "Verbetering"),
+                       ("recheck_s", "Hercontrole"), ("total_s", "Totaal")):
+        v = timings.get(key)
+        if v is not None:
+            trows.append((label, _fmt_seconds(v), "muted"))
+    sections.append({"title": "Technische status", "rows": trows})
+
+    # ---- F. Verbetering -------------------------------------------------
+    improved = bool(q.get("improved"))
+    rounds = int(q.get("rounds") or 0)
+    vrows = []
+    if improved:
+        vrows.append(("Resultaat", "Verbeterde versie toegepast — het "
+                                   "oorspronkelijke antwoord blijft "
+                                   "herleidbaar via ‹ ›", "good"))
+    elif rounds:
+        vrows.append(("Resultaat", "Verbetering uitgevoerd maar niet "
+                                   "toegepast", "warn"))
+    elif str(q.get("improvement_note") or ""):
+        vrows.append(("Resultaat", "Geen verbetering toegepast", "muted"))
+    else:
+        vrows.append(("Resultaat", "Geen verbetering nodig of "
+                                   "uitgevoerd", "muted"))
+    inote = str(q.get("improvement_note") or "")
+    if inote:
+        vrows.append(("Reden", inote[:300], "muted"))
+    sections.append({"title": "Verbetering", "rows": vrows})
+
+    return sections
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
 # MARWANA CHAT — Main Class
 # ═══════════════════════════════════════════════════════════════════════════════
 
@@ -191,6 +536,13 @@ class MarwanaChat:
         self._poll_job = None
         self._answer = ""
         self._diagnostics = {}
+        # Active-generation binding: which session owns the running stream.
+        # Navigation is allowed mid-generation; all stream writes go to
+        # _gen_sid, never to whatever chat happens to be displayed.
+        self._gen_sid = None
+        self._gen_user_message = None
+        self._gen_attachments: list = []
+        self._gen_model_message = None
         self._active_model = None
         self._attached_files: list[Path] = []
         self._multi_select_mode = False
@@ -341,6 +693,28 @@ class MarwanaChat:
         self.pin_btn = ctk.CTkButton(header, text="📌", width=32, command=self.toggle_pin, **btn_cfg)
         self.pin_btn.pack(side="right", padx=2)
 
+        # In-transcript search bar (hidden until Ctrl+F / ⋯ menu)
+        t = self._theme_config
+        self.search_bar = ctk.CTkFrame(center, fg_color=t["header"], height=34, corner_radius=0)
+        self.search_entry = ctk.CTkEntry(self.search_bar, placeholder_text="Zoeken in gesprek…",
+                                         height=26, fg_color=t["input_bg"], border_width=0,
+                                         font=(t["font_family"], t["font_size"]))
+        self.search_entry.pack(side="left", fill="x", expand=True, padx=(10, 6), pady=4)
+        self.search_entry.bind("<Return>", lambda _e: self._search_step(1))
+        self.search_entry.bind("<Shift-Return>", lambda _e: self._search_step(-1))
+        self.search_entry.bind("<Escape>", lambda _e: self._toggle_transcript_search())
+        self.search_count = ctk.CTkLabel(self.search_bar, text="", text_color=t["muted"],
+                                         font=("Segoe UI", 10), width=70)
+        self.search_count.pack(side="left")
+        sib = {"width": 26, "height": 24, "fg_color": "transparent",
+               "hover_color": t["selected"], "text_color": t["text"], "font": ("Segoe UI", 10)}
+        ctk.CTkButton(self.search_bar, text="↑", command=lambda: self._search_step(-1), **sib).pack(side="left", padx=1)
+        ctk.CTkButton(self.search_bar, text="↓", command=lambda: self._search_step(1), **sib).pack(side="left", padx=1)
+        ctk.CTkButton(self.search_bar, text="✕", command=self._toggle_transcript_search, **sib).pack(side="left", padx=(1, 8))
+        self.search_bar.pack_forget()
+        self._search_matches: list[str] = []
+        self._search_pos = -1
+
         # Messages area
         self.messages = ctk.CTkTextbox(center, fg_color=t["chat_bg"], text_color=t["text"],
                                         font=(t["font_family"], t["font_size"]), wrap="word")
@@ -353,6 +727,11 @@ class MarwanaChat:
         self.diagnostics = ctk.CTkLabel(meta_row, text="", text_color=t["muted"],
                                          font=("Segoe UI", 10), anchor="w")
         self.diagnostics.pack(side="left", fill="x", expand=True)
+        self.quality_label = ctk.CTkLabel(meta_row, text="", text_color=t["muted"],
+                                           font=("Segoe UI", 10), anchor="e",
+                                           cursor="hand2")
+        self.quality_label.pack(side="left", padx=(8, 4))
+        self.quality_label.bind("<Button-1>", lambda _e: self._show_quality_report())
         self.variant_frame = ctk.CTkFrame(meta_row, fg_color="transparent")
         self.variant_frame.pack(side="right", padx=(8, 0))
         self.react_frame = ctk.CTkFrame(meta_row, fg_color="transparent")
@@ -422,7 +801,7 @@ class MarwanaChat:
     def _bind_shortcuts(self):
         shortcuts = DEFAULT_SHORTCUTS
         self.window.bind(shortcuts["new_chat"], lambda _e: self.create_session())
-        self.window.bind(shortcuts["search"], lambda _e: self.search.focus_set())
+        self.window.bind(shortcuts["search"], lambda _e: self._toggle_transcript_search())
         self.window.bind(shortcuts["export"], lambda _e: self.export())
         self.window.bind(shortcuts["stop"], lambda _e: self._handle_escape())
         self.window.bind(shortcuts["copy_answer"], lambda _e: self._copy_last_answer())
@@ -472,6 +851,138 @@ class MarwanaChat:
                 self.window.clipboard_append(m.get("content", ""))
                 self.connection.configure(text="Laatste antwoord gekopieerd.", text_color=CYAN)
                 return
+
+    # ─── In-transcript search ─────────────────────────────────────────────
+
+    def _toggle_transcript_search(self):
+        if self.search_bar.winfo_ismapped():
+            self.search_bar.pack_forget()
+            self._clear_search_highlights()
+            return
+        self.search_bar.pack(fill="x", before=self.messages)
+        self.search_entry.delete(0, "end")
+        self.search_entry.focus_set()
+        self._run_transcript_search()
+
+    def _clear_search_highlights(self):
+        raw = self.messages._textbox
+        for tag in ("search_hit", "search_current"):
+            try:
+                raw.tag_remove(tag, "1.0", "end")
+            except Exception:
+                pass
+        self._search_matches = []
+        self._search_pos = -1
+        self.search_count.configure(text="")
+
+    def _run_transcript_search(self):
+        raw = self.messages._textbox
+        self._clear_search_highlights()
+        query = self.search_entry.get().strip()
+        if not query:
+            return
+        raw.tag_configure("search_hit", background="#35597B", foreground="#FFFFFF")
+        raw.tag_configure("search_current", background="#C98F3D", foreground="#10141A")
+        needle = query.casefold()
+        pos = "1.0"
+        while True:
+            idx = raw.search(needle, pos, stopindex="end-1c", nocase=1)
+            if not idx:
+                break
+            end = raw.index(f"{idx}+{len(query)}c")
+            self._search_matches.append((idx, end))
+            raw.tag_add("search_hit", idx, end)
+            pos = end
+        if not self._search_matches:
+            self.search_count.configure(text="0 gevonden")
+            return
+        self._search_pos = 0
+        self._paint_search_hit()
+
+    def _paint_search_hit(self):
+        raw = self.messages._textbox
+        try:
+            raw.tag_remove("search_current", "1.0", "end")
+        except Exception:
+            pass
+        if not (0 <= self._search_pos < len(self._search_matches)):
+            return
+        idx, end = self._search_matches[self._search_pos]
+        try:
+            raw.tag_add("search_current", idx, end)
+            raw.see(idx)
+        except Exception:
+            self._search_matches = []
+            self._search_pos = -1
+            self.search_count.configure(text="Zoekopdracht opnieuw typen.")
+            return
+        self.search_count.configure(
+            text=f"{self._search_pos + 1}/{len(self._search_matches)}")
+
+    def _search_step(self, delta: int):
+        if not self._search_matches:
+            self._run_transcript_search()
+            return
+        self._search_pos = (self._search_pos + delta) % len(self._search_matches)
+        self._paint_search_hit()
+
+    # ─── Save answer as study material / PDF ──────────────────────────────
+
+    def _last_answer_record(self):
+        if not self.session:
+            return None
+        msgs = self.session.get("messages", [])
+        return msgs[-1] if msgs and msgs[-1].get("role") == "assistant" else None
+
+    def _answer_to_document(self):
+        """Turn the last assistant answer into a Math Studio-style document."""
+        from core.math_studio import new_block
+        from uuid import uuid4
+        rec = self._last_answer_record()
+        if not rec:
+            return None
+        title = (self.session.get("title") or "MARWANA AI-antwoord")[:80]
+        doc = {"id": uuid4().hex, "title": title,
+               "subtitle": "Gegenereerd door MARWANA AI", "level": "Standaard",
+               "blocks": []}
+        paragraphs = [p.strip() for p in rec.get("content", "").split("\n\n") if p.strip()]
+        for para in paragraphs[:60]:
+            doc["blocks"].append(new_block("text", para))
+        return doc if doc["blocks"] else None
+
+    def _save_answer_as_material(self):
+        doc = self._answer_to_document()
+        if not doc:
+            self.connection.configure(text="Geen AI-antwoord om op te slaan.", text_color="#D99A9A")
+            return
+        try:
+            from core.math_studio import load_documents, save_documents
+            docs = load_documents()
+            docs.append(doc)
+            save_documents(docs)
+            self.connection.configure(
+                text=f"Opgeslagen als lesmateriaal: {doc['title']}", text_color=CYAN)
+        except Exception as e:
+            self.connection.configure(text=f"Opslaan mislukt: {e}", text_color="#D99A9A")
+
+    def _export_answer_pdf(self):
+        doc = self._answer_to_document()
+        if not doc:
+            self.connection.configure(text="Geen AI-antwoord om te exporteren.", text_color="#D99A9A")
+            return
+        target = filedialog.asksaveasfilename(
+            parent=self.window, title="Antwoord als PDF exporteren",
+            defaultextension=".pdf",
+            initialfile=re.sub(r"[^\w\- ]+", "", doc["title"])[:60] + ".pdf",
+            filetypes=[("PDF", "*.pdf")])
+        if not target:
+            return
+        try:
+            from core.math_studio import draw_document_pdf
+            draw_document_pdf(doc, target)
+            self.connection.configure(text="PDF geëxporteerd.", text_color=CYAN)
+        except Exception as e:
+            self.connection.configure(text=f"PDF-export mislukt: {e}", text_color="#D99A9A")
 
     # ─── Runtime & Model ──────────────────────────────────────────────────
 
@@ -666,7 +1177,7 @@ class MarwanaChat:
             self.refresh_sessions()
 
     def _archive_session(self, session_id: str):
-        if self.sending and self.session and self.session["id"] == session_id:
+        if self.sending and self._gen_sid == session_id:
             self.connection.configure(text="Actieve sessie kan tijdens generatio niet worden gearchiveerd.",
                                        text_color="#D99A9A")
             return
@@ -681,7 +1192,7 @@ class MarwanaChat:
             self.connection.configure(text=f"Gesprek {action}.", text_color=CYAN)
 
     def _delete_session_confirm(self, session_id: str):
-        if self.sending and self.session and self.session["id"] == session_id:
+        if self.sending and self._gen_sid == session_id:
             self.connection.configure(text="Actieve sessie kan tijdens generatio niet worden verwijderd.",
                                        text_color="#D99A9A")
             return
@@ -726,7 +1237,7 @@ class MarwanaChat:
         ids = list(self._selected_session_ids)
         if not ids:
             return
-        if self.sending and self.session and self.session["id"] in ids:
+        if self.sending and self._gen_sid in ids:
             self.connection.configure(text="De actieve sessie zit in de selectie — generatio eerst stoppen.",
                                        text_color="#D99A9A")
             return
@@ -743,7 +1254,7 @@ class MarwanaChat:
         ids = list(self._selected_session_ids)
         if not ids:
             return
-        if self.sending and self.session and self.session["id"] in ids:
+        if self.sending and self._gen_sid in ids:
             self.connection.configure(text="De actieve sessie zit in de selectie — generatio eerst stoppen.",
                                        text_color="#D99A9A")
             return
@@ -765,10 +1276,42 @@ class MarwanaChat:
         self._pending_attachments = []
         self._update_attachment_bar()
 
-    def create_session(self):
-        if self.sending:
-            self.connection.configure(text="Even geduld — generatio bezig.", text_color=MUTED)
+    def _gen_displayed(self) -> bool:
+        """True when the chat on screen owns the running generation."""
+        return bool(self.sending and self.session and self._gen_sid
+                    and self.session.get("id") == self._gen_sid)
+
+    def _sync_generation_ui(self):
+        """Align input/send/stop buttons with where the generation lives."""
+        here = self._gen_displayed()
+        self.input.configure(state="disabled" if here else "normal")
+        self.send_button.configure(state="disabled" if here else "normal")
+        self.stop_button.configure(state="normal" if self.sending else "disabled")
+
+    def _restore_active_gen_tail(self):
+        """Rebuild the in-progress exchange when the user returns to the
+        chat that owns the running generation (transcript only holds saved
+        messages; the streamed tail lives in _answer + the queue)."""
+        if not self._gen_displayed():
+            self._stream_start = None
             return
+        raw = self.messages._textbox
+        self.messages.configure(state="normal")
+        configure_tags(raw, self._theme_config)
+        self._stream_start = raw.index("end-1c")
+        raw.insert("end", f"Jij\n{self._gen_user_message}\n", "user")
+        if self._gen_attachments:
+            raw.insert("end", "📎 " + ", ".join(self._gen_attachments) + "\n",
+                       "user_stamp")
+        raw.insert("end", "\n", "user")
+        raw.insert("end", "MARWANA AI\n", "assistant")
+        if self._answer:
+            raw.insert("end", self._answer)
+        if self._theme_config.get("auto_scroll", True):
+            self.messages.see("end")
+        self.messages.configure(state="disabled")
+
+    def create_session(self):
         # A new conversation is a real user document immediately.  Do not
         # remove empty sessions here: users must be able to start a chat and
         # return to it after reopening MARWANA CHAT.
@@ -777,14 +1320,14 @@ class MarwanaChat:
         self.title.configure(text=self.session["title"])
         self._update_header_buttons()
         render_transcript(self.messages._textbox, [], self._theme_config)
+        self._sync_generation_ui()
+        self._restore_active_gen_tail()
         self._update_variant_nav()
         self._update_reaction_bar()
+        self._update_quality_ui()
         self.refresh_sessions()
 
     def open_session(self, identifier_or_session):
-        if self.sending:
-            self.connection.configure(text="Even geduld — generatio bezig.", text_color=MUTED)
-            return
         self.session = identifier_or_session if isinstance(identifier_or_session, dict) else get_session(identifier_or_session)
         if not self.session:
             return
@@ -792,8 +1335,11 @@ class MarwanaChat:
         self.title.configure(text=self.session["title"])
         self._update_header_buttons()
         render_transcript(self.messages._textbox, self.session["messages"], self._theme_config)
+        self._sync_generation_ui()
+        self._restore_active_gen_tail()
         self._update_variant_nav()
         self._update_reaction_bar()
+        self._update_quality_ui()
         self.refresh_sessions()
 
     def _update_header_buttons(self):
@@ -835,6 +1381,23 @@ class MarwanaChat:
         ]:
             followups.add_command(label=label, command=lambda p=prompt: self._quick_followup(p))
         menu.add_cascade(label="✨ Vervolgacties", menu=followups)
+        # Model comparison: regenerate the last answer with another mode; the
+        # result lands as a variant, flippable with ‹ ›.
+        compare = tk.Menu(menu, tearoff=0, font=("Segoe UI", 10), **self._menu_colors())
+        current_mode = self.mode.get().split(" ·")[0]
+        added = 0
+        for m in available_model_modes():
+            if m["name"] != current_mode and m["available"]:
+                compare.add_command(
+                    label=f"⚖ {m['name']}",
+                    command=lambda n=m["name"]: self._regenerate_last(mode_name=n))
+                added += 1
+        if not added:
+            compare.add_command(label="(geen andere modus beschikbaar)", state="disabled")
+        menu.add_cascade(label="⚖ Vergelijk modus", menu=compare)
+        menu.add_command(label="🔍 Zoek in gesprek", command=self._toggle_transcript_search)
+        menu.add_command(label="📚 Sla op als lesmateriaal", command=self._save_answer_as_material)
+        menu.add_command(label="🖨 Exporteer antwoord als PDF", command=self._export_answer_pdf)
         menu.add_command(label="📦 Archiveren", command=lambda: self._archive_session(self.session["id"]))
         menu.add_command(label="📥 Importeren...", command=self._import_conversation)
         menu.add_separator()
@@ -1247,8 +1810,17 @@ class MarwanaChat:
 
     # ─── Send / Stream ────────────────────────────────────────────────────
 
-    def send(self, model_message=None):
-        if self.sending or not self.session:
+    def send(self, model_message=None, mode_override=None):
+        if self.sending:
+            # A generation is running — possibly in another chat. Only one
+            # stream is supported; tell the user instead of silently
+            # swallowing the message.
+            if self.session and self._gen_sid and self.session.get("id") != self._gen_sid:
+                self.connection.configure(
+                    text="Er loopt een generatie in een andere chat — wacht af of stop die eerst.",
+                    text_color=MUTED)
+            return
+        if not self.session:
             return
         message = self.input.get("1.0", "end-1c").strip()
         if not message:
@@ -1306,7 +1878,8 @@ class MarwanaChat:
         # involved) so Ctrl+R can resend identical context later.
         self._record_model_message = full_message if (context_prefix or model_message) else None
 
-        mode = resolve_model_mode(self.mode.get().split(" ·")[0])
+        mode_label = (mode_override or self.mode.get()).split(" ·")[0]
+        mode = resolve_model_mode(mode_label)
 
         # Remember which files were attached so they stay visible in the transcript
         self._pending_attachments = [fp.name for fp in self._attached_files]
@@ -1322,6 +1895,9 @@ class MarwanaChat:
             self.refresh_runtime()
             return
 
+        # A new user message safely cancels any still-running quality check.
+        if getattr(self, "_quality_cancel", None) is not None:
+            self._quality_cancel.set()
         self.sending = True
         self.cancel_event = threading.Event()
         self.stream_queue = Queue()
@@ -1330,6 +1906,11 @@ class MarwanaChat:
         self.input.configure(state="disabled")
         self.send_button.configure(state="disabled")
         self.stop_button.configure(state="normal")
+        # Bind this generation to the owning session — survives navigation.
+        self._gen_sid = self.session["id"]
+        self._gen_user_message = message
+        self._gen_attachments = list(self._pending_attachments)
+        self._gen_model_message = self._record_model_message
 
         # Insert user message into display.  Remember where the raw streamed
         # tail begins so finish() can re-render only this exchange instead of
@@ -1415,6 +1996,7 @@ class MarwanaChat:
         self._render_stream_tail()
         self._update_variant_nav()
         self._update_reaction_bar()
+        self._update_quality_ui()
         self.refresh_sessions()
 
     def poll(self, user_message):
@@ -1432,12 +2014,15 @@ class MarwanaChat:
             pass
 
         if parts:
-            self.messages.configure(state="normal")
-            self.messages._textbox.insert("end", "".join(parts))
-            if self._theme_config.get("auto_scroll", True):
-                self.messages.see("end")
-            self.messages.configure(state="disabled")
             self._answer += "".join(parts)
+            # Streamed text may only be painted into the chat that owns the
+            # generation — never into a different session the user opened.
+            if self._gen_displayed():
+                self.messages.configure(state="normal")
+                self.messages._textbox.insert("end", "".join(parts))
+                if self._theme_config.get("auto_scroll", True):
+                    self.messages.see("end")
+                self.messages.configure(state="disabled")
 
         if terminal:
             if terminal[0] == "done":
@@ -1451,31 +2036,51 @@ class MarwanaChat:
         self._poll_job = self.window.after(30, lambda: self.poll(user_message))
 
     def finish(self, user_message):
+        # The answer belongs to the session that started the generation —
+        # the user may be viewing a different chat right now.
+        gen_sid = self._gen_sid or (self.session or {}).get("id")
+        displayed = bool(self.session and gen_sid
+                         and self.session.get("id") == gen_sid)
+        owner = self.session if displayed else get_session(gen_sid)
+        if owner is None:
+            owner = {"id": gen_sid, "messages": []}
         user_record = {"role": "user", "content": user_message}
-        if self._pending_attachments:
-            user_record["attachments"] = list(self._pending_attachments)
-            self._pending_attachments = []
-        if self._record_model_message:
-            user_record["model_message"] = self._record_model_message
-            self._record_model_message = None
+        if self._gen_attachments:
+            user_record["attachments"] = list(self._gen_attachments)
+        self._pending_attachments = []
+        if self._gen_model_message:
+            user_record["model_message"] = self._gen_model_message
+        self._gen_model_message = None
         assistant_record = {"role": "assistant", "content": self._answer}
         if self._pending_variants:
             assistant_record["variants"] = self._pending_variants + [self._answer]
             assistant_record["active_variant"] = len(assistant_record["variants"]) - 1
         self._pending_variants = []
-        self.session["messages"].extend([user_record, assistant_record])
-        self.session = save_session(self.session)
-        self._maybe_autotitle(user_message)
+        owner.setdefault("messages", []).extend([user_record, assistant_record])
+        saved = save_session(owner)
+        self._gen_sid = None
+        self._gen_user_message = None
+        self._gen_attachments = []
+        self._record_model_message = None
         self.sending = False
-        self._maybe_compact()
-        self.input.configure(state="normal")
-        self.input.delete("1.0", "end")
-        self.send_button.configure(state="normal")
-        self.stop_button.configure(state="disabled")
-        self.show_diagnostics()
-        self._render_stream_tail()
-        self._update_variant_nav()
-        self._update_reaction_bar()
+        if displayed:
+            self.session = saved
+            self._maybe_autotitle(user_message)
+            self._maybe_compact()
+            self.input.configure(state="normal")
+            self.input.delete("1.0", "end")
+            self.send_button.configure(state="normal")
+            self.stop_button.configure(state="disabled")
+            self.show_diagnostics()
+            self._render_stream_tail()
+            self._update_variant_nav()
+            self._update_reaction_bar()
+            self._update_quality_ui()
+            self._maybe_quality_check(user_message)
+        else:
+            # Generation ended while another chat is on screen: persist was
+            # done above; just free the UI for the current chat.
+            self._sync_generation_ui()
         self.refresh_sessions()
 
     def _render_stream_tail(self):
@@ -1661,23 +2266,39 @@ class MarwanaChat:
             pass
 
     def finish_stopped(self):
+        displayed = self._gen_displayed()
         self._pending_variants = []
         self.sending = False
-        self.input.configure(state="normal")
-        self.send_button.configure(state="normal")
-        self.stop_button.configure(state="disabled")
+        self._gen_sid = None
+        self._gen_user_message = None
+        self._gen_attachments = []
+        self._gen_model_message = None
         self.connection.configure(text="Generatie gestopt; onvolledig antwoord niet opgeslagen.", text_color=MUTED)
-        # The streamed exchange was never persisted — remove the raw tail so
-        # the phantom bubbles disappear without rebuilding the transcript.
-        self._clear_stream_tail()
+        if displayed:
+            self.input.configure(state="normal")
+            self.send_button.configure(state="normal")
+            self.stop_button.configure(state="disabled")
+            # The streamed exchange was never persisted — remove the raw
+            # tail so the phantom bubbles disappear.
+            self._clear_stream_tail()
+        else:
+            self._sync_generation_ui()
 
     def finish_error(self, error):
+        displayed = self._gen_displayed()
         self._pending_variants = []
         self.sending = False
-        self.input.configure(state="normal")
-        self.stop_button.configure(state="disabled")
+        self._gen_sid = None
+        self._gen_user_message = None
+        self._gen_attachments = []
+        self._gen_model_message = None
         self.connection.configure(text=f"AI niet bereikbaar: {error}", text_color="#D99A9A")
-        self._clear_stream_tail()
+        if displayed:
+            self.input.configure(state="normal")
+            self.stop_button.configure(state="disabled")
+            self._clear_stream_tail()
+        else:
+            self._sync_generation_ui()
         self.refresh_runtime()
 
     def stop(self):
@@ -1687,8 +2308,10 @@ class MarwanaChat:
 
     # ─── Regenerate ───────────────────────────────────────────────────────
 
-    def _regenerate_last(self):
-        """Re-generate the most recent AI answer with the same user message."""
+    def _regenerate_last(self, mode_name=None):
+        """Re-generate the most recent AI answer with the same user message.
+        ``mode_name`` regenerates with a different model mode; the result is
+        stored as a variant so the user can compare answers with ‹ ›."""
         if self.sending or not self.session:
             return
         msgs = self.session.get("messages", [])
@@ -1724,7 +2347,8 @@ class MarwanaChat:
         self.open_session(self.session)
         self.input.delete("1.0", "end")
         self.input.insert("1.0", last_user)
-        self.send(model_message=last_user_record.get("model_message"))
+        self.send(model_message=last_user_record.get("model_message"),
+                  mode_override=mode_name)
 
     def _insert_template(self, phrase: str):
         """Insert a prompt-template phrase into the input box for editing."""
@@ -1893,6 +2517,207 @@ class MarwanaChat:
         self.open_session(self.session)
         self._update_reaction_bar()
 
+    # ─── Teacher Intelligence / Kwaliteitscontrole ───────────────────────
+
+    def _quality_config(self):
+        cfg = load_config().get("ai", {})
+        enabled = bool(cfg.get("quality_checks", True))
+        try:
+            rounds = int(cfg.get("max_review_rounds", 1) or 1)
+        except (TypeError, ValueError):
+            rounds = 1
+        return enabled, max(0, min(2, rounds))
+
+    def _maybe_quality_check(self, user_message: str):
+        """Schedule the QA pipeline for the just-finished model answer.
+
+        Runs on a daemon thread; yields to an active generation via
+        _wait_for_idle inside the worker.  The original answer is never
+        touched here — adoption happens only for a successful improved
+        version, with the original preserved as a variant.
+        """
+        enabled, max_rounds = self._quality_config()
+        if not enabled or not self.session or self.sending:
+            return
+        msgs = self.session.get("messages", [])
+        last = msgs[-1] if msgs and msgs[-1].get("role") == "assistant" else None
+        if not last or last.get("quality"):
+            return
+        answer = last.get("content", "")
+        if len(answer) < 60:
+            return
+        mode = resolve_model_mode(self.mode.get().split(" ·")[0])
+        if not mode or not mode["available"]:
+            return
+        session_id = self.session["id"]
+        msg_id = last.get("id")
+        model = mode["model"]
+        self._quality_running = True
+        self._quality_session_id = session_id
+        self._quality_cancel = threading.Event()
+        self._update_quality_ui()
+        threading.Thread(
+            target=self._quality_worker,
+            args=(session_id, msg_id, user_message, answer, model, max_rounds,
+                  self._quality_cancel),
+            daemon=True,
+        ).start()
+
+    def _quality_worker(self, session_id, msg_id, question, answer, model,
+                        max_rounds, cancel_event=None):
+        report = None
+        try:
+            self._wait_for_idle()
+            if self.sending:
+                # Another generation started meanwhile — abort honestly.
+                def abort():
+                    self._quality_running = False
+                    self._update_quality_ui()
+                self.window.after(0, abort)
+                return
+            from core.teacher_intel import QualityReport, run_quality_pipeline
+            report = run_quality_pipeline(model, question, answer,
+                                          max_rounds=max_rounds,
+                                          cancel_event=cancel_event)
+        except Exception as exc:
+            from core.teacher_intel import QualityReport
+            report = QualityReport(error=f"Kwaliteitscontrole mislukt: {exc}")
+
+        def apply():
+            self._quality_running = False
+            sess = get_session(session_id)
+            if not sess:
+                return
+            target = None
+            for m in reversed(sess.get("messages", [])):
+                if m.get("role") != "assistant":
+                    continue
+                if m.get("id") == msg_id or m.get("content") == answer:
+                    target = m
+                    break
+            if target is None:
+                return
+            target["quality"] = report.to_dict()
+            # Adopt the improved version only when the pipeline verified it;
+            # the original stays recoverable as a variant (‹ ›).
+            if report.improved and report.improved_text:
+                original = target.get("content", "")
+                variants = list(target.get("variants") or [original])
+                if not variants or variants[-1] != original:
+                    variants.append(original)
+                variants.append(report.improved_text)
+                target["variants"] = variants
+                target["active_variant"] = len(variants) - 1
+                target["content"] = report.improved_text
+            save_session(sess)
+            if self.session and self.session.get("id") == session_id:
+                self.session = sess
+                if not self.sending:
+                    self.open_session(sess)
+                else:
+                    self._update_quality_ui()
+                self.refresh_sessions()
+        self.window.after(0, apply)
+
+    _QUALITY_COMPACT_NL = {
+        "approved": "✓ goedgekeurd",
+        "attention": "⚠ aandacht",
+        "insufficient": "◐ gedeeltelijk",
+        "failed": "✗ controle mislukt",
+        # not_checked stays quiet — nothing was actually checked.
+    }
+
+    def _update_quality_ui(self):
+        if not self.session:
+            self.quality_label.configure(text="")
+            return
+        msgs = self.session.get("messages", [])
+        last = msgs[-1] if msgs and msgs[-1].get("role") == "assistant" else None
+        q = (last or {}).get("quality")
+        if q is None:
+            if (getattr(self, "_quality_running", False)
+                    and getattr(self, "_quality_session_id", None) == self.session.get("id")):
+                self.quality_label.configure(text="⏳ Kwaliteitscontrole…",
+                                             text_color=MUTED)
+            else:
+                self.quality_label.configure(text="")
+            return
+        # Fase 5B.8B: compact indicator from overall_status — a technical
+        # error is never shown as a content verdict.
+        q = q if isinstance(q, dict) else {}
+        err = str(q.get("error") or "")
+        overall = str(q.get("overall_status") or "")
+        improved = bool(q.get("improved"))
+        if err and ("annuleerd" in err.casefold() or "geannuleerd" in err.casefold()):
+            self.quality_label.configure(text="■ geannuleerd", text_color=MUTED)
+            return
+        if err:
+            self.quality_label.configure(text="✗ controle mislukt",
+                                         text_color="#D99A9A")
+            return
+        label = self._QUALITY_COMPACT_NL.get(overall, "")
+        if not label:
+            self.quality_label.configure(text="")
+            return
+        text = ("✨ " if improved else "") + label
+        if improved or overall == "approved":
+            color = CYAN
+        elif overall in ("attention", "failed"):
+            color = "#D99A9A"
+        else:
+            color = MUTED
+        self.quality_label.configure(text=text, text_color=color)
+
+    def _show_quality_report(self):
+        if not self.session:
+            return
+        last = self._last_assistant_message()
+        q = (last or {}).get("quality")
+        if not q:
+            self.connection.configure(
+                text="Nog geen kwaliteitscontrole voor dit antwoord.", text_color=MUTED)
+            return
+        win = ctk.CTkToplevel(self.window)
+        win.title("Kwaliteitscontrole — MARWANA AI")
+        win.geometry("560x640")
+        win.configure(fg_color=self._theme_config["sidebar"])
+        win.attributes("-topmost", True)
+        from ui.motion import animate_popup; animate_popup(win)
+        win.transient(self.window)
+        self._track_popup(win)
+        t = self._theme_config
+        content = ctk.CTkScrollableFrame(win, fg_color="transparent")
+        content.pack(fill="both", expand=True, padx=16, pady=16)
+
+        tone_colors = {"": t["text"], "muted": t["muted"], "good": CYAN,
+                       "warn": "#E0B36A", "bad": "#D99A9A", "cyan": CYAN}
+
+        def section(title):
+            ctk.CTkLabel(content, text=title, text_color=CYAN,
+                          font=("Segoe UI", 13, "bold")).pack(anchor="w", pady=(12, 4))
+
+        def row(label, value, tone=""):
+            frame = ctk.CTkFrame(content, fg_color="transparent")
+            frame.pack(fill="x", pady=2)
+            ctk.CTkLabel(frame, text=label, text_color=t["muted"],
+                          font=("Segoe UI", 10), width=190, anchor="w").pack(side="left")
+            ctk.CTkLabel(frame, text=value,
+                          text_color=tone_colors.get(tone, t["text"]),
+                          font=("Segoe UI", 10), anchor="w",
+                          wraplength=320, justify="left").pack(side="left", fill="x", expand=True)
+
+        # Fase 5B.8B: render the pure display model — robust against old
+        # or partial QualityReport dicts.
+        for sec in _quality_report_model(q):
+            section(sec["title"])
+            for label, value, tone in sec["rows"]:
+                row(label, value, tone)
+        ctk.CTkLabel(content,
+                     text="Het oorspronkelijke antwoord blijft bewaard als variant — "
+                          "gebruik ‹ › om te wisselen.",
+                     text_color=t["muted"], font=("Segoe UI", 9),
+                     wraplength=500, justify="left").pack(anchor="w", pady=(14, 4))
+
     # ─── Diagnostics ──────────────────────────────────────────────────────
 
     def show_diagnostics(self):
@@ -1936,14 +2761,13 @@ class MarwanaChat:
         self.refresh_runtime()
         self.refresh_sessions()
         self._update_attachment_bar()
-        if self.sending:
-            self.input.configure(state="disabled")
-            self.send_button.configure(state="disabled")
-            self.stop_button.configure(state="normal")
+        self._sync_generation_ui()
         if self.session:
             render_transcript(self.messages._textbox, self.session.get("messages", []), self._theme_config)
+        self._restore_active_gen_tail()
         self._update_variant_nav()
         self._update_reaction_bar()
+        self._update_quality_ui()
 
     # ─── Settings Panel ───────────────────────────────────────────────────
 
@@ -1992,6 +2816,11 @@ class MarwanaChat:
             config["chat"]["math_rendering"] = bool(math_var.get())
             config["chat"]["emoji_display"] = bool(emoji_var.get())
             config["chat"]["show_diagnostics"] = bool(diag_var.get())
+            config.setdefault("ai", {})["quality_checks"] = bool(qa_var.get())
+            try:
+                config["ai"]["max_review_rounds"] = max(0, min(2, int(rounds_var.get())))
+            except (TypeError, ValueError):
+                config["ai"]["max_review_rounds"] = 1
             save_config(config)
             self._theme_config = self._load_theme_config()
             settings_win.destroy()
@@ -2052,12 +2881,59 @@ class MarwanaChat:
         enter_var = ctk.IntVar(value=1 if chat_cfg.get("enter_sends", False) else 0)
         setting_row("Enter verstuurt bericht", lambda p: ctk.CTkSwitch(p, text="", variable=enter_var, onvalue=1, offvalue=0))
 
+        # ── Kwaliteitscontrole ──
+        section("Kwaliteitscontrole (Teacher Intelligence)")
+        ai_cfg = config.get("ai", {})
+        qa_var = ctk.IntVar(value=1 if ai_cfg.get("quality_checks", True) else 0)
+        setting_row("Antwoorden controleren", lambda p: ctk.CTkSwitch(p, text="", variable=qa_var, onvalue=1, offvalue=0))
+        rounds_var = ctk.StringVar(value=str(ai_cfg.get("max_review_rounds", 1)))
+        setting_row("Max. verbeter-rondes", lambda p: ctk.CTkOptionMenu(
+            p, values=["0", "1", "2"], variable=rounds_var, width=80))
+
+        # ── Geheugen ──
+        section("Geheugen (wat MARWANA AI over je weet)")
+        from core.ai_lab import load_user_memory, forget_memory
+        memories = load_user_memory()
+        if not memories:
+            ctk.CTkLabel(content, text="Nog geen herinneringen. Gebruik /onthoud <feit> in de chat.",
+                          text_color=t["muted"], font=("Segoe UI", 10),
+                          wraplength=460, justify="left").pack(anchor="w", pady=2)
+        else:
+            mem_box = ctk.CTkScrollableFrame(content, fg_color=t["input_bg"], height=120)
+            mem_box.pack(fill="x", pady=4)
+            for i, fact in enumerate(memories, 1):
+                row = ctk.CTkFrame(mem_box, fg_color="transparent")
+                row.pack(fill="x", padx=6, pady=2)
+                ctk.CTkLabel(row, text=f"{i}. {fact}", text_color=t["text"],
+                              font=("Segoe UI", 10), anchor="w",
+                              wraplength=360, justify="left").pack(side="left", fill="x", expand=True)
+                ctk.CTkButton(row, text="✕", width=24, height=22,
+                              fg_color="transparent", hover_color="#4D3035",
+                              text_color="#D99A9A", font=("Segoe UI", 10),
+                              command=lambda idx=i: self._forget_memory_from_settings(idx, settings_win)).pack(side="right")
+            def wipe_memory():
+                if messagebox.askyesno("Geheugen wissen",
+                                       "Weet MARWANA AI echt alles over je vergeten?",
+                                       parent=settings_win):
+                    forget_memory("alles")
+                    settings_win.destroy()
+                    self._open_settings()
+            ctk.CTkButton(content, text="🧠 Wis alle herinneringen", width=200, height=28,
+                          fg_color="#4D3035", hover_color="#69363E",
+                          command=wipe_memory).pack(anchor="w", pady=(4, 0))
+
         # ── Buttons ──
         btn_row = ctk.CTkFrame(content, fg_color="transparent")
         btn_row.pack(fill="x", pady=(20, 0))
         primary(btn_row, "Opslaan & Toepassen", save_and_apply, width=180).pack(side="left")
         ctk.CTkButton(btn_row, text="Annuleren", width=100, fg_color="transparent",
                        hover_color=PANEL_ACTIVE, command=settings_win.destroy).pack(side="right")
+
+    def _forget_memory_from_settings(self, index: int, settings_win):
+        from core.ai_lab import forget_memory
+        forget_memory(str(index))
+        settings_win.destroy()
+        self._open_settings()
 
     # ─── Shortcuts Help ───────────────────────────────────────────────────
 
@@ -2077,7 +2953,7 @@ class MarwanaChat:
 
         shortcuts = [
             ("Ctrl+N", "Nieuw gesprek"),
-            ("Ctrl+F", "Zoeken in gesprekken"),
+            ("Ctrl+F", "Zoeken in open gesprek"),
             ("Ctrl+Shift+S", "Gesprek exporteren"),
             ("Ctrl+Enter / Shift+Enter", "Bericht versturen"),
             ("Escape", "Generatie stoppen"),
@@ -2101,6 +2977,8 @@ class MarwanaChat:
     # ─── Close ────────────────────────────────────────────────────────────
 
     def close(self):
+        if getattr(self, "_quality_cancel", None) is not None:
+            self._quality_cancel.set()
         if self.cancel_event:
             self.cancel_event.set()
         if self._poll_job:

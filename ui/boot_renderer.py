@@ -147,22 +147,10 @@ class BootRenderer:
         fade_out = self.progress if self.phase == 5 else 0.0
         master_alpha = 1.0 - fade_out
 
-        # Retrieve video frame from worker thread. During the Phase-5 fade the
-        # last decoded frame is reused — decoding new frames while fading is
-        # pure waste and causes the end-of-boot stutter.
+        # Retrieve video frame from worker thread
         frame_img = None
-        if self.player.is_valid and self.phase != 5:
+        if self.player.is_valid:
             frame_img = self.player.get_current_frame(elapsed_seconds)
-            if frame_img is not None:
-                self._last_video_frame = frame_img
-        elif self.phase == 5:
-            frame_img = getattr(self, "_last_video_frame", None)
-            if frame_img is not None and not getattr(self, "_player_stopped", False):
-                self._player_stopped = True
-                try:
-                    self.player.stop()  # decoder no longer needed once fading
-                except Exception:
-                    pass
 
         if frame_img:
             # Handle fade out during Phase 5

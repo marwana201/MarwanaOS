@@ -238,6 +238,8 @@ def _clean_math_expression(expr: str) -> str:
     # Replace common LaTeX tokens
     s = re.sub(r"\\frac\(([^)]*)\)\(([^)]*)\)", r"((\1)/(\2))", s)
     s = s.replace(r"\cdot", "*").replace(r"\times", "*")
+    # Dutch decimal comma: 0,25 -> 0.25 (only between digits)
+    s = re.sub(r"(\d),(\d)", r"\1.\2", s)
     # Replace exponents: x^2 -> x**2
     s = s.replace("^", "**")
     # Implicit multiplication: 2x -> 2*x, 8(x) -> 8*(x), (x-1)(x+2) -> (x-1)*(x+2)
@@ -712,6 +714,444 @@ def verify_equation(lhs: str, rhs: str, claimed_solutions: list[float | int | st
 
 
 # ---------------------------------------------------------------------------
+# Rational Expression Verification (breuken & algebraïsche breuken)
+# ---------------------------------------------------------------------------
+#
+# An expression is represented as an exact (numerator, denominator) pair of
+# Polynomial objects.  Equality of two rational expressions E1 = n1/d1 and
+# E2 = n2/d2 is decided by cross-multiplication (n1*d2 == n2*d1), which is
+# exact and never requires polynomial division.  Canonical display form is
+# obtained by cancelling shared integer content and the polynomial gcd.
+
+_RATIONAL_DEN_GUARD = 15  # max polynomial degree before we bail out
+
+
+def _rational_pow(base: Polynomial, exp: int) -> Polynomial:
+    result = Polynomial({0: Fraction(1)})
+    for _ in range(exp):
+        result = result * base
+        if result.degree > _RATIONAL_DEN_GUARD:
+            raise ValueError("Expressie te complex")
+    return result
+
+
+_ALG_VAR_RE = re.compile(r"(?<![a-zA-Z])([a-z])(?![a-zA-Z])")
+_IGNORED_VAR_LETTERS = {"e", "i"}  # scientific notation / imaginary unit
+
+
+def _algebra_variable(expr: str) -> str | None:
+    """Return the single algebraic variable in an expression, or None.
+
+    Returns None also when zero or multiple distinct variables appear —
+    callers treat 'no single variable' conservatively.
+    """
+    found = {m.group(1) for m in _ALG_VAR_RE.finditer(expr)} - _IGNORED_VAR_LETTERS
+    return found.pop() if len(found) == 1 else None
+
+
+def parse_rational_expression(expr: str) -> tuple[Polynomial, Polynomial]:
+    """Parse a math expression into an exact (numerator, denominator) pair.
+
+    Supports +, -, *, /, ^ (non-negative int), parentheses, numbers,
+    decimals, a single algebraic variable (any letter, normalised to x)
+    and \\frac{..}{..} / \\dfrac / \\tfrac LaTeX fractions.
+    Raises ValueError/SyntaxError on anything else.
+    """
+    expr = (expr.replace("\\dfrac", "\\frac")
+                .replace("\\tfrac", "\\frac"))
+    clean = _clean_math_expression(expr)
+    if not clean:
+        raise ValueError("Lege expressie")
+    # Normalise a single non-x variable (a, b, n, ...) to x so the existing
+    # polynomial machinery applies; mixed variables stay unsupported.
+    var = _algebra_variable(clean)
+    if var and var != "x":
+        clean = _ALG_VAR_RE.sub(lambda m: "x" if m.group(1) == var else m.group(0), clean)
+    elif var is None and re.search(r"(?<![a-zA-Z])[a-z](?![a-zA-Z])", clean):
+        # Multiple distinct letters present — cannot be a single-variable
+        # school expression; let the AST parser reject unknown names.
+        pass
+    tree = ast.parse(clean, mode="eval")
+
+    def visit(node: ast.AST) -> tuple[Polynomial, Polynomial]:
+        if isinstance(node, ast.Constant):
+            if isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+                return Polynomial({0: Fraction(str(node.value))}), Polynomial({0: Fraction(1)})
+            raise ValueError(f"Onondersteunde constante: {node.value}")
+        if isinstance(node, ast.Name):
+            if node.id.lower() == "x":
+                return Polynomial({1: Fraction(1)}), Polynomial({0: Fraction(1)})
+            raise ValueError(f"Alleen variabele 'x' wordt ondersteund, niet '{node.id}'")
+        if isinstance(node, ast.UnaryOp):
+            num, den = visit(node.operand)
+            if isinstance(node.op, ast.USub):
+                return Polynomial({0: Fraction(0)}) - num, den
+            if isinstance(node.op, ast.UAdd):
+                return num, den
+            raise ValueError("Onondersteunde unaire operator")
+        if isinstance(node, ast.BinOp):
+            n1, d1 = visit(node.left)
+            n2, d2 = visit(node.right)
+            if n1.degree > _RATIONAL_DEN_GUARD or n2.degree > _RATIONAL_DEN_GUARD \
+                    or d1.degree > _RATIONAL_DEN_GUARD or d2.degree > _RATIONAL_DEN_GUARD:
+                raise ValueError("Expressie te complex")
+            if isinstance(node.op, ast.Add):
+                return n1 * d2 + n2 * d1, d1 * d2
+            if isinstance(node.op, ast.Sub):
+                return n1 * d2 - n2 * d1, d1 * d2
+            if isinstance(node.op, ast.Mult):
+                return n1 * n2, d1 * d2
+            if isinstance(node.op, ast.Div):
+                if n2.is_zero():
+                    raise ValueError("Deling door nul")
+                return n1 * d2, d1 * n2
+            if isinstance(node.op, ast.Pow):
+                if d2 != Polynomial({0: Fraction(1)}):
+                    raise ValueError("Macht met expressie in de exponent")
+                if n2.degree == 0 and n2.coeffs.get(0, Fraction(0)).denominator == 1:
+                    exp = int(n2.coeffs[0])
+                    if exp < 0 or exp > 8:
+                        raise ValueError("Onondersteunde machtswaarde")
+                    return _rational_pow(n1, exp), _rational_pow(d1, exp)
+                raise ValueError("Alleen gehele niet-negatieve machten")
+            raise ValueError(f"Onondersteunde bewerking: {type(node.op).__name__}")
+        raise ValueError(f"Onveilige of niet-toegestane AST-node: {type(node).__name__}")
+
+    num, den = visit(tree.body)
+    if den.is_zero():
+        raise ValueError("Nul in de noemer")
+    if num.degree > _RATIONAL_DEN_GUARD or den.degree > _RATIONAL_DEN_GUARD:
+        raise ValueError("Expressie te complex")
+    return num, den
+
+
+def _integer_content(*polys: Polynomial) -> Fraction:
+    """Largest rational c such that every coefficient of every poly / c is an integer."""
+    from math import gcd
+    from functools import reduce
+    coeffs = [c for p in polys for c in p.coeffs.values()]
+    if not coeffs:
+        return Fraction(1)
+    lcm_den = 1
+    for c in coeffs:
+        lcm_den = lcm_den * c.denominator // gcd(lcm_den, c.denominator)
+    ints = [int(c * lcm_den) for c in coeffs]
+    g = reduce(gcd, (abs(i) for i in ints if i != 0), 0)
+    if g == 0:
+        return Fraction(1)
+    return Fraction(g, lcm_den)
+
+
+def _poly_divmod(a: Polynomial, b: Polynomial) -> tuple[Polynomial, Polynomial]:
+    """Exact polynomial long division over Fraction coefficients."""
+    if b.is_zero():
+        raise ZeroDivisionError("Deling door nul-polynoom")
+    quotient = Polynomial({})
+    remainder = Polynomial(dict(a.coeffs))
+    db = b.degree
+    lb = b.coeffs[db]
+    guard = 0
+    while not remainder.is_zero() and remainder.degree >= db:
+        guard += 1
+        if guard > 200:
+            raise ValueError("Polynoomdeling te complex")
+        shift = remainder.degree - db
+        coeff = remainder.coeffs[remainder.degree] / lb
+        term = Polynomial({shift: coeff})
+        quotient = quotient + term
+        remainder = remainder - term * b
+    return quotient, remainder
+
+
+def _poly_gcd(a: Polynomial, b: Polynomial) -> Polynomial:
+    """Monic greatest common divisor via the Euclidean algorithm."""
+    a = Polynomial(dict(a.coeffs))
+    b = Polynomial(dict(b.coeffs))
+    while not b.is_zero():
+        _, r = _poly_divmod(a, b)
+        a, b = b, r
+    if a.is_zero():
+        return Polynomial({0: Fraction(1)})
+    if a.degree == 0:
+        return a  # keep the constant content for cancellation
+    lc = a.coeffs[a.degree]
+    return Polynomial({p: c / lc for p, c in a.coeffs.items()})
+
+
+def _cancel_rational(num: Polynomial, den: Polynomial) -> tuple[Polynomial, Polynomial]:
+    """Return the canonical (num, den) with shared content and gcd removed."""
+    if num.is_zero():
+        return Polynomial({0: Fraction(0)}), Polynomial({0: Fraction(1)})
+    content = _integer_content(num, den)
+    if content != 1:
+        num = Polynomial({p: c / content for p, c in num.coeffs.items()})
+        den = Polynomial({p: c / content for p, c in den.coeffs.items()})
+    g = _poly_gcd(num, den)
+    # Only cancel non-constant gcds here — shared constant factors were
+    # already removed by _integer_content.
+    if g.degree >= 1:
+        qn, rn = _poly_divmod(num, g)
+        qd, rd = _poly_divmod(den, g)
+        if rn.is_zero() and rd.is_zero():
+            num, den = qn, qd
+    # Normalise sign: leading coefficient of denominator positive.
+    if den.coeffs and den.coeffs[den.degree] < 0:
+        num = Polynomial({p: -c for p, c in num.coeffs.items()})
+        den = Polynomial({p: -c for p, c in den.coeffs.items()})
+    return num, den
+
+
+def _rational_to_string(num: Polynomial, den: Polynomial, var: str = "x") -> str:
+    n, d = _cancel_rational(num, den)
+    def render(poly: Polynomial) -> str:
+        s = poly.to_string()
+        return s.replace("x", var) if var != "x" else s
+    if d == Polynomial({0: Fraction(1)}):
+        return render(n)
+    if n == Polynomial({0: Fraction(0)}):
+        return "0"
+    ns, ds = render(n), render(d)
+    if " " in ns or "+" in ns or "-" in ns.strip("-"):
+        ns = f"({ns})"
+    if " " in ds or "+" in ds or "-" in ds.strip("-"):
+        ds = f"({ds})"
+    return f"{ns}/{ds}"
+
+
+def rational_expressions_equal(e1: tuple[Polynomial, Polynomial],
+                               e2: tuple[Polynomial, Polynomial]) -> bool:
+    """Exact equality via cross-multiplication: n1/d1 == n2/d2 iff n1*d2 == n2*d1."""
+    n1, d1 = e1
+    n2, d2 = e2
+    return (n1 * d2) == (n2 * d1)
+
+
+# ---------------------------------------------------------------------------
+# Fraction task extraction & misconception detection
+# ---------------------------------------------------------------------------
+
+_FRACTION_TASK_RE = re.compile(
+    r"(?:vereenvoudig|herleid|bereken|reken\s+uit|werk\s+uit|evalueer|"
+    r"los\s+op|wat\s+is|hoeveel\s+is)\b\s*[:：–]?\s*(.+)",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _extract_task_expression(user_prompt: str) -> str | None:
+    """Pull the math expression out of a short, direct simplification request."""
+    m = _FRACTION_TASK_RE.search(user_prompt.strip())
+    if not m:
+        return None
+    expr = m.group(1)
+    # Cut at the first '=' (equations are out of scope) and trailing punctuation.
+    expr = expr.split("=", 1)[0]
+    expr = expr.strip().rstrip("?.!,;:").strip()
+    # Drop display-math wrappers without eating LaTeX backslashes.
+    expr = expr.strip()
+    if expr.startswith("$$") or expr.startswith("\\[") or expr.startswith("\\("):
+        expr = expr[2:].lstrip() if not expr.startswith("$") else expr[1:].lstrip()
+    if expr.endswith("$$") or expr.endswith("\\]") or expr.endswith("\\)"):
+        expr = expr[:-2].rstrip() if not expr.endswith("$") else expr[:-1].rstrip()
+    expr = expr.strip("$").strip()
+    if len(expr) > 200 or not expr:
+        return None
+    return expr
+
+
+def _has_variable(expr_clean_hint: str) -> bool:
+    """True when the expression contains a single algebraic variable."""
+    return _algebra_variable(expr_clean_hint) is not None
+
+
+def _clean_claimed_candidate(raw: str) -> str | None:
+    """Reduce a captured answer fragment to a bare expression, or None."""
+    cand = raw.strip().strip("$ ").strip()
+    if not cand:
+        return None
+    # "x = 4" / "x/4 = 0.25" -> take the right-hand side only.
+    if "=" in cand:
+        cand = cand.split("=", 1)[1].strip()
+    # Strip leading Dutch answer framing: "Antwoord:", "is", "het", ":" etc.
+    for sep in (" is ", ":"):
+        if sep in cand:
+            cand = cand.rsplit(sep, 1)[-1].strip()
+    cand = cand.strip("$ ").strip().rstrip("?.!,;")
+    # Drop leading framing words that may remain ("het antwoord", "is").
+    words = cand.split()
+    while words and words[0].casefold() in {
+            "het", "een", "is", "antwoord", "dus", "uitsluitend", "ongeveer",
+            "circa", "about", "the", "answer", "is:"}:
+        words.pop(0)
+    cand = " ".join(words).strip()
+    return cand or None
+
+
+def _claimed_expression_candidates(response: str) -> list[str]:
+    """Candidate final answers, best-first: boxed, answer markers, '= expr',
+    then whitespace-suffixes of the last line."""
+    cands: list[str] = []
+    boxed = extract_claimed_boxed_answer(response)
+    if boxed:
+        cands.append(boxed)
+    tail = response[-2000:]
+    markers = list(re.finditer(
+        r"(?:\b(?:het\s+)?antwoord|\bdus\b|\bresultaat\b|\bconclusie\b|uiteindelijk)\b"
+        r"([^\n$]{1,140})",
+        tail, re.IGNORECASE))
+    for m in reversed(markers):
+        cleaned = _clean_claimed_candidate(m.group(1))
+        if cleaned:
+            cands.append(cleaned)
+    eqs = list(re.finditer(r"=\s*\$?([^\n=$]{1,80}?)\$?\s*$", tail, re.MULTILINE))
+    for m in reversed(eqs):
+        cands.append(m.group(1).strip())
+    lines = [l.strip() for l in tail.splitlines() if l.strip()]
+    if lines:
+        last = lines[-1]
+        tokens = last.split()
+        # Try progressively longer suffixes so "Dat is x+1." yields "x+1".
+        for i in range(len(tokens)):
+            frag = " ".join(tokens[i:]).strip().rstrip("?.!,;")
+            if frag:
+                cands.append(frag)
+    # De-duplicate preserving order.
+    seen, out = set(), []
+    for c in cands:
+        key = c.casefold()
+        if key not in seen:
+            seen.add(key)
+            out.append(c)
+    return out
+
+
+def _numeric_fraction_operands(expr: str) -> tuple[Fraction, Fraction, str] | None:
+    """Detect 'a/b <op> c/d' with pure numeric fractions."""
+    m = re.fullmatch(
+        r"\s*\(?\s*(-?\d+)\s*/\s*(-?\d+)\s*\)?\s*([+\-])\s*\(?\s*(-?\d+)\s*/\s*(-?\d+)\s*\)?\s*",
+        expr)
+    if not m:
+        return None
+    a, b, op, c, d = int(m.group(1)), int(m.group(2)), m.group(3), int(m.group(4)), int(m.group(5))
+    if b == 0 or d == 0:
+        return None
+    return Fraction(a, b), Fraction(c, d), op
+
+
+def verify_rational_response(user_prompt: str, assistant_response: str) -> VerificationResult | None:
+    """Verify simplification/calculation answers for fractions & algebraic fractions.
+
+    Returns None when the turn is not a direct rational-expression task.
+    Returns UNSUPPORTED when the task is recognised but no reliable claimed
+    answer can be extracted — never pretend a check succeeded.
+    """
+    topic = "breuk/algebraïsche expressie"
+    if not user_prompt or not assistant_response:
+        return None
+    # Only short, direct questions — lesson plans and essays may mention
+    # fractions incidentally and must not be flagged.
+    if len(user_prompt) > 500 or len(assistant_response) > 8000:
+        return None
+
+    task_expr = _extract_task_expression(user_prompt)
+    if not task_expr:
+        return None
+    q_var = _algebra_variable(_clean_math_expression(task_expr)) or "x"
+    try:
+        q_num, q_den = parse_rational_expression(task_expr)
+    except Exception as error:
+        # Task keyword matched and the expression looks mathematical, but the
+        # parser cannot handle it — report UNSUPPORTED instead of silence.
+        if re.search(r"[0-9x+\-*/^\\]|\\\\frac", task_expr, re.IGNORECASE):
+            return VerificationResult(
+                status=VerificationStatus.UNSUPPORTED,
+                topic=topic,
+                method="exacte rationale expressies (cross-multiplicatie)",
+                summary=f"Expressie kon niet worden verwerkt: {error}",
+                details="Geen fiable controle mogelijk; antwoord niet als gecontroleerd tonen."
+            )
+        return None
+    q_has_x = _has_variable(task_expr)
+
+    # Find a claimed answer consistent with the presence of x.
+    claimed = None
+    claimed_expr = None
+    for cand in _claimed_expression_candidates(assistant_response):
+        cand_clean = _clean_math_expression(cand)
+        if _has_variable(cand_clean) != q_has_x:
+            continue
+        try:
+            cn, cd = parse_rational_expression(cand)
+        except Exception:
+            continue
+        if cd.is_zero():
+            continue
+        claimed, claimed_expr = (cn, cd), cand
+        break
+    if claimed is None:
+        return VerificationResult(
+            status=VerificationStatus.UNSUPPORTED,
+            topic=topic,
+            method="exacte rationale expressies (cross-multiplicatie)",
+            summary="Taak herkend, maar geen eenduidig eindantwoord gevonden.",
+            details="Controle kon niet betrouwbaar worden uitgevoerd."
+        )
+
+    expected_str = _rational_to_string(q_num, q_den, var=q_var)
+    found_str = _rational_to_string(*claimed, var=q_var)
+
+    if rational_expressions_equal((q_num, q_den), claimed):
+        return VerificationResult(
+            status=VerificationStatus.VERIFIED,
+            topic=topic,
+            method="exacte rationale expressies (cross-multiplicatie)",
+            summary=f"Expressie exact geverifieerd: {task_expr} = {expected_str}.",
+            expected=expected_str,
+            found=found_str,
+            details="Getallen zijn exact herleid met breukpolynomen."
+        )
+
+    # Misconception detection for numeric fraction +/-: the classic
+    # "tellers en noemers apart bewerken" error.
+    ops = _numeric_fraction_operands(task_expr)
+    details = (f"De expressie herleidt exact tot {expected_str}; "
+               f"het antwoord {found_str} komt daar niet mee overeen.")
+    if ops:
+        fa, fb, op = ops
+        naive_candidates = []
+        if op == "+":
+            naive_candidates.append(Fraction(fa.numerator + fb.numerator,
+                                             fa.denominator + fb.denominator))
+        else:
+            naive_candidates.append(Fraction(fa.numerator - fb.numerator,
+                                             fa.denominator + fb.denominator))
+            naive_candidates.append(Fraction(fa.numerator - fb.numerator,
+                                             fa.denominator - fb.denominator))
+        try:
+            fc_num, fc_den = claimed
+            found_val = _cancel_rational(fc_num, fc_den)
+            if found_val[1] == Polynomial({0: Fraction(1)}):
+                found_frac = found_val[0].coeffs.get(0, Fraction(0))
+                for naive in naive_candidates:
+                    if found_frac == naive:
+                        details = ("Klassieke breukmisconception: teller en noemer "
+                                   "apart opgeteld/aftrokken in plaats van "
+                                   "gelijknamig maken. " + details)
+                        break
+        except Exception:
+            pass
+
+    return VerificationResult(
+        status=VerificationStatus.INCORRECT,
+        topic=topic,
+        method="exacte rationale expressies (cross-multiplicatie)",
+        summary=f"Berekende {task_expr} = {expected_str}, maar antwoord is {found_str}.",
+        expected=expected_str,
+        found=found_str,
+        details=details
+    )
+
+
+# ---------------------------------------------------------------------------
 # Natural Language Context Extractor and Verifier
 # ---------------------------------------------------------------------------
 
@@ -799,4 +1239,107 @@ def verify_math_response(user_prompt: str, assistant_response: str) -> Verificat
         if f_match and g_match:
             return verify_intersections(f_match.group(1).strip(), g_match.group(1).strip())
 
+    # Linear Diophantine equations ax + by = c (two variables) — checked
+    # before the single-variable rational path which cannot parse 'y'.
+    dio = verify_diophantine_response(user_prompt, assistant_response)
+    if dio is not None:
+        return dio
+
+    # Direct simplification/calculation tasks (breuken, algebraïsche breuken,
+    # eenvoudige algebra) — exact rational-expression verification.
+    rational = verify_rational_response(user_prompt, assistant_response)
+    if rational is not None:
+        return rational
+
     return None
+
+
+_DIO_RE = re.compile(
+    r"(-?\d+)\s*([a-zA-Z])\s*([+-])\s*(-?\d+)\s*([a-zA-Z])\s*=\s*(-?\d+)")
+
+
+def _egcd(a: int, b: int) -> tuple[int, int, int]:
+    """Extended gcd: returns (g, s, t) with g = gcd(a,b), a*s + b*t = g."""
+    if b == 0:
+        return abs(a), (1 if a >= 0 else -1), 0
+    g, s1, t1 = _egcd(b, a % b)
+    return g, t1, s1 - (a // b) * t1
+
+
+def verify_diophantine_response(user_prompt: str,
+                                assistant_response: str) -> VerificationResult | None:
+    """Verify linear Diophantine equations ax + by = c in Z.
+
+    Solvability: g = gcd(|a|,|b|) must divide c. Claimed integer solutions
+    (x = ..., y = ...) are checked by direct substitution. Opgaven without
+    an explicit '=', '=', or '=', or '=', or '=', or '=', or 'x = ..., y = ...'
+    claim stay UNSUPPORTED — never flagged as wrong.
+    """
+    if not user_prompt or not assistant_response:
+        return None
+    m = _DIO_RE.search(user_prompt)
+    if not m:
+        return None
+    a, var1, op, b_raw, var2, c = (int(m.group(1)), m.group(2),
+                                 m.group(3), int(m.group(4)),
+                                 m.group(5), int(m.group(6)))
+    b = -b_raw if op == "-" else b_raw
+    if var1 == var2 or len(var1) != 1 or len(var2) != 1:
+        return None
+    g, s, t = _egcd(abs(a), abs(b))
+    g = g or 1
+    solvable = (c % g == 0)
+    topic = "lineaire Diophantische vergelijking"
+
+    def result(status, summary, **kw):
+        return VerificationResult(status=status, topic=topic,
+                                  method="ggd + substitutie", summary=summary, **kw)
+
+    # Extract a claimed integer solution: 'x = 6235, y = -4429' (any order).
+    claim = None
+    for mm in re.finditer(
+            r"([a-zA-Z])\s*=\s*(-?\d+)[^\d\n]{0,20}?([a-zA-Z])\s*=\s*(-?\d+)",
+            assistant_response):
+        pair = {mm.group(1): int(mm.group(2)), mm.group(3): int(mm.group(4))}
+        if var1 in pair and var2 in pair:
+            claim = (pair[var1], pair[var2])
+            break
+
+    if not solvable:
+        if claim is not None:
+            # A claimed solution to an unsolvable equation is definitely wrong.
+            return result(VerificationStatus.INCORRECT,
+                          f"{a}{var1} {'+' if b>=0 else '-'} {abs(b)}{var2} = {c} "
+                          f"is onoplosbaar (ggd({abs(a)},{abs(b)})={g} ∤ {c}), "
+                          f"maar antwoord geeft {var1}={claim[0]}, {var2}={claim[1]}.",
+                          details="Diophantische vergelijking heeft geen oplossing in de hele getallen.")
+        if re.search(r"(?i)geen\s+oplossing|onoplosbaar|geen\s+hele\s+getallen",
+                     assistant_response):
+            return result(VerificationStatus.VERIFIED,
+                          f"Correct: onoplosbaar want ggd({abs(a)},{abs(b)})={g} "
+                          f"deelt {c} niet.")
+        return result(VerificationStatus.UNSUPPORTED,
+                      "Opgeave herkend maar geen expliciete bewering over "
+                      "oplosbaarheid gevonden.")
+
+    # Solvable: verify a claimed solution by substitution, or check whether
+    # the answer at least states solvability correctly.
+    if claim is not None:
+        x, y = claim
+        if a * x + b * y == c:
+            return result(VerificationStatus.VERIFIED,
+                          f"Oplossing geverifieerd door substitutie: "
+                          f"{a}·{x} {'+' if b>=0 else '-'} {abs(b)}·{y} = {c}.",
+                          expected=f"{var1}={x}, {var2}={y}", found=f"{var1}={x}, {var2}={y}")
+        return result(VerificationStatus.INCORRECT,
+                      f"Geclaimde oplossing faalt substitutie: "
+                      f"{a}·{x} {'+' if b>=0 else '-'} {abs(b)}·{y} = {a*x+b*y} ≠ {c}.",
+                      expected=f"oplossing met {a}x+{b}y={c}",
+                      found=f"{var1}={x}, {var2}={y}")
+    if re.search(r"(?i)oplosbaar|oneindig\s+veel|is\s+oplosbaar", assistant_response):
+        return result(VerificationStatus.VERIFIED,
+                      f"Correct: oplosbaar want ggd({abs(a)},{abs(b)})={g} "
+                      f"deelt {c}.")
+    return result(VerificationStatus.UNSUPPORTED,
+                  "Opgave oplosbaar (ggd deelt c) maar geen concrete oplossing "
+                  "of bewering gevonden om te verifiëren.")

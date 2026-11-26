@@ -1,15 +1,19 @@
-"""Start Menu 3: registry-driven search, categories, favourites and recents."""
+"""Start Menu: registry-driven search, categories, favourites and recents."""
 import customtkinter as ctk
 from tkinter import Menu
 from core.config import load_config, save_config
 from core.search_engine import SearchResult, search as universal_search
-from ui.design import PANEL, PANEL_ACTIVE, CYAN, TEXT, MUTED, primary
+from ui.design import (
+    ACCENT, ACCENT_SOFT, BG_ALT, BORDER, BORDER_STRONG, CYAN, MUTED, PANEL,
+    PANEL_ACTIVE, PANEL_HOVER, TEXT, font, icon_badge, primary, section_label,
+    style_entry, style_scroll,
+)
 from ui.focus import schedule_focus
 from ui.search_actions import open_search_result
 
 
 class StartMenu:
-    WIDTH, HEIGHT = 820, 570
+    WIDTH, HEIGHT = 840, 580
     CATEGORIES = ("All", "System", "Productivity", "Mathematics", "Classroom", "Tools", "Settings")
 
     def __init__(self, desktop, registry, animation):
@@ -30,25 +34,37 @@ class StartMenu:
     def open(self):
         if self.is_open():
             return
-        self.menu = ctk.CTkFrame(self.desktop, width=self.WIDTH, height=self.HEIGHT, fg_color="#101B2A", corner_radius=18, border_width=1, border_color="#29445B")
+        self.menu = ctk.CTkFrame(self.desktop, width=self.WIDTH, height=self.HEIGHT,
+                                 fg_color="#0B1420", corner_radius=18,
+                                 border_width=1, border_color=BORDER_STRONG)
         self.menu.pack_propagate(False)
         self.menu.place(x=18, rely=1, y=-74, anchor="sw")
+
         header = ctk.CTkFrame(self.menu, fg_color="transparent")
-        header.pack(fill="x", padx=22, pady=(18, 10))
-        ctk.CTkLabel(header, text="MarwanaOS", font=("Segoe UI", 24, "bold"), text_color=TEXT).pack(side="left")
-        ctk.CTkLabel(header, text="APPLICATIONS", font=("Consolas", 11, "bold"), text_color=CYAN).pack(side="right", pady=8)
-        self.search = ctk.CTkEntry(self.menu, placeholder_text="Search apps, notes, lessons, worksheets…", height=40, fg_color="#08111D", border_color="#315168")
+        header.pack(fill="x", padx=22, pady=(18, 12))
+        brand = ctk.CTkFrame(header, fg_color="transparent")
+        brand.pack(side="left")
+        ctk.CTkLabel(brand, text="✦", font=font("title", "bold"), text_color=ACCENT).pack(side="left", padx=(0, 8))
+        ctk.CTkLabel(brand, text="MarwanaOS", font=font("title", "bold"), text_color=TEXT).pack(side="left")
+        ctk.CTkLabel(header, text="APPLICATIONS", font=font("micro", "bold", mono=True),
+                     text_color=ACCENT).pack(side="right", pady=8)
+
+        self.search = ctk.CTkEntry(self.menu, placeholder_text="Apps, notities, lessen, werkbladen zoeken…",
+                                   height=42)
+        style_entry(self.search, font=font("body"))
         self.search.pack(fill="x", padx=22)
         self.search.bind("<KeyRelease>", self.changed)
         self.search.bind("<Down>", self.navigate)
         self.search.bind("<Up>", self.navigate)
         self.search.bind("<Return>", self.launch_selected)
         self.search.bind("<Escape>", lambda e: self.close())
+
         body = ctk.CTkFrame(self.menu, fg_color="transparent")
         body.pack(fill="both", expand=True, padx=16, pady=12)
-        self.nav = ctk.CTkFrame(body, width=130, fg_color="#0B1522", corner_radius=10)
-        self.nav.pack(side="left", fill="y", padx=(0, 10))
-        self.content = ctk.CTkScrollableFrame(body, fg_color="transparent", scrollbar_button_color="#315168")
+        self.nav = ctk.CTkFrame(body, width=132, fg_color=BG_ALT, corner_radius=12)
+        self.nav.pack(side="left", fill="y", padx=(0, 12))
+        self.content = ctk.CTkScrollableFrame(body, fg_color="transparent")
+        style_scroll(self.content)
         self.content.pack(side="left", fill="both", expand=True)
         self.render_nav()
         self.render()
@@ -81,9 +97,17 @@ class StartMenu:
     def render_nav(self):
         for x in self.nav.winfo_children():
             x.destroy()
-        ctk.CTkLabel(self.nav, text="CATEGORIES", font=("Consolas", 10, "bold"), text_color=MUTED).pack(anchor="w", padx=12, pady=(14, 7))
+        section_label(self.nav, "Categories", text_color=MUTED).pack(anchor="w", padx=12, pady=(14, 8))
         for category in self.CATEGORIES:
-            primary(self.nav, category, lambda value=category: self.set_category(value), height=31, fg_color=PANEL_ACTIVE if category == self.category else "transparent").pack(fill="x", padx=6, pady=1)
+            active = category == self.category
+            primary(self.nav, category,
+                    lambda value=category: self.set_category(value),
+                    height=32,
+                    fg_color=PANEL_ACTIVE if active else "transparent",
+                    hover_color=PANEL_HOVER,
+                    text_color=ACCENT if active else TEXT,
+                    anchor="w",
+                    font=font("small", "bold" if active else None)).pack(fill="x", padx=6, pady=1)
 
     def set_category(self, value):
         self.category = value
@@ -112,7 +136,7 @@ class StartMenu:
         return tuple(results) if self.category == "All" else tuple(x for x in results if x.category == self.category)
 
     def section(self, title):
-        ctk.CTkLabel(self.content, text=title.upper(), font=("Consolas", 11, "bold"), text_color=CYAN).pack(anchor="w", padx=6, pady=(3, 7))
+        section_label(self.content, title).pack(anchor="w", padx=6, pady=(4, 8))
 
     def _name(self, item):
         return getattr(item, "name", None) or item.title
@@ -146,7 +170,58 @@ class StartMenu:
         if self.matches:
             self.grid(self.matches, query != "")
         else:
-            ctk.CTkLabel(self.content, text="No applications match this search.", text_color=MUTED).pack(pady=28)
+            ctk.CTkLabel(self.content, text="Geen applicaties gevonden.",
+                         font=font("body"), text_color=MUTED).pack(pady=30)
+
+    def _bind_card_click(self, card_widget, item):
+        def launch(_e=None):
+            self.launch(item)
+        def context(_e):
+            self.context(_e, item)
+
+        def walk(widget):
+            if isinstance(widget, ctk.CTkButton):
+                return  # buttons carry their own command binding
+            widget.bind("<Button-1>", launch)
+            widget.bind("<Button-3>", context)
+            for child in widget.winfo_children():
+                walk(child)
+
+        walk(card_widget)
+
+    def _app_card(self, grid, item, chosen, fav):
+        name = self._name(item)
+        is_fav = name in fav
+        cardw = ctk.CTkFrame(
+            grid,
+            fg_color="#1B3247" if chosen else PANEL,
+            corner_radius=12,
+            border_width=1,
+            border_color=ACCENT if chosen else BORDER,
+        )
+        inner = ctk.CTkFrame(cardw, fg_color="transparent")
+        inner.pack(fill="both", expand=True, padx=10, pady=9)
+
+        icon_badge(inner, self._icon(item), size=38).pack(side="left", padx=(0, 10))
+
+        text_col = ctk.CTkFrame(inner, fg_color="transparent")
+        text_col.pack(side="left", fill="both", expand=True)
+        ctk.CTkLabel(text_col, text=name, font=font("small", "bold"),
+                     text_color=TEXT, anchor="w").pack(anchor="w")
+        ctk.CTkLabel(text_col, text=self._subtitle(item), font=font("micro"),
+                     text_color=MUTED, anchor="w").pack(anchor="w")
+
+        if not isinstance(item, SearchResult) or item.kind == "app":
+            star = ctk.CTkButton(
+                cardw, text="★" if is_fav else "☆", width=24, height=24,
+                corner_radius=6, fg_color="transparent", hover_color=PANEL_HOVER,
+                text_color=ACCENT, font=font("small"),
+                command=lambda x=item: self.toggle_favourite(x),
+            )
+            star.place(relx=1.0, x=-6, y=6, anchor="ne")
+
+        self._bind_card_click(cardw, item)
+        return cardw
 
     def grid(self, items, highlight=False):
         grid = ctk.CTkFrame(self.content, fg_color="transparent")
@@ -155,12 +230,8 @@ class StartMenu:
         for index, item in enumerate(items):
             r, col = divmod(index, 2)
             chosen = highlight and item == self.matches[self.selected]
-            name = self._name(item)
-            button = ctk.CTkButton(grid, text=f"{self._icon(item)}  {name}\n     {self._category(item)}", anchor="w", height=58, fg_color="#1A3146" if chosen else PANEL, hover_color=PANEL_ACTIVE, border_width=1 if chosen else 0, border_color=CYAN, command=lambda x=item: self.launch(x))
-            button.grid(row=r, column=col, sticky="ew", padx=3, pady=3)
-            button.bind("<Button-3>", lambda e, x=item: self.context(e, x))
-            if not isinstance(item, SearchResult) or item.kind == "app":
-                ctk.CTkButton(grid, text="★" if name in fav else "☆", width=26, height=26, fg_color="transparent", hover_color=PANEL_ACTIVE, text_color=CYAN, command=lambda x=item: self.toggle_favourite(x)).grid(row=r, column=col, sticky="ne", padx=7, pady=17)
+            cardw = self._app_card(grid, item, chosen, fav)
+            cardw.grid(row=r, column=col, sticky="nsew", padx=4, pady=4)
         grid.grid_columnconfigure((0, 1), weight=1)
 
     def context(self, event, item):

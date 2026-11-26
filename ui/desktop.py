@@ -1,4 +1,5 @@
 import customtkinter as ctk
+from datetime import datetime
 from PIL import Image
 from PIL import ImageOps
 
@@ -7,6 +8,10 @@ from core.event_bus import event_bus
 from core.event_catalog import SystemEvents
 from core.notification_service import notification_service
 from core.window_manager import set_taskbar
+from ui.design import (
+    ACCENT, BG_ALT, BORDER, BORDER_STRONG, DANGER, FAINT, MUTED, PANEL,
+    PANEL_ACTIVE, PANEL_HOVER, SUCCESS, TEXT, card, font,
+)
 from ui.notification_center import NotificationCenter
 from ui.start_menu import StartMenu
 from ui.toast import ToastManager
@@ -77,7 +82,7 @@ class Desktop:
 
         self.frame = ctk.CTkFrame(
             master,
-            fg_color="#080808",
+            fg_color="#070B12",
             corner_radius=0
         )
 
@@ -219,34 +224,33 @@ class Desktop:
         # TITLE
         # ====================================================
 
+        now = datetime.now()
+        hour = now.hour
+        greeting = "Goedemorgen" if hour < 12 else ("Goedemiddag" if hour < 18 else "Goedenavond")
+        date_line = now.strftime("%A %d %B %Y").capitalize()
+
         title = ctk.CTkLabel(
             self.frame,
-            text="MarwanaOS",
-            font=ctk.CTkFont(
-                size=32,
-                weight="bold"
-            ),
+            text=greeting,
+            font=font("display", "bold"),
             text_color="#FFFFFF"
         )
 
         title.place(
             x=35,
-            y=30
+            y=28
         )
-
 
         subtitle = ctk.CTkLabel(
             self.frame,
-            text="SYSTEM ONLINE",
-            font=ctk.CTkFont(
-                size=12
-            ),
-            text_color="#777777"
+            text=f"{date_line}  ·  MARWANAOS",
+            font=font("small"),
+            text_color=MUTED
         )
 
         subtitle.place(
             x=38,
-            y=72
+            y=76
         )
 
 
@@ -254,12 +258,12 @@ class Desktop:
         # SYSTEM STATUS
         # ====================================================
 
-        status = ctk.CTkFrame(
+        status = card(
             self.frame,
             width=230,
-            height=120,
-            fg_color="#0D0D0D",
-            corner_radius=15
+            height=118,
+            fg_color="#0B1420",
+            corner_radius=14,
         )
 
         status.place(
@@ -269,56 +273,28 @@ class Desktop:
             anchor="ne"
         )
 
-
         ctk.CTkLabel(
             status,
             text="SYSTEM STATUS",
-            font=ctk.CTkFont(
-                size=13,
-                weight="bold"
-            ),
-            text_color="#777777"
+            font=font("micro", "bold", mono=True),
+            text_color=MUTED
         ).pack(
             anchor="w",
             padx=18,
-            pady=(15, 8)
+            pady=(14, 10)
         )
 
-
-        ctk.CTkLabel(
-            status,
-            text="●  CORE ONLINE",
-            text_color="#55CC88",
-            font=("Consolas", 11)
-        ).pack(
-            anchor="w",
-            padx=18,
-            pady=2
-        )
-
-
-        ctk.CTkLabel(
-            status,
-            text="●  DISPLAY ONLINE",
-            text_color="#55CC88",
-            font=("Consolas", 11)
-        ).pack(
-            anchor="w",
-            padx=18,
-            pady=2
-        )
-
-
-        ctk.CTkLabel(
-            status,
-            text="●  PYTHON ONLINE",
-            text_color="#55CC88",
-            font=("Consolas", 11)
-        ).pack(
-            anchor="w",
-            padx=18,
-            pady=2
-        )
+        for label in ("CORE ONLINE", "DISPLAY ONLINE", "AI RUNTIME"):
+            ctk.CTkLabel(
+                status,
+                text=f"●  {label}",
+                text_color=SUCCESS,
+                font=font("small", mono=True)
+            ).pack(
+                anchor="w",
+                padx=18,
+                pady=2
+            )
 
 
         # ====================================================
@@ -328,7 +304,7 @@ class Desktop:
         self.taskbar = ctk.CTkFrame(
             self.frame,
             height=58,
-            fg_color="#0B0B0B",
+            fg_color=BG_ALT,
             corner_radius=0
         )
 
@@ -339,6 +315,9 @@ class Desktop:
             relwidth=1
         )
 
+        # Hairline accent edge on top of the taskbar
+        ctk.CTkFrame(self.taskbar, height=1, fg_color=BORDER, corner_radius=0).pack(fill="x")
+
 
         # ====================================================
         # MARWANAOS START BUTTON
@@ -346,27 +325,29 @@ class Desktop:
 
         self.start_button = ctk.CTkButton(
             self.taskbar,
-            text="MarwanaOS",
+            text="✦  MarwanaOS",
             width=150,
             height=40,
-            corner_radius=8,
-            fg_color="#151515",
-            hover_color="#252525",
-            font=ctk.CTkFont(
-                size=14,
-                weight="bold"
-            ),
+            corner_radius=10,
+            fg_color=PANEL,
+            hover_color=PANEL_HOVER,
+            border_width=1,
+            border_color=BORDER,
+            text_color=TEXT,
+            font=font("small", "bold"),
             command=self.toggle_start_menu
         )
 
         self.start_button.pack(
             side="left",
-            padx=10,
+            padx=(10, 4),
             pady=9
         )
 
-        ctk.CTkButton(self.taskbar, text="⌕  Search", width=110, height=40, corner_radius=8,
-                      fg_color="#151515", hover_color="#252525", command=self.master.open_command_palette).pack(side="left", padx=2, pady=9)
+        ctk.CTkButton(self.taskbar, text="⌕  Search", width=110, height=40, corner_radius=10,
+                      fg_color="transparent", hover_color=PANEL_HOVER, border_width=1,
+                      border_color=BORDER, text_color=MUTED, font=font("small"),
+                      command=self.master.open_command_palette).pack(side="left", padx=2, pady=9)
 
         set_taskbar(self.taskbar)
 
@@ -376,16 +357,27 @@ class Desktop:
         self.notification_center = NotificationCenter(self.frame, on_state_change=self._on_notif_center_toggle)
         self.notif_button = ctk.CTkButton(
             self.taskbar,
-            text="🔔  0",
-            width=70,
+            text="🔔",
+            width=46,
             height=40,
-            corner_radius=8,
-            fg_color="#151515",
-            hover_color="#252525",
-            font=("Segoe UI", 12),
+            corner_radius=10,
+            fg_color="transparent",
+            hover_color=PANEL_HOVER,
+            border_width=1,
+            border_color=BORDER,
+            font=("Segoe UI", 13),
             command=self.toggle_notification_center,
         )
-        self.notif_button.pack(side="right", padx=10, pady=9)
+        self.notif_button.pack(side="right", padx=(0, 10), pady=9)
+
+        # Clock + date, right side before the notification button
+        clock_frame = ctk.CTkFrame(self.taskbar, fg_color="transparent")
+        clock_frame.pack(side="right", padx=(0, 4), pady=9)
+        self.clock_label = ctk.CTkLabel(clock_frame, text="", font=font("small", "bold"), text_color=TEXT)
+        self.clock_label.pack(side="left", padx=(10, 0))
+        self.date_label = ctk.CTkLabel(clock_frame, text="", font=font("micro"), text_color=MUTED)
+        self.date_label.pack(side="left", padx=(10, 0))
+        self._tick_clock()
 
         # Update notification badge on events
         self._update_notif_badge()
@@ -394,9 +386,25 @@ class Desktop:
         event_bus.subscribe(SystemEvents.NOTIFICATION_DISMISSED, lambda _e: self._update_notif_badge())
         event_bus.subscribe(SystemEvents.NOTIFICATION_CLEARED, lambda _e: self._update_notif_badge())
 
+    def _tick_clock(self):
+        """Refresh the taskbar clock and short date once per minute."""
+        try:
+            now = datetime.now()
+            self.clock_label.configure(text=now.strftime("%H:%M"))
+            self.date_label.configure(text=now.strftime("%d %b"))
+        except Exception:
+            pass
+        try:
+            self.master.after(15000, self._tick_clock)
+        except Exception:
+            pass
+
     def _on_notif_center_toggle(self, is_open: bool) -> None:
         if hasattr(self, "notif_button") and self.notif_button.winfo_exists():
-            self.notif_button.configure(fg_color="#223145" if is_open else "#151515")
+            self.notif_button.configure(
+                fg_color=PANEL_ACTIVE if is_open else "transparent",
+                border_color=ACCENT if is_open else BORDER,
+            )
 
     def _update_notif_badge(self) -> None:
         if not hasattr(self, "notif_button") or not self.notif_button.winfo_exists():
@@ -404,13 +412,15 @@ class Desktop:
         unread = notification_service.get_unread_count()
         if unread > 0:
             self.notif_button.configure(
-                text=f"🔔  {unread}",
-                text_color="#58D6E8",
+                text=f"🔔 {unread}",
+                width=64,
+                text_color=ACCENT,
             )
         else:
             self.notif_button.configure(
                 text="🔔",
-                text_color="#888888",
+                width=46,
+                text_color=MUTED,
             )
 
     def toggle_notification_center(self) -> None:
@@ -426,134 +436,6 @@ class Desktop:
         self.start_menu_controller.toggle()
         return
 
-        # ----------------------------------------------------
-        # MENU BESTAAT → SLUITEN
-        # ----------------------------------------------------
-
-        if self.start_menu is not None:
-
-            try:
-
-                if self.start_menu.winfo_exists():
-
-                    self.start_menu.destroy()
-                    self.start_menu = None
-
-                    return
-
-            except Exception:
-
-                self.start_menu = None
-
-
-        # ----------------------------------------------------
-        # MENU OPENEN
-        # ----------------------------------------------------
-
-        self.start_menu = ctk.CTkFrame(
-            self.frame,
-            width=300,
-            height=500,
-            fg_color="#0D0D0D",
-            corner_radius=15,
-            border_width=1,
-            border_color="#252525"
-        )
-
-        self.start_menu.place(
-            x=20,
-            rely=1.0,
-            y=-70,
-            anchor="sw"
-        )
-
-
-        # ====================================================
-        # TITLE
-        # ====================================================
-
-        ctk.CTkLabel(
-            self.start_menu,
-            text="MarwanaOS",
-            font=ctk.CTkFont(
-                size=24,
-                weight="bold"
-            ),
-            text_color="#FFFFFF"
-        ).pack(
-            anchor="w",
-            padx=22,
-            pady=(20, 2)
-        )
-
-
-        ctk.CTkLabel(
-            self.start_menu,
-            text="APPLICATIONS",
-            font=ctk.CTkFont(
-                size=11,
-                weight="bold"
-            ),
-            text_color="#666666"
-        ).pack(
-            anchor="w",
-            padx=23,
-            pady=(0, 15)
-        )
-
-
-        # ====================================================
-        # APPLICATIONS
-        # ====================================================
-
-        for definition in self.registry.apps:
-            if definition.hidden:
-                continue
-            self.create_start_button(f"{definition.icon}  {definition.name}", definition)
-
-
-        # ====================================================
-        # STATUS
-        # ====================================================
-
-        ctk.CTkLabel(
-            self.start_menu,
-            text="SYSTEM READY  ●",
-            font=("Consolas", 10),
-            text_color="#55CC88"
-        ).pack(
-            anchor="w",
-            padx=27,
-            pady=15
-        )
-
-
-    # ========================================================
-    # START MENU BUTTON
-    # ========================================================
-
-    def create_start_button(
-        self,
-        text,
-        definition
-    ):
-
-        button = ctk.CTkButton(
-            self.start_menu,
-            text=text,
-            height=40,
-            corner_radius=8,
-            fg_color="#111111",
-            hover_color="#1D1D1D",
-            anchor="w",
-            command=lambda: self.open_app(definition)
-        )
-
-        button.pack(
-            fill="x",
-            padx=15,
-            pady=3
-        )
 
 
     # ========================================================

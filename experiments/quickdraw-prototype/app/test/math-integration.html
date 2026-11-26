@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<title>Wiskunde Fase B5 — integratie &amp; QA (3C.8)</title>
+<link rel="stylesheet" href="../../quickdraw/packages/core/src/quickdraw.css" />
+<link rel="stylesheet" href="../styles.css" />
+<style>
+  html, body { height: 100%; margin: 0; }
+  #app { height: 100vh; }
+  #board-wrap { flex: 1; }
+  #board { min-height: 480px; }
+  #results { position: fixed; left: 8px; top: 8px; z-index: 9999; background: rgba(10,12,16,.92); padding: 8px 10px; border-radius: 8px; max-width: 60ch; max-height: 80vh; overflow: auto; font: 12px/1.5 system-ui, sans-serif; color: #dde; }
+  #results div { padding: 1px 4px; }
+  .pass { color: #8fe6a8; }
+  .fail { color: #ff9d9d; }
+  #summary { font-weight: bold; margin-top: 6px; }
+</style>
+</head>
+<body>
+  <div id="app">
+    <aside id="sidebar">
+      <div class="side-head">
+        <span class="side-title">Pagina's</span>
+        <span class="side-head-right">
+          <span id="page-count" class="side-count"></span>
+          <button id="doc-menu-btn" class="doc-menu-btn" title="Document">&#8942;</button>
+          <button id="side-collapse" class="doc-menu-btn" title="Zijpaneel inklappen">&#8249;</button>
+        </span>
+      </div>
+      <div id="sidebar-body"></div>
+    </aside>
+    <main id="board-wrap">
+      <button id="side-rail" class="side-rail" title="Pagina's tonen">&#8250;</button>
+      <div id="toolbar">
+        <span class="tb-caption">Oneindig canvas</span>
+        <span class="tb-spacer"></span>
+        <button id="tb-lesson" class="tb-btn" title="Lesmodus">Lesmodus</button>
+        <button id="tb-math" class="tb-btn" title="Wiskunde">Wiskunde</button>
+        <button id="tb-bg" class="tb-btn" title="Achtergrond">Achtergrond</button>
+      </div>
+      <div id="board">
+        <div id="page-nav" class="page-nav" hidden>
+          <button id="nav-prev" class="nav-btn" title="Vorige pagina">&#8249;</button>
+          <span id="nav-pos" class="nav-pos"></span>
+          <button id="nav-next" class="nav-btn" title="Volgende pagina">&#8250;</button>
+        </div>
+        <div id="lesson-bar" class="lesson-bar" hidden>
+          <span class="lb-tag">LES</span>
+          <button id="lb-prev" class="lb-btn" title="Vorige pagina">&#8249;</button>
+          <button id="lb-overview" class="lb-btn lb-pos" title="Paginaoverzicht"><span id="lb-pos">1 / 1</span></button>
+          <button id="lb-next" class="lb-btn" title="Volgende pagina">&#8250;</button>
+          <span class="lb-sep"></span>
+          <button id="lb-math" class="lb-btn lb-wide" title="Wiskunde">Wiskunde</button>
+          <button id="lb-full" class="lb-btn" title="Volledig scherm">&#x26F6;</button>
+          <span class="lb-sep"></span>
+          <button id="lb-exit" class="lb-btn lb-exit" title="Terug naar normale modus">Normaal</button>
+        </div>
+      </div>
+      <footer id="statusbar">
+        <span id="lesson-badge" class="lesson-badge" hidden>LES MODUS</span>
+        <span id="doc-name" class="doc-name"></span>
+        <span class="status-right">
+          <span class="status-nav">
+            <button id="st-prev" class="st-btn" title="Vorige pagina">&#8249;</button>
+            <button id="st-pos" class="st-btn st-pos" title="Paginaoverzicht">– / –</button>
+            <button id="st-next" class="st-btn" title="Volgende pagina">&#8250;</button>
+          </span>
+          <span id="st-coord" class="st-coord"></span>
+          <span id="page-pos" hidden></span>
+          <span id="save-state" class="save-state"></span>
+        </span>
+      </footer>
+    </main>
+  </div>
+  <div id="results"></div>
+  <div id="summary"></div>
+  <script type="module" src="math-integration-test.js"></script>
+</body>
+</html>

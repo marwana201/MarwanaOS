@@ -2,18 +2,42 @@ import customtkinter as ctk
 import winsound
 
 from core.window_manager import register_window
+from ui.design import (
+    ACCENT, ACCENT_SOFT, BG, BORDER, DANGER, MUTED, PANEL, PANEL_ACTIVE,
+    PANEL_HOVER, TEXT, font, primary, style_entry,
+)
 
 PRESETS = (5, 10, 15, 20, 30)
 
 
 def open_classroom_timer(app):
-    window = ctk.CTkToplevel(app); window.title("MarwanaOS // TIJDENS"); window.geometry("620x500"); window.configure(fg_color="#09111D"); register_window(window, "TIJDENS")
+    window = ctk.CTkToplevel(app)
+    window.title("MarwanaOS // TIJDENS")
+    window.geometry("620x520")
+    window.configure(fg_color=BG)
+    register_window(window, "TIJDENS")
     state = {"seconds": 300, "running": False, "stopwatch": False, "job": None,
              "total": 300, "alarm_job": None, "alarm_on": False}
-    display = ctk.CTkLabel(window, text="05:00", font=("Consolas", 72, "bold"), text_color="#58D6E8"); display.pack(pady=(24, 10))
-    progress = ctk.CTkProgressBar(window, width=420, height=10, progress_color="#58D6E8"); progress.pack(pady=(0, 10)); progress.set(1.0)
-    preset_row = ctk.CTkFrame(window, fg_color="transparent"); preset_row.pack(pady=(0, 8))
-    duration = ctk.CTkEntry(window, placeholder_text="Minuten", width=110); duration.insert(0, "5"); duration.pack(pady=4)
+
+    header = ctk.CTkFrame(window, fg_color="transparent")
+    header.pack(fill="x", padx=24, pady=(20, 4))
+    ctk.CTkLabel(header, text="◷", font=font("title", "bold"), text_color=ACCENT).pack(side="left", padx=(0, 10))
+    ctk.CTkLabel(header, text="Tijdens", font=font("heading", "bold"), text_color=TEXT).pack(side="left")
+
+    display = ctk.CTkLabel(window, text="05:00", font=font(84, "bold", mono=True),
+                           text_color=ACCENT)
+    display.pack(pady=(14, 6))
+    progress = ctk.CTkProgressBar(window, width=420, height=8, corner_radius=4,
+                                  progress_color=ACCENT, fg_color="#16222F")
+    progress.pack(pady=(0, 12))
+    progress.set(1.0)
+
+    preset_row = ctk.CTkFrame(window, fg_color="transparent")
+    preset_row.pack(pady=(0, 8))
+    duration = ctk.CTkEntry(window, placeholder_text="Minuten", width=110, height=34)
+    style_entry(duration, font=font("small"))
+    duration.insert(0, "5")
+    duration.pack(pady=4)
 
     def paint():
         display.configure(text=f"{state['seconds']//60:02d}:{state['seconds']%60:02d}")
@@ -26,7 +50,8 @@ def open_classroom_timer(app):
     def alarm():
         """Audible + visual alarm when the countdown reaches zero."""
         state["alarm_on"] = True
-        display.configure(text_color="#FF6B6B")
+        display.configure(text_color=DANGER)
+
         def beep():
             if not state["alarm_on"] or not window.winfo_exists():
                 return
@@ -45,16 +70,20 @@ def open_classroom_timer(app):
             except Exception:
                 pass
             state["alarm_job"] = None
-        display.configure(text_color="#58D6E8")
+        display.configure(text_color=ACCENT)
 
     def tick():
-        if not state["running"]: return
+        if not state["running"]:
+            return
         state["seconds"] += 1 if state["stopwatch"] else -1
         if state["seconds"] <= 0 and not state["stopwatch"]:
-            state["seconds"] = 0; state["running"] = False; start.configure(text="START")
+            state["seconds"] = 0
+            state["running"] = False
+            start.configure(text="START")
             alarm()
         paint()
-        if state["running"]: state["job"] = window.after(1000, tick)
+        if state["running"]:
+            state["job"] = window.after(1000, tick)
 
     def set_minutes(minutes):
         stop_alarm()
@@ -70,37 +99,66 @@ def open_classroom_timer(app):
             stop_alarm()
         state["running"] = not state["running"]
         start.configure(text="PAUZE" if state["running"] else "HERVAT")
-        if state["running"]: tick()
+        if state["running"]:
+            tick()
 
     def reset():
-        state["running"] = False; start.configure(text="START"); stop_alarm()
-        try: minutes = int(float(duration.get()))
-        except ValueError: minutes = 5
+        state["running"] = False
+        start.configure(text="START")
+        stop_alarm()
+        try:
+            minutes = int(float(duration.get()))
+        except ValueError:
+            minutes = 5
         set_minutes(minutes)
 
     def stopwatch():
         stop_alarm()
-        state["stopwatch"] = True; state["seconds"] = 0; state["total"] = 3600
+        state["stopwatch"] = True
+        state["seconds"] = 0
+        state["total"] = 3600
         state["running"] = False
-        start.configure(text="START"); paint()
+        start.configure(text="START")
+        paint()
 
     for minutes in PRESETS:
-        ctk.CTkButton(preset_row, text=f"{minutes}m", width=52, height=30,
-                      fg_color="#16263A", command=lambda m=minutes: set_minutes(m)).pack(side="left", padx=3)
-    row=ctk.CTkFrame(window,fg_color="transparent"); row.pack(pady=14)
-    start=ctk.CTkButton(row,text="START",command=start_pause); start.pack(side="left",padx=4)
-    ctk.CTkButton(row,text="RESET",command=reset).pack(side="left",padx=4)
-    ctk.CTkButton(row,text="STOPWATCH",command=stopwatch).pack(side="left",padx=4)
+        primary(preset_row, f"{minutes}m", lambda m=minutes: set_minutes(m),
+                height=30, width=54, fg_color=PANEL, hover_color=PANEL_HOVER,
+                border_width=1, border_color=BORDER, text_color=MUTED,
+                font=font("small", "bold")).pack(side="left", padx=3)
+
+    row = ctk.CTkFrame(window, fg_color="transparent")
+    row.pack(pady=14)
+    start = primary(row, "START", start_pause, kind="accent", height=42, width=130,
+                    font=font("body", "bold"))
+    start.pack(side="left", padx=4)
+    primary(row, "RESET", reset, height=42, width=110).pack(side="left", padx=4)
+    primary(row, "STOPWATCH", stopwatch, height=42, width=130).pack(side="left", padx=4)
+
     def present():
-        screen=ctk.CTkToplevel(window); screen.attributes("-fullscreen",True); screen.configure(fg_color="#07101B")
-        from ui.motion import fade_in; fade_in(screen, steps=8)
-        label=ctk.CTkLabel(screen,text=display.cget("text"),font=("Consolas",160,"bold"),text_color="#58D6E8"); label.pack(expand=True)
-        bar=ctk.CTkProgressBar(screen,width=900,height=18,progress_color="#58D6E8"); bar.pack(pady=30); bar.set(1.0)
+        screen = ctk.CTkToplevel(window)
+        screen.attributes("-fullscreen", True)
+        screen.configure(fg_color="#050A12")
+        from ui.motion import fade_in
+        fade_in(screen, steps=8)
+        label = ctk.CTkLabel(screen, text=display.cget("text"),
+                             font=font(120, "bold", mono=True),
+                             text_color=display.cget("text_color"))
+        label.pack(expand=True)
+        bar = ctk.CTkProgressBar(screen, width=900, height=14, corner_radius=7,
+                                 progress_color=ACCENT, fg_color="#1B2836")
+        bar.pack(pady=30)
+        bar.set(1.0)
+
         def update():
             if screen.winfo_exists():
-                label.configure(text=display.cget("text"), text_color=display.cget("text_color"))
+                label.configure(text=display.cget("text"),
+                                text_color=display.cget("text_color"))
                 bar.set(progress.cget("value"))
-                screen.after(200,update)
-        screen.bind("<Escape>",lambda _e: screen.destroy()); update()
-    ctk.CTkButton(window,text="PRESENTATIEMODE",command=present).pack(pady=(8,0))
+                screen.after(200, update)
+        screen.bind("<Escape>", lambda _e: screen.destroy())
+        update()
+
+    primary(window, "PRESENTATIEMODE", present, height=38, width=220,
+            fg_color=PANEL_ACTIVE, hover_color="#28536F").pack(pady=(10, 0))
     return window

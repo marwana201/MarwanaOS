@@ -5,14 +5,11 @@ from pathlib import Path
 
 import customtkinter as ctk
 
-from core.config import accent_color
 from core.window_manager import register_window
-
-NAVY = "#09111D"
-PANEL = "#101B2A"
-CYAN = accent_color()
-TEXT = "#EAF3F8"
-MUTED = "#8FA9BB"
+from ui.design import (
+    BG as NAVY, BG_ALT, BORDER, MUTED, PANEL, PANEL_HOVER, TEXT, font,
+    section_label, style_entry, style_scroll,
+)
 
 
 def _existing(candidates):
@@ -106,18 +103,24 @@ def open_files(app):
         "selected": None,
     }
 
-    toolbar = ctk.CTkFrame(window, fg_color="#080E16", height=52, corner_radius=0)
+    toolbar = ctk.CTkFrame(window, fg_color=BG_ALT, height=56, corner_radius=0)
     toolbar.pack(fill="x")
+    ctk.CTkFrame(toolbar, height=1, fg_color=BORDER, corner_radius=0).pack(fill="x", side="bottom")
 
     def nav_button(text, command, width=64):
-        return ctk.CTkButton(toolbar, text=text, width=width, height=32, fg_color=PANEL, hover_color="#24455E", text_color=TEXT, command=command)
+        return ctk.CTkButton(toolbar, text=text, width=width, height=34, corner_radius=9,
+                             fg_color=PANEL, hover_color=PANEL_HOVER, border_width=1,
+                             border_color=BORDER, text_color=TEXT, font=font("small", "bold"),
+                             command=command)
 
     nav_button("◀", lambda: go(-1), 48).pack(side="left", padx=(14, 4), pady=10)
     nav_button("▶", lambda: go(1), 48).pack(side="left", padx=4)
     nav_button("↑", go_up, 48).pack(side="left", padx=4)
     nav_button("⟳", render_list, 48).pack(side="left", padx=4)
 
-    path_entry = ctk.CTkEntry(toolbar, height=32, fg_color="#08111D", border_color="#315168", text_color=TEXT)
+    path_entry = ctk.CTkEntry(toolbar, height=36, fg_color="#0B1420", border_color=BORDER,
+                              text_color=TEXT, font=font("small", mono=True), corner_radius=9)
+    style_entry(path_entry, height=36, font=font("small", mono=True))
     path_entry.pack(side="left", fill="x", expand=True, padx=10)
 
     def open_path_entry(_event=None):
@@ -133,19 +136,27 @@ def open_files(app):
     body = ctk.CTkFrame(window, fg_color="transparent")
     body.pack(fill="both", expand=True, padx=14, pady=12)
 
-    side = ctk.CTkFrame(body, width=190, fg_color=PANEL, corner_radius=12)
+    side = ctk.CTkFrame(body, width=190, fg_color=BG_ALT, corner_radius=12,
+                        border_width=1, border_color=BORDER)
     side.pack(side="left", fill="y", padx=(0, 10))
     side.pack_propagate(False)
-    ctk.CTkLabel(side, text="LOCATIES", font=("Consolas", 10, "bold"), text_color=CYAN).pack(anchor="w", padx=14, pady=(14, 6))
+    section_label(side, "Locaties").pack(anchor="w", padx=14, pady=(14, 6))
 
     locations, drives = _quick_locations()
     for label, path in locations:
-        ctk.CTkButton(side, text=label, anchor="w", height=30, fg_color="transparent", hover_color="#193149", text_color=TEXT, command=lambda p=path: navigate(p)).pack(fill="x", padx=8, pady=1)
-    ctk.CTkLabel(side, text="SCHIJVEN", font=("Consolas", 10, "bold"), text_color=CYAN).pack(anchor="w", padx=14, pady=(14, 6))
+        ctk.CTkButton(side, text=label, anchor="w", height=32, corner_radius=8,
+                      fg_color="transparent", hover_color=PANEL_HOVER, text_color=TEXT,
+                      font=font("small"),
+                      command=lambda p=path: navigate(p)).pack(fill="x", padx=8, pady=1)
+    section_label(side, "Schijven").pack(anchor="w", padx=14, pady=(14, 6))
     for label, path in drives:
-        ctk.CTkButton(side, text=label, anchor="w", height=30, fg_color="transparent", hover_color="#193149", text_color=TEXT, command=lambda p=path: navigate(p)).pack(fill="x", padx=8, pady=1)
+        ctk.CTkButton(side, text=label, anchor="w", height=32, corner_radius=8,
+                      fg_color="transparent", hover_color=PANEL_HOVER, text_color=TEXT,
+                      font=font("small", mono=True),
+                      command=lambda p=path: navigate(p)).pack(fill="x", padx=8, pady=1)
 
-    main = ctk.CTkFrame(body, fg_color="#0C1521", corner_radius=12)
+    main = ctk.CTkFrame(body, fg_color="#0B1420", corner_radius=12,
+                        border_width=1, border_color=BORDER)
     main.pack(side="left", fill="both", expand=True)
 
     content = ctk.CTkFrame(main, fg_color="transparent")
@@ -153,7 +164,8 @@ def open_files(app):
 
     filter_bar = ctk.CTkFrame(content, fg_color="transparent")
     filter_bar.pack(fill="x", padx=14, pady=(12, 4))
-    filter_entry = ctk.CTkEntry(filter_bar, placeholder_text="Filter deze map…", height=32, fg_color="#08111D", border_color="#315168", text_color=TEXT)
+    filter_entry = ctk.CTkEntry(filter_bar, placeholder_text="Filter deze map…", height=34)
+    style_entry(filter_entry, font=font("small"))
     filter_entry.pack(fill="x")
     filter_entry.bind("<KeyRelease>", lambda _e: render_list())
 
@@ -161,15 +173,18 @@ def open_files(app):
     list_row.pack(fill="both", expand=True)
 
     scroll = ctk.CTkScrollableFrame(list_row, fg_color="transparent")
+    style_scroll(scroll)
     scroll.pack(side="left", fill="both", expand=True, padx=(10, 4), pady=(4, 10))
 
-    preview = ctk.CTkFrame(list_row, width=250, fg_color="#08111D", corner_radius=10)
+    preview = ctk.CTkFrame(list_row, width=250, fg_color="#0B1420", corner_radius=10,
+                           border_width=1, border_color=BORDER)
     preview.pack(side="right", fill="y", padx=(0, 10), pady=(4, 10))
     preview.pack_propagate(False)
     preview_inner = ctk.CTkScrollableFrame(preview, fg_color="transparent")
+    style_scroll(preview_inner)
     preview_inner.pack(fill="both", expand=True, padx=10, pady=10)
 
-    status = ctk.CTkLabel(window, text="", anchor="w", text_color=MUTED, font=("Consolas", 11))
+    status = ctk.CTkLabel(window, text="", anchor="w", text_color=MUTED, font=font("small", mono=True))
     status.pack(fill="x", padx=18, pady=(0, 10))
 
     def set_status(text):
@@ -210,10 +225,14 @@ def open_files(app):
                 scroll,
                 text=f"{'📁' if is_dir else '📄'}  {name}{size}",
                 anchor="w",
-                height=34,
+                height=36,
+                corner_radius=8,
                 fg_color=PANEL,
-                hover_color="#193149",
+                hover_color=PANEL_HOVER,
+                border_width=1,
+                border_color="transparent",
                 text_color=TEXT,
+                font=font("small"),
                 command=lambda item=(name, path, is_dir): select(item),
             )
             button.pack(fill="x", pady=2)
@@ -234,14 +253,15 @@ def open_files(app):
         _name, path, is_dir = item
         target = Path(path)
         ctk.CTkLabel(preview_inner, text=("📁 " if is_dir else "📄 ") + target.name,
-                     font=("Segoe UI", 13, "bold"), text_color=TEXT, anchor="w",
+                     font=font("body", "bold"), text_color=TEXT, anchor="w",
                      wraplength=220, justify="left").pack(anchor="w", pady=(0, 6))
         try:
             stat = target.stat()
             meta = f"{_format_size(stat.st_size)}\nGewijzigd: {datetime.fromtimestamp(stat.st_mtime).strftime('%d-%m-%Y %H:%M')}"
         except OSError:
+            stat = None
             meta = ""
-        ctk.CTkLabel(preview_inner, text=meta, font=("Consolas", 11), text_color=MUTED,
+        ctk.CTkLabel(preview_inner, text=meta, font=font("small", mono=True), text_color=MUTED,
                      anchor="w", justify="left").pack(anchor="w", pady=(0, 8))
         if is_dir:
             ctk.CTkLabel(preview_inner, text="Dubbelklik om te openen.", text_color=MUTED).pack(anchor="w")
@@ -257,7 +277,7 @@ def open_files(app):
                 return
             except Exception:
                 pass
-        if suffix in TEXT_EXTENSIONS or suffix == "":
+        if (suffix in TEXT_EXTENSIONS or suffix == "") and stat is not None:
             try:
                 if stat.st_size > 300_000:
                     ctk.CTkLabel(preview_inner, text="Bestand te groot voor voorbeeld.", text_color=MUTED).pack(anchor="w")
@@ -267,7 +287,7 @@ def open_files(app):
                 preview_text = "\n".join(lines)
                 if len(content.splitlines()) > 60:
                     preview_text += "\n…"
-                box = ctk.CTkTextbox(preview_inner, height=300, font=("Consolas", 11),
+                box = ctk.CTkTextbox(preview_inner, height=300, font=font("small", mono=True),
                                      fg_color="#05080C", text_color="#C9D6E2", wrap="none")
                 box.pack(fill="both", expand=True)
                 box.insert("1.0", preview_text)

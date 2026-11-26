@@ -31,8 +31,18 @@ class TestNotificationSystem(unittest.TestCase):
         notification_service.clear_history()
         notification_service._subscribe_event_bus()
 
+        # Hermetic config: the developer's own marwanaos.json may set
+        # min_priority="critical", which would suppress normal toasts.
+        self._orig_load_config = sys.modules["core.notification_service"].load_config
+        sys.modules["core.notification_service"].load_config = (
+            lambda: {"notifications": {"enabled": True, "keep_history": True,
+                                       "min_priority": "low", "max_history": 100}}
+        )
+
     def tearDown(self):
         sys.modules["core.notification_service"].NOTIFICATIONS_FILE = self.orig_file
+        sys.modules["core.notification_service"].load_config = self._orig_load_config
+        notification_service.set_toast_listener(None)
         shutil.rmtree(self.temp_dir, ignore_errors=True)
 
     def test_notification_creation_and_attributes(self):

@@ -141,6 +141,8 @@ def configure_tags(text: tk.Text, theme_config: dict | None = None) -> None:
 
     # Mathematics tags (Cambria Math handles complex OpenType mathematical glyphs)
     text.tag_configure("math", foreground="#E2EDF4", background="#101B26", font=("Cambria Math", font_size + 1))
+    text.tag_configure("math_pending", foreground=MUTED, background="#0E1620",
+                       font=("Cambria Math", font_size), overstrike=False)
     text.tag_configure("display_math", foreground="#F0F0EC", background="#0B131C",
                        font=("Cambria Math", font_size + 2), justify="center", spacing1=8, spacing3=8)
 
@@ -241,8 +243,19 @@ def latex_to_readable(source: str, is_display: bool = False) -> str:
 
     val = re.sub(r"\\boxed\{([^{}]*)\}", r"\1", val)
     val = val.replace(r"\left", "").replace(r"\right", "")
-    val = re.sub(r"\\[,;!]", " ", val)
-    val = val.replace(r"\quad", "  ").replace(r"\qquad", "    ")
+    # Big-delimiter commands: \bigl( \Biggl] \big \Bigg etc. — the size hint
+    # is noise. Pattern requires 'big'/'Big' + optional g + optional l/r/m;
+    # a bare \b (as in \begin, \beta, \bar) must NOT match.
+    val = re.sub(r"\\[bB]i[gG]{1,2}[lrm]?", "", val)
+    # Plain-TeX fraction: {a} \over {b} -> \frac{a}{b}
+    val = re.sub(r"\{([^{}]*)\}\s*\\over\s*\{([^{}]*)\}", r"\\frac{\1}{\2}", val)
+    # Fraction variants all render identically.
+    val = val.replace(r"\dfrac", r"\frac").replace(r"\tfrac", r"\frac")
+    # Spacing commands — the (?<!\\) lookbehind keeps LaTeX row separators
+    # ('\\\\ ', two backslashes + space) intact for matrix/cases splitting.
+    val = re.sub(r"(?<!\\)\\[,;!]|(?<!\\)\\ |\\quad|\\qquad", " ", val)
+    # Escaped punctuation stays literal.
+    val = re.sub(r"\\([%$&#_{}])", r"\1", val)
 
     # Alignment/array environments: keep the math, drop the LaTeX scaffolding
     # the renderer cannot draw (models emit these constantly).
@@ -349,8 +362,17 @@ def latex_to_readable(source: str, is_display: bool = False) -> str:
 
     # Standard functions: \sin, \cos, \tan, etc.
     val = re.sub(r"\\(sin|cos|tan|cot|sec|csc|arcsin|arccos|arctan|sinh|cosh|tanh|ln|log|exp|det|deg|gcd|min|max|inf|sup)\b", r"\1", val)
+    # Number sets: \mathbb{R} -> ℝ etc.
+    _MATHBB = {"R": "ℝ", "N": "ℕ", "Z": "ℤ", "Q": "ℚ", "C": "ℂ", "H": "ℍ", "P": "ℙ"}
+    val = re.sub(r"\\mathbb\{(.)\}", lambda m: _MATHBB.get(m.group(1), m.group(0)), val)
+    # Accents: \hat{x} \bar{x} \vec{x} \dot{x} \tilde{x} -> combining marks
+    val = re.sub(r"\\(?:hat|widehat)\{([^{}]+)\}", r"\1̂", val)
+    val = re.sub(r"\\(?:bar|overline)\{([^{}]+)\}", r"\1̄", val)
+    val = re.sub(r"\\(?:tilde|widetilde)\{([^{}]+)\}", r"\1̃", val)
+    val = re.sub(r"\\dot\{([^{}]+)\}", r"\1̇", val)
+    val = re.sub(r"\\ddot\{([^{}]+)\}", r"\1̈", val)
     # Text tags: \text{...}, \mathrm{...}
-    val = re.sub(r"\\(?:text|mathrm|mathbf|mathit|mathsf|mathtt|operatorname|mathrm)\{([^{}]*)\}", r"\1", val)
+    val = re.sub(r"\\(?:text|mathrm|mathbf|mathit|mathsf|mathtt|operatorname|mathrm|boldsymbol|mathcal)\{([^{}]*)\}", r"\1", val)
 
     # Exponents: ^{...} and ^x
     val = re.sub(r"\^\{([^{}]+)\}", lambda m: m.group(1).translate(_SUPERSCRIPT), val)
@@ -361,6 +383,12 @@ def latex_to_readable(source: str, is_display: bool = False) -> str:
 
     # Vectors: \vec{x}
     val = re.sub(r"\\vec\{([^{}]+)\}", r"\1⃗", val)
+
+    # Safe fallback (eis 3): unknown LaTeX commands are dropped explicitly,
+    # their braced argument kept as plain content — never raw \cmd visible.
+    val = re.sub(r"\\[a-zA-Z]+\*?", "", val)
+    # Leftover grouping braces carry no meaning once commands are resolved.
+    val = val.replace("{", "").replace("}", "")
 
     return val.strip()
 
@@ -459,9 +487,41 @@ def _insert_code_block(text: tk.Text, code: str, language: str, show_line_number
     text.insert("end", "\n")
 
 
+def _unclosed_math_start(value: str) -> int | None:
+    """Return the index where an unclosed math delimiter begins, else None.
+
+    Used during streaming: a formula split across chunks must not flash raw
+    LaTeX — the tail is styled as pending math until the delimiter closes.
+    """
+    # Display / explicit delimiters first (most specific).
+    for opener, closer in (("$$", "$$"), ("\\[", "\\]"), ("\\(", "\\)")):
+        idx = value.rfind(opener)
+        if idx >= 0 and closer not in value[idx + len(opener):]:
+            return idx
+    # Inline $...$: an odd count of unescaped '$' means the last one opens
+    # math that has not closed yet. Guard against currency-like text by
+    # requiring math-ish content in the tail.
+    dollars = [m.start() for m in re.finditer(r"(?<!\\)\$", value)]
+    if dollars and len(dollars) % 2 == 1:
+        idx = dollars[-1]
+        tail = value[idx + 1:]
+        if len(tail) <= 4000 and re.search(
+                r"[\\^_=+\-*/<>()\[\]]|\d[a-zA-Z]|[a-zA-Z]\d", tail):
+            return idx
+    return None
+
+
 def _insert_inline(text: tk.Text, value: str, body_tag: str = "body") -> None:
     """Insert common inline Markdown, bold/italic, code, and LaTeX math into Tk Text widget."""
     math_on = getattr(text, "_math_enabled", True)
+    if math_on:
+        pending = _unclosed_math_start(value)
+        if pending is not None:
+            head, tail = value[:pending], value[pending:]
+            if head:
+                _insert_inline(text, head, body_tag)
+            text.insert("end", tail, "math_pending")
+            return
     token = re.compile(
         r"(\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\$(?!\s)(?:\\\$|[^\$\n])+?(?<!\s)\$|`[^`]+`|\*\*[^*]+\*\*|(?<!\*)\*[^*]+\*(?!\*))"
     )

@@ -7,6 +7,10 @@ from core.app_contract import AppContract
 from core.data_store import read_json, write_json
 from core.event_catalog import DocumentEvents, NoteEvents, SystemEvents
 from core.window_manager import register_window
+from ui.design import (
+    ACCENT, BG, BG_ALT, BORDER, MUTED, PANEL, PANEL_HOVER, TEXT,
+    font, primary, section_label, style_entry, style_scroll,
+)
 
 AUTOSAVE_MS = 1500
 
@@ -14,8 +18,8 @@ AUTOSAVE_MS = 1500
 def open_notes(app, note_id=None):
     w = ctk.CTkToplevel(app)
     w.title("MarwanaOS // NOTES")
-    w.geometry("960x650")
-    w.configure(fg_color="#09111D")
+    w.geometry("980x660")
+    w.configure(fg_color=BG)
     register_window(w, "NOTES")
 
     # Connect with MarwanaOS Application Contract
@@ -24,23 +28,35 @@ def open_notes(app, note_id=None):
     notes = read_json("notes.json", [])
     selected = {"id": None}
     state = {"dirty": False, "autosave_job": None}
-    left = ctk.CTkScrollableFrame(w, width=240, fg_color="#101B2A")
-    left.pack(side="left", fill="y", padx=(16, 8), pady=16)
+    sidebar = ctk.CTkFrame(w, width=260, fg_color=BG_ALT, corner_radius=0)
+    sidebar.pack(side="left", fill="y")
+    sidebar.pack_propagate(False)
+    search = ctk.CTkEntry(sidebar, placeholder_text="Zoeken in notities", height=36)
+    style_entry(search, font=font("small"))
+    search.pack(fill="x", padx=12, pady=(14, 8))
+    left = ctk.CTkScrollableFrame(sidebar, fg_color="transparent")
+    left.pack(fill="both", expand=True, padx=4)
+    style_scroll(left)
     main = ctk.CTkFrame(w, fg_color="transparent")
-    main.pack(side="left", fill="both", expand=True, padx=(8, 16), pady=16)
+    main.pack(side="left", fill="both", expand=True, padx=18, pady=18)
 
-    search = ctk.CTkEntry(left, placeholder_text="Zoeken in notities")
-    search.pack(fill="x", pady=(0, 8))
-    title = ctk.CTkEntry(main, placeholder_text="Titel", font=("Segoe UI", 18))
+    header = ctk.CTkFrame(main, fg_color="transparent")
+    header.pack(fill="x", pady=(0, 10))
+    ctk.CTkLabel(header, text="▤", font=font("heading", "bold"), text_color=ACCENT).pack(side="left", padx=(0, 8))
+    ctk.CTkLabel(header, text="Notities", font=font("heading", "bold"), text_color=TEXT).pack(side="left")
+
+    title = ctk.CTkEntry(main, placeholder_text="Titel", height=44, font=font("title"))
+    style_entry(title)
     title.pack(fill="x", pady=(0, 8))
-    body = ctk.CTkTextbox(main, font=("Segoe UI", 13))
+    body = ctk.CTkTextbox(main, font=font("body"), corner_radius=10, border_width=1,
+                          border_color=BORDER, fg_color="#0B1420", text_color=TEXT)
     body.pack(fill="both", expand=True)
 
     def has_content():
         return bool(title.get().strip() or body.get("1.0", "end-1c").strip())
 
     def render(*_):
-        for x in left.winfo_children()[1:]:
+        for x in left.winfo_children():
             x.destroy()
         query = search.get().casefold()
         for note in sorted(notes, key=lambda n: n.get("updated", ""), reverse=True):
@@ -48,19 +64,24 @@ def open_notes(app, note_id=None):
                 continue
             row = ctk.CTkFrame(left, fg_color="transparent")
             row.pack(fill="x", pady=2)
-            ctk.CTkButton(
+            note_btn = primary(
                 row,
                 text=f"{'★ ' if note.get('favorite') else ''}{note['title']}\n{note.get('updated','')[:16]}",
-                anchor="w",
-                height=50,
                 command=lambda item=note: load(item),
-            ).pack(side="left", fill="x", expand=True)
+                height=52, anchor="w",
+                fg_color="#152A3D" if note.get("id") == selected["id"] else PANEL,
+                hover_color=PANEL_HOVER,
+                border_width=1,
+                border_color=ACCENT if note.get("id") == selected["id"] else BORDER,
+                text_color=TEXT, font=font("small"),
+            )
+            note_btn.pack(side="left", fill="x", expand=True)
             ctk.CTkButton(
                 row,
                 text="★" if note.get("favorite") else "☆",
-                width=30,
-                fg_color="transparent",
-                hover_color="#243D55",
+                width=30, height=30, corner_radius=8,
+                fg_color="transparent", hover_color=PANEL_HOVER,
+                text_color=ACCENT, font=font("small"),
                 command=lambda item=note: toggle_favorite(item),
             ).pack(side="right", padx=(2, 0))
 
@@ -168,10 +189,12 @@ def open_notes(app, note_id=None):
         clear()
         render()
 
-    toolbar = ctk.CTkFrame(left, fg_color="transparent")
-    toolbar.pack(fill="x", pady=(0, 8))
-    ctk.CTkButton(toolbar, text="+ NIEUWE NOTITIE", command=clear).pack(side="left", fill="x", expand=True, padx=(0, 4))
-    ctk.CTkButton(toolbar, text="WIS", width=52, fg_color="#5A2630", command=remove).pack(side="left", padx=(4, 0))
+    toolbar = ctk.CTkFrame(sidebar, fg_color="transparent")
+    toolbar.pack(fill="x", padx=12, pady=(0, 14))
+    primary(toolbar, "+  Nieuwe notitie", clear, kind="accent", height=36,
+            font=font("small", "bold")).pack(side="left", fill="x", expand=True, padx=(0, 4))
+    primary(toolbar, "WIS", remove, kind="danger", width=52, height=36,
+            font=font("small", "bold")).pack(side="left", padx=(4, 0))
 
     search.bind("<KeyRelease>", render)
     title.bind("<KeyRelease>", mark_dirty)

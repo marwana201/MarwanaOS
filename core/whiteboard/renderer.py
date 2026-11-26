@@ -441,7 +441,7 @@ class CanvasRenderer:
         cx = rect.x + rect.width / 2.0
         cy = rect.y + rect.height / 2.0
         hw, hh = rect.width / 2.0, rect.height / 2.0
-        rad = rect.rotation
+        rad = math.radians(rect.rotation)
 
         corners = [
             (-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)
@@ -483,7 +483,7 @@ class CanvasRenderer:
             return [item_id]
 
         # Rotated ellipse: sample 36 points on perimeter
-        rad = el.rotation
+        rad = math.radians(el.rotation)
         cos_t, sin_t = math.cos(rad), math.sin(rad)
         poly_coords: list[float] = []
         num_samples = 36

@@ -88,7 +88,9 @@ class FunctionPlotObject(WhiteboardObject):
         val = self.evaluate(x)
         if math.isnan(val) or math.isinf(val):
             return False
-        return abs(y - val) <= tolerance
+        # Renderer plots the curve at world_y = -f(x) (math y-axis points up,
+        # canvas y-axis points down), so the hit test must use the same sign.
+        return abs(y + val) <= tolerance
 
     def to_dict(self) -> dict[str, Any]:
         data = self.base_dict()

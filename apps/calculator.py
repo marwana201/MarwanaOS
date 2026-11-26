@@ -1,21 +1,92 @@
 """Safe scientific calculator with persisted local history."""
-import ast,math
+import ast
+import math
+
 import customtkinter as ctk
-from core.data_store import read_json,write_json
+
+from core.data_store import read_json, write_json
 from core.window_manager import register_window
-SAFE={key:getattr(math,key) for key in ("sin","cos","tan","sqrt","log","log10","pi","e","radians")}
+from ui.design import (
+    ACCENT, ACCENT_SOFT, BG, BORDER, MUTED, PANEL, PANEL_ACTIVE, PANEL_HOVER,
+    TEXT, card, font, primary, section_label, style_button, style_entry,
+)
+
+SAFE = {key: getattr(math, key) for key in ("sin", "cos", "tan", "sqrt", "log", "log10", "pi", "e", "radians")}
+
+
 def open_calculator(app):
-    w=ctk.CTkToplevel(app);w.title("MarwanaOS // REKENMACHINE");w.geometry("480x640");w.configure(fg_color="#09111D");register_window(w,"REKENMACHINE");history=read_json("calculator_history.json",[])
-    display=ctk.CTkEntry(w,height=55,font=("Consolas",20));display.pack(fill="x",padx=18,pady=(18,8));result=ctk.CTkLabel(w,text="",font=("Consolas",16),text_color="#58D6E8");result.pack(anchor="e",padx=22)
+    w = ctk.CTkToplevel(app)
+    w.title("MarwanaOS // REKENMACHINE")
+    w.geometry("470x660")
+    w.configure(fg_color=BG)
+    register_window(w, "REKENMACHINE")
+    history = read_json("calculator_history.json", [])
+
+    header = ctk.CTkFrame(w, fg_color="transparent")
+    header.pack(fill="x", padx=20, pady=(18, 6))
+    ctk.CTkLabel(header, text="∑", font=font("title", "bold"), text_color=ACCENT).pack(side="left", padx=(0, 10))
+    ctk.CTkLabel(header, text="Rekenmachine", font=font("heading", "bold"), text_color=TEXT).pack(side="left")
+    section_label(header, "Scientific", text_color=MUTED).pack(side="right", pady=8)
+
+    display_card = card(w, fg_color="#0B1420")
+    display_card.pack(fill="x", padx=20, pady=(6, 4))
+    display = ctk.CTkEntry(display_card, height=56, font=font("title", mono=True),
+                           justify="right", border_width=0, fg_color="transparent",
+                           text_color=TEXT)
+    display.pack(fill="x", padx=14, pady=(10, 0))
+    result = ctk.CTkLabel(display_card, text="", font=font("body", mono=True),
+                          text_color=ACCENT, anchor="e")
+    result.pack(fill="x", padx=14, pady=(0, 10))
+
     def calculate():
-        text=display.get().replace("^","**")
+        text = display.get().replace("^", "**")
         try:
-            tree=ast.parse(text,mode="eval")
-            if any(isinstance(n,(ast.Attribute,ast.Subscript,ast.Import,ast.Lambda)) for n in ast.walk(tree)):raise ValueError("Niet-ondersteunde uitdrukking")
-            value=eval(compile(tree,"<calculator>","eval"),{"__builtins__":{}},SAFE);result.configure(text=f"= {value}");history.insert(0,{"expression":display.get(),"result":str(value)});write_json("calculator_history.json",history[:50])
-        except Exception as e:result.configure(text=f"Fout: {e}",text_color="#FF8080")
-    grid=ctk.CTkFrame(w,fg_color="transparent");grid.pack(fill="both",expand=True,padx=18,pady=12)
-    for i,key in enumerate(("7","8","9","/","4","5","6","*","1","2","3","-","0",".","(","+","sqrt(","sin(","cos(","^","pi","log(",")","=")):
-        r,c=divmod(i,4);ctk.CTkButton(grid,text=key,height=48,command=calculate if key=="=" else lambda x=key:display.insert("end",x)).grid(row=r,column=c,sticky="nsew",padx=3,pady=3)
-    for i in range(4):grid.grid_columnconfigure(i,weight=1)
-    ctk.CTkButton(w,text="WISSEN",command=lambda:display.delete(0,"end")).pack(fill="x",padx=18,pady=(0,14));w.bind("<Return>",lambda e:(calculate(),"break"))
+            tree = ast.parse(text, mode="eval")
+            if any(isinstance(n, (ast.Attribute, ast.Subscript, ast.Import, ast.Lambda)) for n in ast.walk(tree)):
+                raise ValueError("Niet-ondersteunde uitdrukking")
+            value = eval(compile(tree, "<calculator>", "eval"), {"__builtins__": {}}, SAFE)
+            result.configure(text=f"= {value}", text_color=ACCENT)
+            history.insert(0, {"expression": display.get(), "result": str(value)})
+            write_json("calculator_history.json", history[:50])
+        except Exception as e:
+            result.configure(text=f"Fout: {e}", text_color="#FF8080")
+
+    grid = ctk.CTkFrame(w, fg_color="transparent")
+    grid.pack(fill="both", expand=True, padx=20, pady=12)
+    keys = ("7", "8", "9", "/", "4", "5", "6", "*", "1", "2", "3", "-",
+            "0", ".", "(", "+", "sqrt(", "sin(", "cos(", "^", "pi", "log(",
+            ")", "C", "=")
+    for i, key in enumerate(keys):
+        r, c = divmod(i, 5)
+        if key == "=":
+            btn = ctk.CTkButton(grid, text="=", height=48, corner_radius=10,
+                                fg_color=ACCENT_SOFT, hover_color="#235066",
+                                text_color=ACCENT, font=font("body", "bold"),
+                                command=calculate)
+        elif key == "C":
+            btn = ctk.CTkButton(grid, text="C", height=48, corner_radius=10,
+                                fg_color="#3A1E24", hover_color="#4A242B",
+                                text_color="#FF8A80", font=font("body", "bold"),
+                                command=lambda: (display.delete(0, "end"), result.configure(text="")))
+        elif key in "/*-+(":
+            btn = ctk.CTkButton(grid, text=key, height=48, corner_radius=10,
+                                fg_color=PANEL_ACTIVE, hover_color="#28536F",
+                                text_color=ACCENT, font=font("body", "bold"),
+                                command=lambda x=key: display.insert("end", x))
+        elif key in ("sqrt(", "sin(", "cos(", "^", "pi", "log(", ")"):
+            btn = ctk.CTkButton(grid, text=key, height=48, corner_radius=10,
+                                fg_color=PANEL, hover_color=PANEL_HOVER,
+                                text_color=MUTED, font=font("small", mono=True),
+                                command=lambda x=key: display.insert("end", x))
+        else:
+            btn = ctk.CTkButton(grid, text=key, height=48, corner_radius=10,
+                                fg_color=PANEL, hover_color=PANEL_HOVER,
+                                text_color=TEXT, font=font("body"),
+                                command=lambda x=key: display.insert("end", x))
+        btn.grid(row=r, column=c, sticky="nsew", padx=3, pady=3)
+    for i in range(5):
+        grid.grid_columnconfigure(i, weight=1)
+        grid.grid_rowconfigure(i, weight=1)
+
+    w.bind("<Return>", lambda e: (calculate(), "break"))
+    return w

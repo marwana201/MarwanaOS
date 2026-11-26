@@ -10,7 +10,6 @@ from typing import Any, Callable
 
 import customtkinter as ctk
 
-from core.config import accent_color
 from core.event_bus import event_bus
 from core.event_catalog import SystemEvents
 from core.logger import get_logger
@@ -19,17 +18,20 @@ from core.notification_service import (
     NotificationPriority,
     notification_service,
 )
+from ui.design import (
+    ACCENT, BORDER, MUTED, PANEL, PANEL_HOVER, TEXT, font,
+)
 from ui.toast import PRIORITY_COLORS
 
 logger = get_logger("NotificationCenter")
 
-PANEL_BG = "#0D141F"
-PANEL_BORDER = "#192636"
-CARD_BG = "#131C28"
-CARD_HOVER = "#182433"
-TEXT_COLOR = "#EAF3F8"
-MUTED_COLOR = "#8FA9BB"
-CYAN_ACCENT = accent_color()
+PANEL_BG = "#0B1420"
+PANEL_BORDER = BORDER
+CARD_BG = PANEL
+CARD_HOVER = PANEL_HOVER
+TEXT_COLOR = TEXT
+MUTED_COLOR = MUTED
+CYAN_ACCENT = ACCENT
 
 
 class NotificationCenter:
@@ -128,7 +130,7 @@ class NotificationCenter:
         ctk.CTkLabel(
             header,
             text="NOTIFICATIONS",
-            font=("Segoe UI", 13, "bold"),
+            font=font("heading", "bold"),
             text_color=TEXT_COLOR,
         ).pack(side="left")
 
@@ -159,7 +161,7 @@ class NotificationCenter:
             fg_color=CARD_BG,
             hover_color=CARD_HOVER,
             text_color=CYAN_ACCENT,
-            font=("Segoe UI", 10),
+            font=font("small"),
             command=self._mark_all_read,
         )
         mark_all_btn.pack(side="left", padx=(0, 6))
@@ -173,7 +175,7 @@ class NotificationCenter:
             fg_color=CARD_BG,
             hover_color="#3A1C20",
             text_color="#FF8A80",
-            font=("Segoe UI", 10),
+            font=font("small"),
             command=self._clear_all,
         )
         clear_all_btn.pack(side="left")
@@ -211,7 +213,7 @@ class NotificationCenter:
             ctk.CTkLabel(
                 empty_frame,
                 text="No notifications",
-                font=("Segoe UI", 13),
+                font=font("body"),
                 text_color=MUTED_COLOR,
             ).pack()
             return
@@ -242,7 +244,7 @@ class NotificationCenter:
             group_header = ctk.CTkLabel(
                 self.scroll_frame,
                 text=group_label.upper(),
-                font=("Consolas", 10, "bold"),
+                font=font("micro", "bold", mono=True),
                 text_color=MUTED_COLOR,
                 anchor="w",
             )
@@ -271,14 +273,14 @@ class NotificationCenter:
             card_header,
             text="●",
             text_color=dot_color,
-            font=("Consolas", 10),
+            font=font("micro", mono=True),
             width=12,
         ).pack(side="left")
 
         ctk.CTkLabel(
             card_header,
             text=notif.source_app.upper(),
-            font=("Consolas", 9, "bold"),
+            font=font("micro", "bold", mono=True),
             text_color=CYAN_ACCENT if not notif.read else MUTED_COLOR,
         ).pack(side="left", padx=4)
 
@@ -293,7 +295,7 @@ class NotificationCenter:
         ctk.CTkLabel(
             card_header,
             text=time_text,
-            font=("Consolas", 9),
+            font=font("micro", mono=True),
             text_color=MUTED_COLOR,
         ).pack(side="left", padx=6)
 
@@ -307,7 +309,7 @@ class NotificationCenter:
             fg_color="transparent",
             hover_color="#243447",
             text_color=MUTED_COLOR,
-            font=("Segoe UI", 9),
+            font=font("micro"),
             command=lambda nid=notif.id: self._dismiss_item(nid),
         )
         dismiss_btn.pack(side="right")
@@ -316,7 +318,7 @@ class NotificationCenter:
         ctk.CTkLabel(
             item_frame,
             text=notif.title,
-            font=("Segoe UI", 11, "bold"),
+            font=font("small", "bold"),
             text_color=TEXT_COLOR if not notif.read else MUTED_COLOR,
             anchor="w",
             justify="left",
@@ -327,7 +329,7 @@ class NotificationCenter:
         ctk.CTkLabel(
             item_frame,
             text=notif.message,
-            font=("Segoe UI", 10),
+            font=font("small"),
             text_color=MUTED_COLOR,
             anchor="w",
             justify="left",
