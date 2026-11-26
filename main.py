@@ -207,6 +207,15 @@ class MarwanaOS(ctk.CTk):
         # Background update check & broadcast poll at startup (non-blocking)
         self.after(3000, self._run_startup_checks)
 
+        # Tell the updater (if this launch follows an update) that the new
+        # build reached a working desktop — written on the first <Map> event
+        # so it proves the event loop is running and the window is actually
+        # rendered, not merely that __init__ returned.  Never raises; a
+        # missing marker only means the updater rolls back.
+        self._boot_marker_fired = False
+        self._boot_marker_funcid = self.bind(
+            "<Map>", self._write_boot_marker_once, add="+")
+
     def rebind_palette_hotkey(self):
         """Apply a changed palette_hotkey from settings without restart."""
         new_sequence = load_config().get("palette_hotkey", "<Control-space>")
@@ -221,6 +230,31 @@ class MarwanaOS(ctk.CTk):
         self._palette_sequence = new_sequence
         if new_sequence:
             self.bind_all(new_sequence, self.open_command_palette)
+
+    def _write_boot_marker_once(self, _event=None):
+        """One-shot: write the boot marker on the first root <Map> event.
+
+        <Map> can only fire inside the running Tk event loop after the
+        toplevel is actually rendered — proof that critical desktop init
+        completed and the GUI event loop is live.  It does NOT prove every
+        app window or service initialized; it proves the shell reached a
+        visible, event-driven state.  Marker errors never block startup.
+        """
+        if self._boot_marker_fired:
+            return
+        self._boot_marker_fired = True
+        funcid = getattr(self, "_boot_marker_funcid", None)
+        if funcid is not None:
+            try:
+                self.unbind("<Map>", funcid)
+            except Exception:
+                pass
+        try:
+            if self.winfo_ismapped():
+                from core.boot_marker import write_boot_marker
+                write_boot_marker()
+        except Exception:
+            pass
 
     def _open_settings(self):
         app_def = self.registry.by_name("Settings", include_hidden=True)

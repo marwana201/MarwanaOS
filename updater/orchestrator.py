@@ -8,6 +8,7 @@ backup -> atomic-ish directory swap -> post-install verification -> relaunch
 from __future__ import annotations
 
 import json
+import math
 import shutil
 import subprocess
 import sys
@@ -25,6 +26,11 @@ from .package import PackageError, extract_package, package_version, validate_ar
 from .rollback import RollbackError, create_backup, restore_backup
 from .update_checker import newer_than
 
+try:
+    from core.boot_marker import MARKER_DIR as _DEFAULT_MARKER_DIR
+except Exception:  # pragma: no cover - core always ships with the updater
+    _DEFAULT_MARKER_DIR = None
+
 
 class UpdateEngineError(RuntimeError):
     """Raised when an update cannot be applied safely."""
@@ -41,25 +47,103 @@ def _default_download(url: str, destination: Path) -> Path:
     return DownloadManager().download(url, destination)
 
 
-def _wait_for_pid_exit(pid: int, timeout: float = 60.0, poll: float = 0.25) -> bool:
-    """Wait until a process id is gone.  Windows-only helper via ctypes."""
-    if pid <= 0:
-        return True
+def _pid_exists_snapshot(pid: int) -> bool | None:
+    """Check pid existence via a Toolhelp32 snapshot — needs no process access.
+
+    Returns True/False when the snapshot succeeded, None on any failure.
+    """
     try:
         import ctypes
+        from ctypes import wintypes
 
-        kernel32 = ctypes.windll.kernel32
-        handle = kernel32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
-        if not handle:
-            return True  # already gone or inaccessible -> treat as exited
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+        TH32CS_SNAPPROCESS = 0x00000002
+
+        class PROCESSENTRY32W(ctypes.Structure):
+            _fields_ = [
+                ("dwSize", wintypes.DWORD),
+                ("cntUsage", wintypes.DWORD),
+                ("th32ProcessID", wintypes.DWORD),
+                ("th32DefaultHeapID", ctypes.c_size_t),
+                ("th32ModuleID", wintypes.DWORD),
+                ("cntThreads", wintypes.DWORD),
+                ("th32ParentProcessID", wintypes.DWORD),
+                ("pcPriClassBase", wintypes.LONG),
+                ("dwFlags", wintypes.DWORD),
+                ("szExeFile", wintypes.WCHAR * 260),
+            ]
+
+        kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+        kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+        kernel32.Process32FirstW.restype = wintypes.BOOL
+        kernel32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+        kernel32.Process32NextW.restype = wintypes.BOOL
+        kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+        snapshot = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+        if not snapshot or snapshot == INVALID_HANDLE_VALUE:
+            return None
         try:
-            result = kernel32.WaitForSingleObject(handle, int(timeout * 1000))
-            return result == 0  # WAIT_OBJECT_0
+            entry = PROCESSENTRY32W()
+            entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+            if not kernel32.Process32FirstW(snapshot, ctypes.byref(entry)):
+                return None
+            while True:
+                if entry.th32ProcessID == pid:
+                    return True
+                if not kernel32.Process32NextW(snapshot, ctypes.byref(entry)):
+                    break
+            return False
         finally:
-            kernel32.CloseHandle(handle)
+            kernel32.CloseHandle(snapshot)
     except Exception:
-        # Fallback: crude liveness probe is not possible portably; assume gone.
+        return None
+
+
+def _wait_for_pid_exit(pid: int, timeout: float = 60.0, poll: float = 0.25) -> bool:
+    """Wait until a process id is gone — fail-safe on uncertain status.
+
+    A failed ``OpenProcess`` is NEVER treated as proof of exit.  Only a
+    successful Toolhelp snapshot that no longer lists the pid counts as
+    exited; any uncertain state keeps polling until the deadline and then
+    reports "not exited" so the caller aborts before touching files.
+    """
+    if pid <= 0:
         return True
+    deadline = time.monotonic() + max(0.0, timeout)
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.WaitForSingleObject.restype = wintypes.DWORD
+        kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+        handle = kernel32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+        if handle:
+            try:
+                result = kernel32.WaitForSingleObject(handle, int(timeout * 1000))
+                return result == 0  # WAIT_OBJECT_0; TIMEOUT/FAILED -> False
+            finally:
+                kernel32.CloseHandle(handle)
+
+        # OpenProcess failed — never assume "exited".  Even
+        # ERROR_INVALID_PARAMETER must be confirmed by a successful
+        # snapshot that no longer lists the pid.
+        while time.monotonic() < deadline:
+            exists = _pid_exists_snapshot(pid)
+            if exists is False:
+                return True
+            time.sleep(poll)
+        return False
+    except Exception:
+        # Process state cannot be determined at all -> fail-safe.
+        return False
 
 
 def _launch_app(executable: Path) -> subprocess.Popen | None:
@@ -79,7 +163,8 @@ class UpdateEngine:
         backup_root: Path | None = None,
         work_root: Path | None = None,
         parent_pid: int | None = None,
-        verify_delay: float = 10.0,
+        startup_timeout: float = 120.0,
+        marker_dir: Path | None = None,
         download_fn=None,
         launch_fn=None,
         sleep_fn=time.sleep,
@@ -91,7 +176,12 @@ class UpdateEngine:
         )
         self.work_root = Path(work_root) if work_root else Path(tempfile.gettempdir()) / "marwanaos-updates"
         self.parent_pid = parent_pid
-        self.verify_delay = verify_delay
+        self.startup_timeout = startup_timeout
+        self.marker_dir = Path(marker_dir) if marker_dir else (
+            Path(_DEFAULT_MARKER_DIR)
+            if _DEFAULT_MARKER_DIR is not None
+            else Path.home() / "AppData" / "Local" / "MarwanaOS" / "boot-markers"
+        )
         self._download = download_fn or _default_download
         self._launch = launch_fn or _launch_app
         self._sleep = sleep_fn
@@ -166,24 +256,96 @@ class UpdateEngine:
                     f"Installed version mismatch: expected {manifest.version}, found {installed_version}."
                 )
 
-            # 8. Relaunch and verify the process stays alive.
+            # 8. Relaunch and verify startup via the boot-marker handshake.
+            #    Stale markers are cleared BEFORE launch so a recycled pid can
+            #    never satisfy the check; the child then writes a fresh marker
+            #    only after its desktop actually started.  A process that
+            #    merely stays alive (e.g. on a modal error dialog) never
+            #    writes a marker, so it cannot pass as success.
+            try:
+                for stale in self.marker_dir.glob("boot-ok-*.json"):
+                    stale.unlink(missing_ok=True)
+            except OSError:
+                pass
             process = self._launch(self.app_exe)
-            self._sleep(self.verify_delay)
-            if process is not None and process.poll() is not None:
-                raise UpdateEngineError("MarwanaOS exited immediately after update.")
+            if process is None:
+                raise UpdateEngineError("MarwanaOS could not be launched after update.")
+            child_pid = getattr(process, "pid", None)
+            if child_pid is None:
+                raise UpdateEngineError("Launched process did not expose a pid.")
+            expected_marker = self.marker_dir / f"boot-ok-{child_pid}.json"
+            ok, startup_detail = self._wait_for_boot_marker(
+                process, expected_marker, manifest.version)
+            if not ok:
+                raise UpdateEngineError(f"Startup verification failed: {startup_detail}")
 
             # 9. Success: clean staging leftovers, keep backup for safety.
             shutil.rmtree(staged, ignore_errors=True)
             package.unlink(missing_ok=True)
             if previous_dir and previous_dir.exists():
                 shutil.rmtree(previous_dir, ignore_errors=True)
-            return EngineResult(True, f"Updated to {manifest.version}.", manifest.version)
+            return EngineResult(
+                True, f"Updated to {manifest.version}. {startup_detail}", manifest.version
+            )
 
         except Exception as error:
             return self._rollback(error, backup, previous_dir, package, staged,
                                   relaunch=parent_waited or previous_dir is not None)
 
     # ------------------------------------------------------------------
+    def _wait_for_boot_marker(
+        self, process, marker: Path, expected_version: str
+    ) -> tuple[bool, str]:
+        """Poll until the child writes a VALID boot marker, exits, or times out."""
+        deadline = time.monotonic() + max(0.0, self.startup_timeout)
+        while True:
+            exit_code = process.poll()
+            if exit_code is not None:
+                return False, f"MarwanaOS exited during startup (exit code {exit_code})."
+            data = self._valid_marker(marker, getattr(process, "pid", None),
+                                      expected_version)
+            if data is not None:
+                version = data.get("version", "unknown")
+                return True, f"Boot marker received from pid {process.pid} (v{version})."
+            if time.monotonic() >= deadline:
+                return False, (
+                    f"No boot marker within {self.startup_timeout:.0f}s; "
+                    "the new installation did not reach a working desktop."
+                )
+            self._sleep(0.4)
+
+    def _valid_marker(
+        self, marker: Path, pid: int | None, expected_version: str
+    ) -> dict | None:
+        """Return the marker payload only when it proves THIS launch.
+
+        Requires: parseable JSON object, matching pid, matching version,
+        and a finite timestamp that is neither in the future (beyond a
+        small clock-skew margin) nor stale.  Anything else returns None —
+        invalid markers can never produce success.
+        """
+        try:
+            data = json.loads(marker.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        if pid is None or data.get("pid") != pid:
+            return None
+        if data.get("version") != expected_version:
+            return None
+        ts = data.get("timestamp")
+        if isinstance(ts, bool) or not isinstance(ts, (int, float)):
+            return None
+        if not math.isfinite(ts):
+            return None
+        now = time.time()
+        if ts > now + 30.0:  # future beyond clock-skew margin
+            return None
+        if now - ts > self.startup_timeout + 60.0:  # stale marker
+            return None
+        return data
+
     def _read_installed_version(self) -> str | None:
         for candidate in (
             self.install_dir / "_internal" / "version.json",

@@ -8,12 +8,16 @@ no real installation is touched.
 import hashlib
 import io
 import json
+import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
@@ -23,7 +27,12 @@ from cryptography.hazmat.primitives.asymmetric import ed25519
 
 from updater.integrity import canonicalize_manifest_payload
 from updater.manifest import ManifestError, ReleaseManifest
-from updater.orchestrator import UpdateEngine, UpdateEngineError
+from updater.orchestrator import (
+    EngineResult,
+    UpdateEngine,
+    UpdateEngineError,
+    _wait_for_pid_exit,
+)
 from updater.package import PackageError, extract_package, validate_archive
 
 
@@ -60,8 +69,9 @@ def make_install(root: Path, version: str = "1.0.0-beta.1") -> Path:
 
 
 class FakeProcess:
-    def __init__(self, exit_code=None):
+    def __init__(self, exit_code=None, pid=43210):
         self._exit_code = exit_code
+        self.pid = pid
 
     def poll(self):
         return self._exit_code
@@ -78,6 +88,8 @@ class UpdateEngineTests(unittest.TestCase):
         (self.data_dir / "settings.json").write_text('{"keep": true}')
         self.work = self.tmp / "work"
         self.backups = self.tmp / "backups"
+        self.marker_dir = self.tmp / "boot-markers"
+        self._next_pid = 40000
         self.pkg = self.tmp / "pkg.zip"
         self.launches = []
 
@@ -86,13 +98,62 @@ class UpdateEngineTests(unittest.TestCase):
             install_dir=self.install,
             backup_root=self.backups,
             work_root=self.work,
-            verify_delay=0,
+            startup_timeout=0.2,
+            marker_dir=self.marker_dir,
             download_fn=lambda url, dest: shutil.copyfile(url, dest),
-            launch_fn=lambda exe: self.launches.append(exe) or FakeProcess(),
+            launch_fn=self._launch_with_marker,
             sleep_fn=lambda s: None,
         )
         kwargs.update(overrides)
         return UpdateEngine(**kwargs)
+
+    def _launch_with_marker(self, exe):
+        """Simulate a healthy launch: process stays alive AND writes its marker."""
+        self.launches.append(exe)
+        self._next_pid += 1
+        proc = FakeProcess(pid=self._next_pid)
+        self._write_marker(proc.pid, exe)
+        return proc
+
+    def _write_marker(self, pid, exe, version="1.0.0-beta.2", **extra):
+        self.marker_dir.mkdir(parents=True, exist_ok=True)
+        data = {"pid": pid, "exe": str(Path(exe)), "version": version,
+                "timestamp": time.time()}
+        data.update(extra)
+        (self.marker_dir / f"boot-ok-{pid}.json").write_text(
+            json.dumps(data), encoding="utf-8",
+        )
+
+    def _launch_with_marker_overrides(self, exe, raw=None, **overrides):
+        """Fake launch whose marker content is fully controlled by the test."""
+        self.launches.append(exe)
+        self._next_pid += 1
+        proc = FakeProcess(pid=self._next_pid)
+        self.marker_dir.mkdir(parents=True, exist_ok=True)
+        path = self.marker_dir / f"boot-ok-{proc.pid}.json"
+        if raw is not None:
+            path.write_text(raw, encoding="utf-8")
+        else:
+            data = {"pid": proc.pid, "exe": str(Path(exe)),
+                    "version": "1.0.0-beta.2", "timestamp": time.time()}
+            data.update(overrides)
+            path.write_text(json.dumps(data), encoding="utf-8")
+        return proc
+
+    def _expect_startup_rollback(self, launch_fn):
+        """Run an update whose launch must fail startup verification."""
+        sha = make_release_zip(self.pkg, "1.0.0-beta.2")
+        manifest = self._signed_manifest("1.0.0-beta.2", sha)
+        engine = self._engine(launch_fn=launch_fn, startup_timeout=0.1)
+        result = engine.run(manifest, str(self.pkg), sha, "1.0.0-beta.1")
+        self.assertFalse(result.success)
+        self.assertIn("Startup verification failed", result.message)
+        self.assertIn("No boot marker", result.message)
+        self.assertEqual(
+            json.loads((self.install / "_internal" / "version.json").read_text())["version"],
+            "1.0.0-beta.1",
+        )
+        return result
 
     def _manifest_dict(self, version="1.0.0-beta.2", sha="0" * 64):
         return {
@@ -243,7 +304,7 @@ class UpdateEngineTests(unittest.TestCase):
         )
         result = engine.run(manifest, str(self.pkg), sha, "1.0.0-beta.1")
         self.assertFalse(result.success)
-        self.assertIn("exited immediately", result.message)
+        self.assertIn("exited during startup", result.message)
         self.assertEqual(
             json.loads((self.install / "_internal" / "version.json").read_text())["version"],
             "1.0.0-beta.1",
@@ -260,6 +321,222 @@ class UpdateEngineTests(unittest.TestCase):
             (b / "MarwanaOS.exe").is_file() for b in self.backups.iterdir() if b.is_dir()
         )
         self.assertTrue(found)
+
+    # --------------------------------------------------------------
+    # Boot-marker startup verification
+    # --------------------------------------------------------------
+    def test_modal_dialog_alive_process_rolls_back(self):
+        """Process stays alive on an error dialog but never writes a marker:
+        this is the beta.2.1 failure mode — must NOT count as success."""
+        sha = make_release_zip(self.pkg, "1.0.0-beta.2")
+        manifest = self._signed_manifest("1.0.0-beta.2", sha)
+
+        def _stuck_launch(exe):
+            self.launches.append(exe)
+            return FakeProcess(exit_code=None, pid=55555)  # alive forever, no marker
+
+        engine = self._engine(
+            launch_fn=_stuck_launch,
+            startup_timeout=0.1,
+        )
+        result = engine.run(manifest, str(self.pkg), sha, "1.0.0-beta.1")
+        self.assertFalse(result.success)
+        self.assertIn("Startup verification failed", result.message)
+        self.assertIn("No boot marker", result.message)
+        # Rolled back to the previous working version.
+        self.assertEqual(
+            json.loads((self.install / "_internal" / "version.json").read_text())["version"],
+            "1.0.0-beta.1",
+        )
+        # Stuck launch + rollback relaunch of restored version.
+        self.assertEqual(len(self.launches), 2)
+
+    def test_stale_marker_is_cleared_before_launch(self):
+        """A marker left by an earlier run (recycled pid) must not pass."""
+        sha = make_release_zip(self.pkg, "1.0.0-beta.2")
+        manifest = self._signed_manifest("1.0.0-beta.2", sha)
+        self.marker_dir.mkdir(parents=True, exist_ok=True)
+        (self.marker_dir / "boot-ok-40001.json").write_text(
+            json.dumps({"pid": 40001, "exe": "stale", "version": "old"}),
+            encoding="utf-8",
+        )
+
+        def _no_marker_launch(exe):
+            self.launches.append(exe)
+            return FakeProcess(exit_code=None, pid=40001)  # same pid, no fresh marker
+
+        engine = self._engine(launch_fn=_no_marker_launch, startup_timeout=0.1)
+        result = engine.run(manifest, str(self.pkg), sha, "1.0.0-beta.1")
+        self.assertFalse(result.success)
+        self.assertIn("No boot marker", result.message)
+
+    def test_success_reports_boot_marker_detail(self):
+        sha = make_release_zip(self.pkg, "1.0.0-beta.2")
+        manifest = self._signed_manifest("1.0.0-beta.2", sha)
+        result = self._engine().run(manifest, str(self.pkg), sha, "1.0.0-beta.1")
+        self.assertTrue(result.success, result.message)
+        self.assertIn("Boot marker received", result.message)
+
+    # --------------------------------------------------------------
+    # Marker validation (B7) — invalid markers must never succeed
+    # --------------------------------------------------------------
+    def test_marker_wrong_pid_rejected(self):
+        self._expect_startup_rollback(
+            lambda exe: self._launch_with_marker_overrides(exe, pid=1))
+
+    def test_marker_wrong_version_rejected(self):
+        self._expect_startup_rollback(
+            lambda exe: self._launch_with_marker_overrides(exe, version="9.9.9"))
+
+    def test_marker_missing_timestamp_rejected(self):
+        self._expect_startup_rollback(
+            lambda exe: self._launch_with_marker_overrides(exe, timestamp=None))
+
+    def test_marker_bool_timestamp_rejected(self):
+        self._expect_startup_rollback(
+            lambda exe: self._launch_with_marker_overrides(exe, timestamp=True))
+
+    def test_marker_future_timestamp_rejected(self):
+        self._expect_startup_rollback(
+            lambda exe: self._launch_with_marker_overrides(
+                exe, timestamp=time.time() + 3600))
+
+    def test_marker_stale_timestamp_rejected(self):
+        self._expect_startup_rollback(
+            lambda exe: self._launch_with_marker_overrides(
+                exe, timestamp=time.time() - 400))
+
+    def test_marker_nonfinite_timestamp_rejected(self):
+        self._expect_startup_rollback(
+            lambda exe: self._launch_with_marker_overrides(
+                exe, timestamp=float("inf")))
+
+    def test_marker_invalid_json_rejected(self):
+        self._expect_startup_rollback(
+            lambda exe: self._launch_with_marker_overrides(exe, raw="{not json"))
+
+    def test_marker_non_dict_json_rejected(self):
+        self._expect_startup_rollback(
+            lambda exe: self._launch_with_marker_overrides(exe, raw="[1, 2, 3]"))
+
+    def test_marker_missing_version_field_rejected(self):
+        def _launch(exe):
+            self.launches.append(exe)
+            self._next_pid += 1
+            proc = FakeProcess(pid=self._next_pid)
+            self.marker_dir.mkdir(parents=True, exist_ok=True)
+            (self.marker_dir / f"boot-ok-{proc.pid}.json").write_text(
+                json.dumps({"pid": proc.pid, "timestamp": time.time()}),
+                encoding="utf-8")
+            return proc
+        self._expect_startup_rollback(_launch)
+
+    # --------------------------------------------------------------
+    # Rollback preservation
+    # --------------------------------------------------------------
+    def test_failed_rollback_preserves_backup(self):
+        """If restore itself fails, the backup must remain for recovery."""
+        sha = make_release_zip(self.pkg, "1.0.0-beta.2")
+        manifest = self._signed_manifest("1.0.0-beta.2", sha)
+
+        def _stuck_launch(exe):
+            self.launches.append(exe)
+            return FakeProcess(exit_code=None, pid=55555)
+
+        engine = self._engine(launch_fn=_stuck_launch, startup_timeout=0.1)
+        with mock.patch("updater.orchestrator.restore_backup",
+                        side_effect=OSError("restore failed")):
+            result = engine.run(manifest, str(self.pkg), sha, "1.0.0-beta.1")
+        self.assertFalse(result.success)
+        self.assertIn("rollback", result.message.lower())
+        backups = [b for b in self.backups.iterdir() if b.is_dir()]
+        self.assertTrue(backups, "backup must be preserved when rollback fails")
+
+
+class UpdaterAppArgTests(unittest.TestCase):
+    """CLI argument resolution for --startup-timeout / --verify-delay (B3/B6)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="mos-updater-app-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.install = make_install(self.tmp)
+
+    def _startup_timeout_for(self, extra_argv):
+        import updater_app
+        captured = {}
+
+        class _FakeEngine:
+            def __init__(self, **kwargs):
+                captured.update(kwargs)
+
+            def run(self, manifest, url, sha256, current):
+                return EngineResult(True, "ok")
+
+        manifest = mock.Mock()
+        manifest.asset_for.return_value = SimpleNamespace(
+            url="https://example.com/x.zip", sha256="ab" * 32,
+            filename="x.zip")
+        argv = ["--install-dir", str(self.install)] + extra_argv
+        with mock.patch.object(updater_app, "_single_instance",
+                               return_value=False), \
+             mock.patch.object(updater_app, "_load_manifest",
+                               return_value=manifest), \
+             mock.patch.object(updater_app, "UpdateEngine", _FakeEngine):
+            code = updater_app.main(argv)
+        self.assertEqual(code, 0)
+        return captured["startup_timeout"]
+
+    def test_startup_timeout_flag(self):
+        self.assertEqual(self._startup_timeout_for(["--startup-timeout", "5"]), 5.0)
+
+    def test_verify_delay_alias(self):
+        self.assertEqual(self._startup_timeout_for(["--verify-delay", "7"]), 7.0)
+
+    def test_startup_timeout_wins_over_alias(self):
+        self.assertEqual(
+            self._startup_timeout_for(
+                ["--startup-timeout", "5", "--verify-delay", "7"]),
+            5.0)
+
+    def test_default_startup_timeout_is_120(self):
+        self.assertEqual(self._startup_timeout_for([]), 120.0)
+
+
+@unittest.skipUnless(sys.platform == "win32", "Windows-only process checks")
+class PidExitTests(unittest.TestCase):
+    """Fail-safe process-exit detection (B8)."""
+
+    DEAD_PID = 4194303  # above the Windows pid range -> cannot exist
+
+    def test_nonpositive_pid_is_gone(self):
+        self.assertTrue(_wait_for_pid_exit(0))
+        self.assertTrue(_wait_for_pid_exit(-3))
+
+    def test_dead_pid_confirmed_by_snapshot(self):
+        self.assertTrue(
+            _wait_for_pid_exit(self.DEAD_PID, timeout=2.0, poll=0.05))
+
+    def test_live_pid_times_out(self):
+        self.assertFalse(
+            _wait_for_pid_exit(os.getpid(), timeout=0.2, poll=0.05))
+
+    def test_uncertain_status_never_counts_as_exited(self):
+        with mock.patch("updater.orchestrator._pid_exists_snapshot",
+                        return_value=None):
+            self.assertFalse(
+                _wait_for_pid_exit(self.DEAD_PID, timeout=0.2, poll=0.05))
+
+    def test_snapshot_contradiction_keeps_waiting(self):
+        with mock.patch("updater.orchestrator._pid_exists_snapshot",
+                        return_value=True):
+            self.assertFalse(
+                _wait_for_pid_exit(self.DEAD_PID, timeout=0.2, poll=0.05))
+
+    def test_snapshot_absent_allows_exit(self):
+        with mock.patch("updater.orchestrator._pid_exists_snapshot",
+                        return_value=False):
+            self.assertTrue(
+                _wait_for_pid_exit(self.DEAD_PID, timeout=2.0, poll=0.05))
 
 
 class SingleInstanceTests(unittest.TestCase):
