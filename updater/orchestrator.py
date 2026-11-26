@@ -23,7 +23,7 @@ from .integrity import verify_sha256
 from .manifest import ReleaseManifest
 from .package import PackageError, extract_package, package_version, validate_archive
 from .rollback import RollbackError, create_backup, restore_backup
-from .update_checker import normalized_architecture, newer_than
+from .update_checker import newer_than
 
 
 class UpdateEngineError(RuntimeError):

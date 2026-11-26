@@ -17,7 +17,12 @@ from updater.release_provider import (
     ReleaseProviderError,
 )
 from updater.rollback import create_backup, restore_backup
-from updater.update_checker import UpdateChecker, newer_than, normalized_architecture
+from updater.update_checker import (
+    UpdateChecker,
+    binary_architecture,
+    newer_than,
+    normalized_architecture,
+)
 
 
 class StaticProvider:
@@ -48,6 +53,49 @@ def main():
     assert not newer_than("1.2.0", "1.2")
     assert normalized_architecture("AMD64") == "x64"
     assert normalized_architecture("ARM64") == "arm64"
+
+    # --- binary_architecture: PE-header based detection -----------------
+    # sys.executable here is an x64 python running under ARM64 emulation —
+    # platform.machine() reports ARM64 while the binary is x64.
+    assert binary_architecture() == "x64"
+    assert binary_architecture(sys.executable) == "x64"
+
+    def fake_pe(machine: int) -> bytes:
+        # Minimal PE: DOS stub + e_lfanew + 'PE\0\0' + Machine + rest
+        data = bytearray(0x100)
+        data[0:2] = b"MZ"
+        data[0x3C:0x40] = (0x80).to_bytes(4, "little")
+        data[0x80:0x84] = b"PE\0\0"
+        data[0x84:0x86] = machine.to_bytes(2, "little")
+        return bytes(data)
+
+    with TemporaryDirectory() as tmp:
+        pe_dir = Path(tmp)
+        cases = {
+            "x64.exe": (0x8664, "x64"),
+            "arm64.exe": (0xAA64, "arm64"),
+            "i386.exe": (0x14C, None),      # no release asset for x86
+            "arm64ec.exe": (0xA641, None),  # ARM64EC unsupported
+        }
+        for name, (machine, expected) in cases.items():
+            p = pe_dir / name
+            p.write_bytes(fake_pe(machine))
+            assert binary_architecture(p) == expected, name
+
+        # Non-PE / missing / wrong type -> None, never raises
+        junk = pe_dir / "junk.bin"; junk.write_bytes(b"not a pe file at all")
+        assert binary_architecture(junk) is None
+        assert binary_architecture(pe_dir / "missing.exe") is None
+        assert binary_architecture(12345) is None
+        assert binary_architecture("") is None
+
+    # UpdateChecker fallback: on ARM64 host with x64 python, architecture
+    # must resolve to x64 (binary) not arm64 (host) -> x64 asset available.
+    manifest = ReleaseManifest.from_dict(manifest_data(), require_signature=False)
+    chk = UpdateChecker(StaticProvider(manifest), "1.1.0")
+    assert chk.architecture == "x64"
+    result_auto = chk.check()
+    assert result_auto.available and result_auto.asset.filename == "MarwanaOS-x64.zip"
 
     manifest = ReleaseManifest.from_dict(manifest_data(), require_signature=False)
     result = UpdateChecker(StaticProvider(manifest), "1.1.0", architecture="x64").check()

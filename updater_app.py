@@ -29,7 +29,7 @@ from updater.integrity import OFFICIAL_RELEASE_PUBLIC_KEY
 from updater.manifest import ManifestError, ReleaseManifest
 from updater.orchestrator import UpdateEngine, UpdateEngineError
 from updater.release_provider import GitHubReleaseProvider
-from updater.update_checker import normalized_architecture
+from updater.update_checker import binary_architecture, normalized_architecture
 
 
 def _log(line: str) -> None:
@@ -106,7 +106,7 @@ def main(argv: list[str] | None = None) -> int:
         _log(f"Manifest verification failed: {error}")
         return 4
 
-    arch = normalized_architecture()
+    arch = binary_architecture() or normalized_architecture()
     asset = manifest.asset_for(arch) if arch else None
     if asset is None:
         _log(f"No release asset for architecture {arch!r}.")
