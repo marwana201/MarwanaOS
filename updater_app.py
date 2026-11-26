@@ -84,11 +84,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--current-version", default=None)
     parser.add_argument("--parent-pid", type=int, default=None)
     parser.add_argument("--timeout", type=int, default=30)
-    parser.add_argument("--startup-timeout", type=float, default=60.0,
+    parser.add_argument("--startup-timeout", type=float, default=None,
                         help="Seconds to wait for the new build's boot marker.")
+    parser.add_argument("--verify-delay", type=float, default=None,
+                        help="Deprecated alias for --startup-timeout.")
     parser.add_argument("--backup-root", default=None)
     parser.add_argument("--work-root", default=None)
     args = parser.parse_args(argv)
+
+    # --startup-timeout wins when both are given; default 120s.
+    startup_timeout = args.startup_timeout
+    if startup_timeout is None:
+        startup_timeout = args.verify_delay
+    if startup_timeout is None:
+        startup_timeout = 120.0
 
     install_dir = Path(args.install_dir)
     if not install_dir.is_dir():
@@ -117,7 +126,7 @@ def main(argv: list[str] | None = None) -> int:
         install_dir=install_dir,
         app_exe_name=args.app_exe,
         parent_pid=args.parent_pid,
-        startup_timeout=args.startup_timeout,
+        startup_timeout=startup_timeout,
         backup_root=Path(args.backup_root) if args.backup_root else None,
         work_root=Path(args.work_root) if args.work_root else None,
     )
