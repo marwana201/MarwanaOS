@@ -9,8 +9,8 @@ from core.event_catalog import SystemEvents
 from core.notification_service import notification_service
 from core.window_manager import set_taskbar
 from ui.design import (
-    ACCENT, BG_ALT, BORDER, BORDER_STRONG, DANGER, FAINT, MUTED, PANEL,
-    PANEL_ACTIVE, PANEL_HOVER, SUCCESS, TEXT, card, font,
+    ACCENT, BG_ALT, BORDER, MUTED, PANEL, PANEL_ACTIVE, PANEL_HOVER, SUCCESS, TEXT,
+    card, font,
 )
 from ui.notification_center import NotificationCenter
 from ui.start_menu import StartMenu
@@ -437,35 +437,6 @@ class Desktop:
         return
 
 
-
-    # ========================================================
-    # OPEN APP
-    # ========================================================
-
-    def open_app(
-        self,
-        definition
-    ):
-
-        if self.start_menu is not None:
-
-            try:
-                self.start_menu.destroy()
-            except Exception:
-                pass
-
-            self.start_menu = None
-
-        self.registry.launch(definition)
-
-
-    # ========================================================
-    # FRAME
-    # ========================================================
-
-    def get_frame(self):
-
-        return self.frame
 
     def close_menu_on_outside_click(self, event):
         menu = self.start_menu_controller

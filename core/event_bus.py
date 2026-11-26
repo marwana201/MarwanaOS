@@ -107,18 +107,6 @@ class EventBus:
                 return True
         return False
 
-    def unsubscribe_handler(self, handler: EventHandler) -> int:
-        """Remove all active subscriptions for a given handler callable."""
-        removed_count = 0
-        with self._lock:
-            for event_name, subs in list(self._subscribers.items()):
-                for sub in list(subs):
-                    if sub.handler == handler:
-                        sub.active = False
-                        subs.remove(sub)
-                        removed_count += 1
-        return removed_count
-
     def publish(
         self,
         event_or_name: str | Event,

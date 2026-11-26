@@ -104,15 +104,6 @@ def icon_badge(parent, icon, size=40, **kwargs):
     return badge
 
 
-def status_dot(parent, color=SUCCESS, text=None, **kwargs):
-    """Small colored status indicator, optionally with a label."""
-    frame = ctk.CTkFrame(parent, fg_color="transparent", **kwargs)
-    ctk.CTkLabel(frame, text="●", font=font("small"), text_color=color).pack(side="left")
-    if text:
-        ctk.CTkLabel(frame, text=text, font=font("small"), text_color=MUTED).pack(side="left", padx=(4, 0))
-    return frame
-
-
 def empty_state(parent, icon="◇", title="Nothing here yet", hint=None, **kwargs):
     """Centered placeholder for empty lists/panels."""
     frame = ctk.CTkFrame(parent, fg_color="transparent", **kwargs)
@@ -142,15 +133,22 @@ def style_button(button, kind="ghost", **_ignored):
     return button
 
 
-def primary(parent, text, command, kind="ghost", **kwargs):
+def primary(parent, text, command, kind="primary", **kwargs):
+    """Standard button factory. ``kind`` is one of primary/accent/ghost/danger.
+
+    Explicit ``fg_color``/``hover_color``/``text_color``/``border_color``
+    kwargs always win over the preset so callers keep full control.
+    """
+    overrides = {key: kwargs.pop(key) for key in
+                 ("fg_color", "hover_color", "text_color", "border_color") if key in kwargs}
     kwargs.setdefault("height", 34)
     kwargs.setdefault("corner_radius", 8)
     kwargs.setdefault("font", font("small"))
-    if kind == "ghost":
-        kwargs.setdefault("fg_color", "transparent")
-        kwargs.setdefault("hover_color", PANEL_HOVER)
     button = ctk.CTkButton(parent, text=text, command=command, **kwargs)
-    return style_button(button, kind)
+    style_button(button, kind)
+    if overrides:
+        button.configure(**overrides)
+    return button
 
 
 def menu_button(parent, text, command):
@@ -179,13 +177,3 @@ def style_scroll(frame, **kwargs):
     kwargs.setdefault("scrollbar_button_hover_color", MUTED)
     frame.configure(**kwargs)
     return frame
-
-
-# ---------------------------------------------------------------------------
-# App window chrome
-# ---------------------------------------------------------------------------
-
-def style_window(window, bg=BG):
-    """Apply the standard app-window background to a CTkToplevel."""
-    window.configure(fg_color=bg)
-    return window

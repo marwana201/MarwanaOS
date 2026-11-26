@@ -29,7 +29,6 @@ logger = get_logger("WindowManager")
 
 OPEN_WINDOWS: dict[Any, dict[str, Any]] = {}
 _taskbar: Any = None
-_active_window: Any = None
 
 
 def _window_alive(window: Any) -> bool:
@@ -111,8 +110,6 @@ def get_work_area(window: Any) -> tuple[int, int, int, int]:
 
 def register_window(window: Any, title: str) -> None:
     """Register an application window with the Window Management Engine."""
-    global _active_window
-
     animation = AnimationEngine(window, lambda: load_config().get("motion", {}))
 
     initial_geom = window.geometry()
@@ -151,8 +148,6 @@ def register_window(window: Any, title: str) -> None:
     except Exception:
         pass
 
-    _active_window = window
-
     try:
         window.transient(window.master)
         window.deiconify()
@@ -185,8 +180,6 @@ def register_window(window: Any, title: str) -> None:
 def _bind_window_controls(window: Any) -> None:
     """Bind focus and snap hotkeys to the window."""
     def _on_focus_in(_event: Any) -> None:
-        global _active_window
-        _active_window = window
         event_bus.publish(
             WindowEvents.FOCUSED,
             data={"title": OPEN_WINDOWS.get(window, {}).get("title", "")},
@@ -215,17 +208,6 @@ def _bring_to_front(window: Any) -> None:
             safe_focus(window, force=True)
         except Exception:
             pass
-
-
-def get_active_window() -> Any | None:
-    """Return currently focused managed window."""
-    global _active_window
-    if _active_window in OPEN_WINDOWS and _window_alive(_active_window):
-        return _active_window
-    for w in OPEN_WINDOWS:
-        if _window_alive(w):
-            return w
-    return None
 
 
 def snap_window(window: Any, position: SnapPosition) -> None:
@@ -362,17 +344,6 @@ def restore_window_geometry(window: Any) -> None:
         publisher="WindowManager",
     )
     update_taskbar()
-
-
-def toggle_maximize(window: Any, master: Any | None = None) -> None:
-    """Toggle between maximized and restored states."""
-    if window not in OPEN_WINDOWS:
-        return
-    data = OPEN_WINDOWS[window]
-    if data["maximized"]:
-        restore_window_geometry(window)
-    else:
-        maximize_window(window)
 
 
 def close_managed_window(window: Any) -> None:

@@ -335,9 +335,3 @@ class ToastManager:
         for card in list(self._active_toasts):
             card.set_position(start_x, curr_y, self._card_width, self._card_height)
             curr_y += direction * (self._card_height + self._spacing)
-
-    def clear_all(self) -> None:
-        """Dismiss all currently visible toasts."""
-        for card in list(self._active_toasts):
-            card.dismiss()
-        self._active_toasts.clear()

@@ -10,6 +10,3 @@ def _catalog(language):
 def tr(key, language=None, **values):
     language = language or load_config().get("language", "nl")
     return (_catalog(language).get(key) or _catalog("en").get(key) or key.replace(".", " ").title()).format(**values)
-def missing_keys():
-    en, nl = _catalog("en"), _catalog("nl")
-    return {"nl": sorted(set(en)-set(nl)), "en": sorted(set(nl)-set(en))}
