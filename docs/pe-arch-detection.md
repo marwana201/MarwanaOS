@@ -1,6 +1,6 @@
 # Voorstel: PE-gebaseerde architectuurtherkenning voor de updater
 
-Status: **voorstel — wacht op goedkeuring** · Branch: `feat/pe-arch-detection` · Geen implementatie nog.
+Status: **geïmplementeerd + praktijktest geslaagd — merge-ready** · Branch: `feat/pe-arch-detection` · Commits: `52b2c40` (voorstel), `0c3a106` (implementatie).
 
 ## Probleem
 
@@ -104,8 +104,37 @@ behulpzaam bij diagnose, geen gedrag-verandering.
 - **Updater exe zelf**: `sys.executable` in updater-proces =
   `MarwanaOS-Updater.exe` (x64) → correct.
 
+## Praktijktest op ARM64-laptop — resultaat en bewaarpunten
+
+Getest met `MarwanaOS-ArchTest.exe` (build van `0c3a106`, windowed,
+versie `1.0.0-beta.2.1`) op de ARM64-testlaptop:
+
+**Bewijst de test wél:**
+
+- de testbuild start op ARM64 Windows;
+- de executable wordt correct als **x64** herkend (PE-header);
+- de updater kan de **signed GitHub-manifest** uitlezen en valideren;
+- huidige en nieuwste versie worden correct weergegeven
+  (`1.0.0-beta.2.1` = `1.0.0-beta.2.1`, geen "up-to-date"-masker, geen
+  "geen asset voor architectuur"-melding).
+
+**Bewijst de test NIET:**
+
+- dat een **beta.2**-installatie op de laptop `beta.2.1` daadwerkelijk
+  als *beschikbare* update aangeboden krijgt. De testbuild was zelf al
+  `beta.2.1`, dus het pad "oudere versie → update aangeboden" is in het
+  veld nog niet end-to-end aangetoond (op de dev-machine wel via
+  `UpdateChecker` → `available=True`, maar niet via een echte
+  beta.2-installatie).
+
+**Expliciete afbakening:** de oorspronkelijke
+`Failed to start embedded Python interpreter`-fout bij de
+beta.2 → beta.2.1-update wordt **niet** door deze
+architectuurfix opgelost. Die crashdiagnose (windowed `runw.exe`-
+bootloader vs updater-geëxtraheerde bestanden) loopt afzonderlijk door
+en is nog open.
+
 ## Open punt voor jou
 
-- Fallback-volgorde `binary → host` vs `binary → fail-closed`: ik adviseer
-  `binary → host` (geen regressie). Als je fail-closed prefereert: bij
-  onleesbare PE géén update aanbieden. Jouw keuze.
+- Fallback-volgorde `binary → host` vs `binary → fail-closed`: **besloten
+  `binary → host`** (goedgekeurd). Implementatie en tests conform.
