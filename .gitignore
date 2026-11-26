@@ -41,3 +41,6 @@ release/
 installer/output/
 *.zip
 *.sha256
+
+# Embedded experiment repo (has own .git)
+experiments/quickdraw-prototype/quickdraw/
