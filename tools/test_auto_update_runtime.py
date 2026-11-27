@@ -184,6 +184,54 @@ class CleanupTests(unittest.TestCase):
         cleanup_updater_runtimes()
 
 
+class DirSignatureTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.base = Path(self._tmp.name)
+
+    def _tree(self, name: str, files: dict[str, bytes], dirs: tuple[str, ...] = ()) -> Path:
+        root = self.base / name
+        for rel, content in files.items():
+            p = root / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(content)
+        for rel in dirs:
+            (root / rel).mkdir(parents=True, exist_ok=True)
+        return root
+
+    def test_identical_trees_have_identical_signature(self):
+        a = self._tree("a", {"x.bin": b"123", "sub/y.bin": b"456"}, ("empty",))
+        b = self._tree("b", {"x.bin": b"123", "sub/y.bin": b"456"}, ("empty",))
+        self.assertEqual(_dir_signature(a), _dir_signature(b))
+
+    def test_renamed_file_changes_signature_same_size(self):
+        a = self._tree("a", {"old.bin": b"12345"})
+        b = self._tree("b", {"new.bin": b"12345"})
+        self.assertNotEqual(_dir_signature(a), _dir_signature(b))
+
+    def test_same_path_content_drift_is_out_of_signature_scope(self):
+        # _dir_signature covers structure, not content; the exe SHA-256 and
+        # the updater's own package verification cover content integrity.
+        a = self._tree("a", {"f.bin": b"aaaaa"})
+        b = self._tree("b", {"f.bin": b"bbbbb"})
+        self.assertEqual(_dir_signature(a), _dir_signature(b))
+
+    def test_unicode_and_nested_paths(self):
+        a = self._tree("a", {"café/δ-data.bin": b"x" * 10, "深い/dir/f.bin": b"y"})
+        b = self._tree("b", {"café/δ-data.bin": b"x" * 10, "深い/dir/f.bin": b"y"})
+        self.assertEqual(_dir_signature(a), _dir_signature(b))
+        sig = _dir_signature(a)
+        self.assertIn("café/δ-data.bin", sig[2])
+        self.assertIn("深い/dir", sig[2])
+
+    def test_empty_directory_affects_signature(self):
+        with_empty = self._tree("a", {"f.bin": b"1"}, ("emptydir",))
+        without = self._tree("b", {"f.bin": b"1"})
+        self.assertNotEqual(_dir_signature(with_empty), _dir_signature(without))
+        self.assertIn("emptydir", _dir_signature(with_empty)[2])
+
+
 class InstallUpdateFlowTests(unittest.TestCase):
     """install_update() must stage externally, keep args, and fail safe.
 
@@ -274,6 +322,111 @@ class InstallUpdateFlowTests(unittest.TestCase):
             else []
         )
         self.assertEqual(leftovers, [])
+
+    def _seed_other_runtime(self) -> Path:
+        other = self.runtime_root / "run-older-999"
+        other.mkdir(parents=True)
+        (other / "keep.txt").write_text("keep")
+        return other
+
+    def _install_marker(self) -> Path:
+        marker = self.install_dir / "_internal" / "version.json"
+        return marker
+
+    def test_popen_failure_removes_only_own_runtime(self):
+        import subprocess as sp
+
+        svc = self._service_with_status()
+        other = self._seed_other_runtime()
+        before = self._install_marker().read_text()
+        with mock.patch.object(
+            sp, "Popen", side_effect=OSError("spawn failed")
+        ):
+            result = svc.install_update()
+        self.assertFalse(result)
+        # Own staged runtime removed; unrelated runtime preserved.
+        remaining = (
+            [p.name for p in self.runtime_root.iterdir()]
+            if self.runtime_root.exists()
+            else []
+        )
+        self.assertEqual(remaining, ["run-older-999"])
+        self.assertTrue((other / "keep.txt").is_file())
+        # Installation untouched.
+        self.assertEqual(self._install_marker().read_text(), before)
+
+    def test_elevated_launch_failure_removes_own_runtime(self):
+        import ctypes
+        import subprocess as sp
+        import sys
+
+        svc = self._service_with_status()
+        other = self._seed_other_runtime()
+        # Force the elevated path: install dir path must contain "program files".
+        pf_install = self.tmp / "Program Files" / "MarwanaOS"
+        pf_install.mkdir(parents=True)
+        for item in self.install_dir.iterdir():
+            target = pf_install / item.name
+            if item.is_dir():
+                import shutil as _sh
+
+                _sh.copytree(item, target)
+            else:
+                import shutil as _sh
+
+                _sh.copy2(item, target)
+        exe_patch = mock.patch.object(
+            sys, "executable", str(pf_install / "MarwanaOS.exe")
+        )
+        exe_patch.start()
+        self.addCleanup(exe_patch.stop)
+        with mock.patch.object(
+            ctypes.windll.shell32, "ShellExecuteW", return_value=1
+        ), mock.patch.object(sp, "Popen") as popen_mock:
+            result = svc.install_update()
+        self.assertFalse(result)
+        popen_mock.assert_not_called()
+        remaining = (
+            [p.name for p in self.runtime_root.iterdir()]
+            if self.runtime_root.exists()
+            else []
+        )
+        self.assertEqual(remaining, ["run-older-999"])
+        self.assertTrue((other / "keep.txt").is_file())
+
+    def test_cleanup_failure_preserves_launch_error(self):
+        import subprocess as sp
+
+        svc = self._service_with_status()
+        self._seed_other_runtime()
+        with mock.patch.object(
+            sp, "Popen", side_effect=OSError("spawn failed")
+        ), mock.patch.object(
+            auto_update.shutil, "rmtree", side_effect=OSError("rmtree denied")
+        ):
+            result = svc.install_update()
+        # Original launch failure still surfaces as False; cleanup error
+        # must not escape or mask it.  The runtime may remain (rename-back).
+        self.assertFalse(result)
+
+    def test_successful_launch_keeps_runtime(self):
+        import subprocess as sp
+
+        svc = self._service_with_status()
+
+        class FakePopen:
+            def __init__(self, cmd, cwd=None, **kw):
+                pass
+
+        with mock.patch.object(sp, "Popen", FakePopen):
+            result = svc.install_update()
+        self.assertTrue(result)
+        runtimes = (
+            [p for p in self.runtime_root.iterdir() if p.is_dir()]
+            if self.runtime_root.exists()
+            else []
+        )
+        self.assertEqual(len(runtimes), 1)
 
 
 if __name__ == "__main__":
