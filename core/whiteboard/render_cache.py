@@ -6,9 +6,6 @@ Guarantees clean invalidation upon object modification, zoom, pan, or page trans
 """
 from __future__ import annotations
 
-import math
-from typing import Any
-
 
 class RenderCache:
     """Multi-tiered cache for rendering computations."""
@@ -17,22 +14,12 @@ class RenderCache:
         self.max_items = max_items
         # Text metrics cache: (text, font_family, font_size, font_weight) -> (width, height)
         self._text_metrics: dict[tuple[str, str, int, str], tuple[float, float]] = {}
-        # Formula cache: (latex, display_mode, font_size) -> dict layout representation
-        self._formula_cache: dict[tuple[str, bool, int], dict[str, Any]] = {}
         # Object screen points cache: (object_id, version, zoom_round, ox_round, oy_round) -> list[float]
         self._object_screen_coords: dict[tuple[str, int, float, float, float], list[float]] = {}
-        # Grid line cache: (bg_type, size, subs, rx1, ry1, rx2, ry2, zoom) -> list of line segments
-        self._grid_cache: dict[tuple[Any, ...], list[tuple[float, float, float, float, str, float]]] = {}
 
         # Cache metrics
         self.hits: int = 0
         self.misses: int = 0
-
-    @property
-    def hit_ratio(self) -> float:
-        """Calculate cache hit ratio between 0.0 and 1.0."""
-        total = self.hits + self.misses
-        return (self.hits / total) if total > 0 else 0.0
 
     # -------------------------------------------------------------------------
     # Text Metrics Caching
@@ -56,28 +43,6 @@ class RenderCache:
             self._text_metrics.pop(next(iter(self._text_metrics)))
         key = (text, font_family, font_size, font_weight)
         self._text_metrics[key] = (float(width), float(height))
-
-    # -------------------------------------------------------------------------
-    # Math Formula Layout Caching
-    # -------------------------------------------------------------------------
-
-    def get_formula_layout(
-        self, raw_latex: str, display_mode: bool, font_size: int
-    ) -> dict[str, Any] | None:
-        key = (raw_latex, display_mode, font_size)
-        if key in self._formula_cache:
-            self.hits += 1
-            return self._formula_cache[key]
-        self.misses += 1
-        return None
-
-    def store_formula_layout(
-        self, raw_latex: str, display_mode: bool, font_size: int, layout: dict[str, Any]
-    ) -> None:
-        if len(self._formula_cache) >= self.max_items:
-            self._formula_cache.pop(next(iter(self._formula_cache)))
-        key = (raw_latex, display_mode, font_size)
-        self._formula_cache[key] = layout
 
     # -------------------------------------------------------------------------
     # Object Transformed Coordinates Caching
@@ -114,24 +79,6 @@ class RenderCache:
         self._object_screen_coords[key] = coords
 
     # -------------------------------------------------------------------------
-    # Background Grid Caching
-    # -------------------------------------------------------------------------
-
-    def get_grid_lines(self, cache_key: tuple[Any, ...]) -> list[tuple[float, float, float, float, str, float]] | None:
-        if cache_key in self._grid_cache:
-            self.hits += 1
-            return self._grid_cache[cache_key]
-        self.misses += 1
-        return None
-
-    def store_grid_lines(
-        self, cache_key: tuple[Any, ...], lines: list[tuple[float, float, float, float, str, float]]
-    ) -> None:
-        if len(self._grid_cache) >= 50:
-            self._grid_cache.pop(next(iter(self._grid_cache)))
-        self._grid_cache[cache_key] = lines
-
-    # -------------------------------------------------------------------------
     # Invalidation API
     # -------------------------------------------------------------------------
 
@@ -144,18 +91,10 @@ class RenderCache:
     def invalidate_viewport(self) -> None:
         """Purge viewport-dependent coordinate caches upon pan or zoom."""
         self._object_screen_coords.clear()
-        self._grid_cache.clear()
-
-    def invalidate_page(self) -> None:
-        """Purge all document and viewport caches upon switching pages."""
-        self._object_screen_coords.clear()
-        self._grid_cache.clear()
 
     def clear(self) -> None:
         """Full cache wipe."""
         self._text_metrics.clear()
-        self._formula_cache.clear()
         self._object_screen_coords.clear()
-        self._grid_cache.clear()
         self.hits = 0
         self.misses = 0

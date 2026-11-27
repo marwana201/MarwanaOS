@@ -134,17 +134,6 @@ class MockCanvas:
             return list(self._items[item_id].coords)
         return []
 
-    def itemconfig(self, tag_or_id: str | int, **kwargs: Any) -> None:
-        item_id = tag_or_id if isinstance(tag_or_id, int) else None
-        items_to_update = [self._items[item_id]] if item_id and item_id in self._items else [
-            itm for itm in self._items.values() if str(tag_or_id) in itm.tags
-        ]
-        for itm in items_to_update:
-            itm.kwargs.update(kwargs)
-
-    def tag_raise(self, tag_or_id: str | int, above_this: str | int | None = None) -> None:
-        pass
-
     def tag_lower(self, tag_or_id: str | int, below_this: str | int | None = None) -> None:
         pass
 
@@ -205,11 +194,6 @@ class CanvasRenderer:
         self._rendered_objects: dict[str, list[int]] = {}
         # Object property fingerprint: object_id -> int hash
         self._object_fingerprints: dict[str, int] = {}
-
-    def set_dark_mode(self, is_dark: bool) -> None:
-        """Toggle dark/light theme."""
-        self.is_dark_mode = is_dark
-        self.bg_renderer.is_dark_mode = is_dark
 
     # -------------------------------------------------------------------------
     # Full Page Render (Retained Mode)

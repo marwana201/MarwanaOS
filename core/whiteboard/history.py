@@ -342,14 +342,6 @@ class WhiteboardHistory:
         return len(self.redo_stack) > 0
 
     @property
-    def undo_description(self) -> str | None:
-        return self.undo_stack[-1].description if self.undo_stack else None
-
-    @property
-    def redo_description(self) -> str | None:
-        return self.redo_stack[-1].description if self.redo_stack else None
-
-    @property
     def step_count(self) -> int:
         """Monotonic counter of executed history steps (read-only, for change detection)."""
         return self._step_counter
