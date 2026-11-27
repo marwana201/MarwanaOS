@@ -32,6 +32,7 @@ from updater.orchestrator import (
     EngineResult,
     UpdateEngine,
     UpdateEngineError,
+    _retry_fs,
     _terminate_process,
     _wait_for_pid_exit,
 )
@@ -545,6 +546,71 @@ class UpdateEngineTests(unittest.TestCase):
         )
         backups = [b for b in self.backups.iterdir() if b.is_dir()]
         self.assertTrue(backups, "backup must be preserved")
+
+    def test_rollback_retries_transient_file_lock(self):
+        """A transient PermissionError during rollback file ops (observed
+        live as WinError 5 right after child termination) must be retried,
+        not treated as fatal."""
+        launch, _procs = self._stuck_launch_with_proc()
+        real_rmtree = shutil.rmtree
+        state = {"failed_once": False}
+
+        def flaky_rmtree(path, *args, **kwargs):
+            if (not state["failed_once"]
+                    and Path(path) == self.install):
+                state["failed_once"] = True
+                raise PermissionError(13, "locked by another process", str(path))
+            return real_rmtree(path, *args, **kwargs)
+
+        sha = make_release_zip(self.pkg, "1.0.0-beta.2")
+        manifest = self._signed_manifest("1.0.0-beta.2", sha)
+        engine = self._engine(launch_fn=launch, startup_timeout=0.1)
+        with mock.patch("shutil.rmtree", side_effect=flaky_rmtree):
+            result = engine.run(manifest, str(self.pkg), sha, "1.0.0-beta.1")
+        self.assertFalse(result.success)
+        self.assertIn("Attempting rollback", result.message)
+        self.assertNotIn("Rollback also failed", result.message)
+        # Old version fully restored despite the transient lock.
+        self.assertEqual(
+            json.loads((self.install / "_internal" / "version.json").read_text())["version"],
+            "1.0.0-beta.1",
+        )
+
+
+class RetryFsTests(unittest.TestCase):
+    def test_retries_transient_permission_error(self):
+        calls = {"n": 0}
+
+        def op():
+            calls["n"] += 1
+            if calls["n"] < 3:
+                raise PermissionError(13, "denied")
+            return "ok"
+
+        self.assertEqual(_retry_fs(op, attempts=5, delay=0.01), "ok")
+        self.assertEqual(calls["n"], 3)
+
+    def test_non_transient_error_raises_immediately(self):
+        calls = {"n": 0}
+
+        def op():
+            calls["n"] += 1
+            raise FileNotFoundError("gone")
+
+        with self.assertRaises(FileNotFoundError):
+            _retry_fs(op, attempts=5, delay=0.01)
+        self.assertEqual(calls["n"], 1)
+
+    def test_gives_up_after_attempts(self):
+        calls = {"n": 0}
+
+        def op():
+            calls["n"] += 1
+            raise PermissionError(13, "denied")
+
+        with self.assertRaises(PermissionError):
+            _retry_fs(op, attempts=3, delay=0.01)
+        self.assertEqual(calls["n"], 3)
 
 
 class ChildTerminationTests(unittest.TestCase):

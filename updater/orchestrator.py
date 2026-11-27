@@ -194,6 +194,33 @@ def _terminate_process(process, grace: float = 5.0) -> bool:
         return False
 
 
+def _is_transient_fs_error(error: OSError) -> bool:
+    """True for lock-type errors that typically clear once a killed
+    process's handles are fully released (WinError 5/32/33 all surface
+    as PermissionError on Windows)."""
+    return isinstance(error, PermissionError)
+
+
+def _retry_fs(operation, attempts: int = 30, delay: float = 0.5):
+    """Run ``operation`` retrying transient filesystem locks.
+
+    A terminated child can leave briefly-held handles (AV scan, handle
+    teardown); observed live as WinError 5 on the immediate post-kill
+    rename.  Bounded retry gives the OS time to release them.  Non-
+    transient errors propagate immediately.
+    """
+    last_error = None
+    for _ in range(attempts):
+        try:
+            return operation()
+        except OSError as error:
+            if not _is_transient_fs_error(error):
+                raise
+            last_error = error
+            time.sleep(delay)
+    raise last_error
+
+
 def _launch_app(executable: Path) -> subprocess.Popen | None:
     try:
         return subprocess.Popen([str(executable)], cwd=str(executable.parent))
@@ -430,13 +457,13 @@ class UpdateEngine:
         message = f"Update failed: {error}. Attempting rollback."
         try:
             if previous_dir and previous_dir.exists() and not self.install_dir.exists():
-                previous_dir.rename(self.install_dir)
+                _retry_fs(lambda: previous_dir.rename(self.install_dir))
             elif backup and backup.exists():
                 if self.install_dir.exists():
-                    shutil.rmtree(self.install_dir, ignore_errors=True)
-                restore_backup(backup, self.install_dir)
+                    _retry_fs(lambda: shutil.rmtree(self.install_dir))
+                _retry_fs(lambda: restore_backup(backup, self.install_dir))
                 if previous_dir and previous_dir.exists():
-                    shutil.rmtree(previous_dir, ignore_errors=True)
+                    _retry_fs(lambda: shutil.rmtree(previous_dir))
             # Relaunch only when the parent actually exited or a swap was
             # attempted; otherwise the app is still running normally.
             if relaunch and self.app_exe.is_file():
