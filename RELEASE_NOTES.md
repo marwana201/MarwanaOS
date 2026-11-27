@@ -1,4 +1,4 @@
-# MarwanaOS 1.0.0-beta.2.1 Release Notes
+# MarwanaOS 1.0.0-beta.3 Release Notes
 
 **Release Date:** November 2026
 **Platform:** Windows x64 (portable, no installation required)
@@ -8,14 +8,36 @@
 
 ## About This Release
 
-Patch release on top of `1.0.0-beta.2` — same feature set, plus in-app
-release notes.
+Reliability release focused on the in-app updater. The update pipeline now
+proves a successful startup before declaring an update complete, safely
+terminates a failed new build, and retries transient file locks during
+rollback — fixes proven in live end-to-end testing.
 
-## What's New in beta.2.1
+## What's New in beta.3
 
-- **Release notes in Settings** — Settings → Updates now has a
-  "Release notes" button that opens the full notes for the installed
-  version directly inside MarwanaOS.
+### Updater hardening
+- **Boot-marker startup verification** — the updater now waits up to
+  120 seconds for the new build to prove it reached a working desktop,
+  validating process id, version and timestamp. An app that merely stays
+  alive (for example on an error dialog) can no longer pass as a
+  successful update.
+- **Automatic rollback of failed startups** — when startup verification
+  fails, only the process the updater itself launched is terminated
+  (bounded terminate → kill → verify) and the previous version is
+  restored from backup.
+- **Transient file-lock retries** — rollback and restore now tolerate
+  brief Windows file locks left behind by a just-terminated process,
+  instead of failing mid-restore.
+- **Correct architecture selection on ARM64 PCs** — the updater reads
+  the executable's PE header, so x64 builds update correctly on ARM64
+  laptops running under emulation.
+- **Fail-safe process detection** — the old app's exit is confirmed via
+  a system process snapshot, never assumed.
+
+> Note: the *first* upgrade onto beta.3 is still performed by the
+> previous updater version, which uses a simpler "still running"
+> startup check. All updates **from beta.3 onward** use the hardened
+> updater shipped inside this release.
 
 ## Highlights (from beta.2, unchanged)
 
@@ -53,11 +75,13 @@ release notes.
 - Terminal is now a real command runner; Notes has debounced autosave,
   delete and favorites; Calendar supports edit/delete.
 - Atomic writes for settings, display guard and game saves.
+- In-app release notes viewer in Settings → Updates.
 
 ## System Requirements
 
 - Windows 10 (64-bit, version 1903+) or Windows 11 (64-bit)
-- x64 processor (Intel or AMD)
+- x64 processor (Intel or AMD); on Windows on ARM the x64 build runs
+  under emulation
 - 4 GB RAM
 - 300 MB disk space
 
@@ -74,6 +98,8 @@ release notes.
 - AI-powered features require a local [Ollama](https://ollama.com)
   installation and are entirely optional.
 - Owner broadcasts require internet access and propagate within ~5 minutes.
+- The x64 build runs under emulation on Windows on ARM devices; a
+  native ARM64 build is not included in this release.
 
 ## Reporting Bugs
 

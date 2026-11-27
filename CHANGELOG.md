@@ -6,6 +6,35 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [1.0.0-beta.3] — 2026-11-27
+
+### Updater Reliability Release
+
+- **Boot-marker startup verification** — after an update the new build
+  must prove it reached a working desktop: it writes a signed boot marker
+  (pid + version + timestamp) only after the main window is mapped. The
+  updater waits up to 120 seconds and validates pid, version and
+  timestamp; stale or recycled markers are rejected.
+- **Fail-safe process detection** — parent-process exit is confirmed via
+  a Toolhelp32 snapshot fallback, never assumed from a failed
+  `OpenProcess`.
+- **PE architecture detection** — the updater reads the executable's PE
+  header, so x64 builds are correctly selected on ARM64 hosts running
+  under emulation instead of failing with "no arm64 asset".
+- **Child process termination before rollback** — if the newly launched
+  app fails startup verification, the updater now terminates only the
+  process object it launched (bounded `terminate()` → `kill()` →
+  re-verify) before touching files, fixing locked-file rollback failures.
+- **Transient filesystem-lock retries** — rollback and restore operations
+  retry Windows sharing/access violations (WinError 5/32/33) with bounded
+  backoff, strictly clean partial restores, and always preserve the
+  backup and `.failed` quarantine.
+- **Honest rollback reporting** — when the launched process cannot be
+  confirmed terminated, rollback is skipped instead of risking a
+  half-deleted installation.
+
+---
+
 ## [1.0.0-beta.2.1] — 2026-11-25
 
 ### Patch Release
