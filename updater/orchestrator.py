@@ -146,6 +146,81 @@ def _wait_for_pid_exit(pid: int, timeout: float = 60.0, poll: float = 0.25) -> b
         return False
 
 
+def _terminate_process(process, grace: float = 5.0) -> bool:
+    """Terminate the child process object we launched; True once confirmed dead.
+
+    Order: ``terminate()`` with a bounded wait, then ``kill()`` fallback,
+    then re-verify via ``poll()``.  Never touches any other process —
+    callers must pass only the Popen-like object returned by ``_launch``.
+    Returns False when the process cannot be confirmed exited, so the
+    caller can refuse a file-destructive rollback.
+    """
+    if process is None:
+        return True
+    poll = getattr(process, "poll", None)
+    try:
+        if poll is not None and poll() is not None:
+            return True  # already exited
+    except Exception:
+        return False  # cannot determine state -> unsafe
+
+    def _wait_exit() -> bool:
+        wait = getattr(process, "wait", None)
+        if wait is not None:
+            try:
+                wait(timeout=grace)
+                return True
+            except Exception:
+                pass
+        time.sleep(min(grace, 1.0))
+        try:
+            return poll() is not None
+        except Exception:
+            return False
+
+    for method in ("terminate", "kill"):
+        fn = getattr(process, method, None)
+        if fn is None:
+            continue
+        try:
+            fn()
+        except Exception:
+            continue
+        if _wait_exit():
+            return True
+    try:
+        return poll() is not None
+    except Exception:
+        return False
+
+
+def _is_transient_fs_error(error: OSError) -> bool:
+    """True for lock-type errors that typically clear once a killed
+    process's handles are fully released (WinError 5/32/33 all surface
+    as PermissionError on Windows)."""
+    return isinstance(error, PermissionError)
+
+
+def _retry_fs(operation, attempts: int = 30, delay: float = 0.5):
+    """Run ``operation`` retrying transient filesystem locks.
+
+    A terminated child can leave briefly-held handles (AV scan, handle
+    teardown); observed live as WinError 5 on the immediate post-kill
+    rename.  Bounded retry gives the OS time to release them.  Non-
+    transient errors propagate immediately.
+    """
+    last_error = None
+    for _ in range(attempts):
+        try:
+            return operation()
+        except OSError as error:
+            if not _is_transient_fs_error(error):
+                raise
+            last_error = error
+            time.sleep(delay)
+    raise last_error
+
+
 def _launch_app(executable: Path) -> subprocess.Popen | None:
     try:
         return subprocess.Popen([str(executable)], cwd=str(executable.parent))
@@ -207,6 +282,7 @@ class UpdateEngine:
         backup: Path | None = None
         previous_dir: Path | None = None
         parent_waited = False
+        launched_process = None
 
         try:
             # 1. Download (HTTPS enforced inside DownloadManager).
@@ -268,6 +344,7 @@ class UpdateEngine:
             except OSError:
                 pass
             process = self._launch(self.app_exe)
+            launched_process = process
             if process is None:
                 raise UpdateEngineError("MarwanaOS could not be launched after update.")
             child_pid = getattr(process, "pid", None)
@@ -289,6 +366,17 @@ class UpdateEngine:
             )
 
         except Exception as error:
+            # A still-running child holds file locks that would break the
+            # rollback's rmtree/rename (observed live: WinError 32).  Only
+            # ever terminate the process object THIS engine launched.
+            if launched_process is not None and not _terminate_process(launched_process):
+                backup_msg = f" Backup preserved at {backup}." if backup else ""
+                return EngineResult(
+                    False,
+                    f"Update failed: {error}. The launched MarwanaOS process "
+                    f"could not be terminated; rollback skipped to avoid "
+                    f"corrupting the installation.{backup_msg}",
+                )
             return self._rollback(error, backup, previous_dir, package, staged,
                                   relaunch=parent_waited or previous_dir is not None)
 
@@ -369,13 +457,13 @@ class UpdateEngine:
         message = f"Update failed: {error}. Attempting rollback."
         try:
             if previous_dir and previous_dir.exists() and not self.install_dir.exists():
-                previous_dir.rename(self.install_dir)
+                _retry_fs(lambda: previous_dir.rename(self.install_dir))
             elif backup and backup.exists():
                 if self.install_dir.exists():
-                    shutil.rmtree(self.install_dir, ignore_errors=True)
-                restore_backup(backup, self.install_dir)
+                    _retry_fs(lambda: shutil.rmtree(self.install_dir))
+                _retry_fs(lambda: restore_backup(backup, self.install_dir))
                 if previous_dir and previous_dir.exists():
-                    shutil.rmtree(previous_dir, ignore_errors=True)
+                    _retry_fs(lambda: shutil.rmtree(previous_dir))
             # Relaunch only when the parent actually exited or a swap was
             # attempted; otherwise the app is still running normally.
             if relaunch and self.app_exe.is_file():

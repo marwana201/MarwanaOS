@@ -10,6 +10,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -31,6 +32,8 @@ from updater.orchestrator import (
     EngineResult,
     UpdateEngine,
     UpdateEngineError,
+    _retry_fs,
+    _terminate_process,
     _wait_for_pid_exit,
 )
 from updater.package import PackageError, extract_package, validate_archive
@@ -69,11 +72,31 @@ def make_install(root: Path, version: str = "1.0.0-beta.1") -> Path:
 
 
 class FakeProcess:
-    def __init__(self, exit_code=None, pid=43210):
+    def __init__(self, exit_code=None, pid=43210,
+                 ignore_terminate=False, ignore_kill=False):
         self._exit_code = exit_code
         self.pid = pid
+        self.ignore_terminate = ignore_terminate
+        self.ignore_kill = ignore_kill
+        self.terminate_calls = 0
+        self.kill_calls = 0
 
     def poll(self):
+        return self._exit_code
+
+    def terminate(self):
+        self.terminate_calls += 1
+        if not self.ignore_terminate and self._exit_code is None:
+            self._exit_code = -15
+
+    def kill(self):
+        self.kill_calls += 1
+        if not self.ignore_kill and self._exit_code is None:
+            self._exit_code = -9
+
+    def wait(self, timeout=None):
+        if self._exit_code is None:
+            raise subprocess.TimeoutExpired(cmd="fake", timeout=timeout)
         return self._exit_code
 
 
@@ -451,6 +474,164 @@ class UpdateEngineTests(unittest.TestCase):
         self.assertIn("rollback", result.message.lower())
         backups = [b for b in self.backups.iterdir() if b.is_dir()]
         self.assertTrue(backups, "backup must be preserved when rollback fails")
+
+    # --------------------------------------------------------------
+    # Child termination before rollback (Fase 3H.1R)
+    # --------------------------------------------------------------
+    def _stuck_launch_with_proc(self, **proc_kwargs):
+        procs = []
+
+        def _launch(exe):
+            self.launches.append(exe)
+            proc = FakeProcess(exit_code=None, pid=55555, **proc_kwargs)
+            procs.append(proc)
+            return proc
+
+        return _launch, procs
+
+    def test_alive_child_terminated_before_rollback(self):
+        """A still-running child must be terminated so rollback can delete
+        locked files — terminate() once, no kill needed."""
+        launch, procs = self._stuck_launch_with_proc()
+        result = self._expect_startup_rollback(launch)
+        child = procs[0]  # first launch = the new app; second = rollback relaunch
+        self.assertEqual(child.terminate_calls, 1)
+        self.assertEqual(child.kill_calls, 0)
+        # Rollback actually ran: old version restored + old app relaunched.
+        self.assertEqual(len(self.launches), 2)
+        self.assertEqual(len(procs), 2)
+        self.assertEqual(procs[1].terminate_calls, 0,
+                         "rollback relaunch must never be terminated")
+
+    def test_terminate_timeout_falls_back_to_kill(self):
+        launch, procs = self._stuck_launch_with_proc(ignore_terminate=True)
+        self._expect_startup_rollback(launch)
+        self.assertEqual(procs[0].terminate_calls, 1)
+        self.assertEqual(procs[0].kill_calls, 1)
+        self.assertEqual(procs[1].terminate_calls, 0)
+        self.assertEqual(procs[1].kill_calls, 0)
+
+    def test_already_exited_child_not_terminated(self):
+        procs = []
+
+        def _launch(exe):
+            self.launches.append(exe)
+            proc = FakeProcess(exit_code=1, pid=55555)
+            procs.append(proc)
+            return proc
+
+        sha = make_release_zip(self.pkg, "1.0.0-beta.2")
+        manifest = self._signed_manifest("1.0.0-beta.2", sha)
+        engine = self._engine(launch_fn=_launch, startup_timeout=0.1)
+        engine.run(manifest, str(self.pkg), sha, "1.0.0-beta.1")
+        self.assertEqual(procs[0].terminate_calls, 0)
+        self.assertEqual(procs[0].kill_calls, 0)
+
+    def test_unterminable_child_skips_rollback_and_keeps_backup(self):
+        """If the child cannot be confirmed dead, rollback must NOT delete
+        possibly-locked files; backup is preserved for manual recovery."""
+        launch, _holder = self._stuck_launch_with_proc(
+            ignore_terminate=True, ignore_kill=True)
+        sha = make_release_zip(self.pkg, "1.0.0-beta.2")
+        manifest = self._signed_manifest("1.0.0-beta.2", sha)
+        engine = self._engine(launch_fn=launch, startup_timeout=0.1)
+        result = engine.run(manifest, str(self.pkg), sha, "1.0.0-beta.1")
+        self.assertFalse(result.success)
+        self.assertIn("could not be terminated", result.message)
+        self.assertIn("rollback skipped", result.message)
+        # Install files left untouched (new version still in place, readable).
+        self.assertEqual(
+            json.loads((self.install / "_internal" / "version.json").read_text())["version"],
+            "1.0.0-beta.2",
+        )
+        backups = [b for b in self.backups.iterdir() if b.is_dir()]
+        self.assertTrue(backups, "backup must be preserved")
+
+    def test_rollback_retries_transient_file_lock(self):
+        """A transient PermissionError during rollback file ops (observed
+        live as WinError 5 right after child termination) must be retried,
+        not treated as fatal."""
+        launch, _procs = self._stuck_launch_with_proc()
+        real_rmtree = shutil.rmtree
+        state = {"failed_once": False}
+
+        def flaky_rmtree(path, *args, **kwargs):
+            if (not state["failed_once"]
+                    and Path(path) == self.install):
+                state["failed_once"] = True
+                raise PermissionError(13, "locked by another process", str(path))
+            return real_rmtree(path, *args, **kwargs)
+
+        sha = make_release_zip(self.pkg, "1.0.0-beta.2")
+        manifest = self._signed_manifest("1.0.0-beta.2", sha)
+        engine = self._engine(launch_fn=launch, startup_timeout=0.1)
+        with mock.patch("shutil.rmtree", side_effect=flaky_rmtree):
+            result = engine.run(manifest, str(self.pkg), sha, "1.0.0-beta.1")
+        self.assertFalse(result.success)
+        self.assertIn("Attempting rollback", result.message)
+        self.assertNotIn("Rollback also failed", result.message)
+        # Old version fully restored despite the transient lock.
+        self.assertEqual(
+            json.loads((self.install / "_internal" / "version.json").read_text())["version"],
+            "1.0.0-beta.1",
+        )
+
+
+class RetryFsTests(unittest.TestCase):
+    def test_retries_transient_permission_error(self):
+        calls = {"n": 0}
+
+        def op():
+            calls["n"] += 1
+            if calls["n"] < 3:
+                raise PermissionError(13, "denied")
+            return "ok"
+
+        self.assertEqual(_retry_fs(op, attempts=5, delay=0.01), "ok")
+        self.assertEqual(calls["n"], 3)
+
+    def test_non_transient_error_raises_immediately(self):
+        calls = {"n": 0}
+
+        def op():
+            calls["n"] += 1
+            raise FileNotFoundError("gone")
+
+        with self.assertRaises(FileNotFoundError):
+            _retry_fs(op, attempts=5, delay=0.01)
+        self.assertEqual(calls["n"], 1)
+
+    def test_gives_up_after_attempts(self):
+        calls = {"n": 0}
+
+        def op():
+            calls["n"] += 1
+            raise PermissionError(13, "denied")
+
+        with self.assertRaises(PermissionError):
+            _retry_fs(op, attempts=3, delay=0.01)
+        self.assertEqual(calls["n"], 3)
+
+
+class ChildTerminationTests(unittest.TestCase):
+    """Real Windows process termination — not mocked."""
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows-only")
+    def test_terminates_real_child_process(self):
+        proc = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(60)"])
+        try:
+            self.assertTrue(_terminate_process(proc, grace=5.0))
+            self.assertIsNotNone(proc.poll())
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows-only")
+    def test_already_exited_process_returns_true(self):
+        proc = subprocess.Popen([sys.executable, "-c", "pass"])
+        proc.wait(timeout=10)
+        self.assertTrue(_terminate_process(proc, grace=1.0))
 
 
 class UpdaterAppArgTests(unittest.TestCase):
