@@ -6,7 +6,11 @@ SHA-256 integrity confirmation, and desktop notification dispatch.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
+import os
+import shutil
 import threading
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -31,6 +35,76 @@ from updater.update_checker import UpdateChecker, UpdateResult
 logger = get_logger("AutoUpdateService")
 
 DEFAULT_MANIFEST_URL = "https://raw.githubusercontent.com/marwana20/MarwanaOS/main/updater_manifest.json"
+
+UPDATER_RUNTIME_ENV = "MARWANAOS_UPDATER_RUNTIME_DIR"
+UPDATER_RUNTIME_MAX_AGE_SECONDS = 300.0
+
+
+def _updater_runtime_root() -> Path:
+    """Root for staged updater runtimes (outside the installation)."""
+    override = os.environ.get(UPDATER_RUNTIME_ENV)
+    if override:
+        return Path(override)
+    local = os.environ.get("LOCALAPPDATA")
+    base = Path(local) if local else Path.home() / "AppData" / "Local"
+    return base / "MarwanaOS" / "updater-runtime"
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _dir_signature(root: Path) -> tuple[int, int]:
+    """(file count, total bytes) signature used to validate a copied tree."""
+    count = 0
+    total = 0
+    for dirpath, _dirnames, filenames in os.walk(root):
+        for name in filenames:
+            try:
+                total += (Path(dirpath) / name).stat().st_size
+                count += 1
+            except OSError:
+                continue
+    return count, total
+
+
+def cleanup_updater_runtimes() -> None:
+    """Remove stale staged updater runtimes. Never raises; never touches
+    directories that may belong to a running updater."""
+    try:
+        root = _updater_runtime_root()
+        if not root.is_dir():
+            return
+        cutoff = time.time() - UPDATER_RUNTIME_MAX_AGE_SECONDS
+        for child in root.iterdir():
+            if not child.is_dir():
+                continue
+            try:
+                if child.stat().st_mtime > cutoff:
+                    continue
+            except OSError:
+                continue
+            # Rename probe: a directory pinned by a running updater process
+            # (image/DLL handles or a process CWD inside it) cannot be
+            # renamed on Windows. Doubt means keep.
+            probe = child.with_name(child.name + ".probe")
+            try:
+                child.rename(probe)
+            except OSError:
+                continue
+            try:
+                shutil.rmtree(probe)
+            except OSError:
+                try:
+                    probe.rename(child)
+                except OSError:
+                    pass
+    except Exception as err:  # cleanup must never block app startup
+        logger.debug("Updater runtime cleanup skipped: %s", err)
 
 
 @dataclass
@@ -63,6 +137,7 @@ class AutoUpdateService:
         self._lock = threading.RLock()
         self._is_checking = False
         self._last_status: UpdateCheckStatus | None = None
+        cleanup_updater_runtimes()
 
     def get_last_status(self) -> UpdateCheckStatus | None:
         with self._lock:
@@ -275,7 +350,14 @@ class AutoUpdateService:
 
         try:
             if updater_exe.is_file():
-                self._launch_elevated_if_needed(updater_exe, args, install_dir)
+                staged_exe = self._stage_updater_runtime(updater_exe, app_dir)
+                if staged_exe is None:
+                    logger.error(
+                        "Update hand-off aborted: external updater runtime "
+                        "could not be staged; installation left untouched."
+                    )
+                    return False
+                self._launch_elevated_if_needed(staged_exe, args, install_dir)
             else:
                 # Source-tree fallback for development.
                 subprocess.Popen(
@@ -287,6 +369,45 @@ class AutoUpdateService:
         except Exception as err:
             logger.error("Could not launch updater process: %s", err, exc_info=True)
             return False
+
+    @staticmethod
+    def _stage_updater_runtime(updater_exe: Path, app_dir: Path) -> Path | None:
+        """Copy the updater exe plus its full ``_internal`` tree into a fresh
+        directory outside the installation.
+
+        The updater must never run from inside the directory it replaces:
+        its own image and loaded ``_internal`` binaries pin files there and
+        Windows then denies the install-directory rename.  Real file copies
+        only — junctions, symlinks and hardlinks would keep the pins inside
+        the installation.  Returns the staged exe path, or None on any
+        staging/validation failure (partial runtimes are removed)."""
+        runtime_dir = (
+            _updater_runtime_root()
+            / f"run-{int(time.time())}-{os.getpid()}"
+        )
+        try:
+            runtime_dir.mkdir(parents=True, exist_ok=False)
+            staged_exe = runtime_dir / updater_exe.name
+            shutil.copy2(updater_exe, staged_exe)
+
+            internal_src = app_dir / "_internal"
+            if not internal_src.is_dir():
+                raise OSError(f"Missing updater runtime payload: {internal_src}")
+            shutil.copytree(internal_src, runtime_dir / "_internal")
+
+            src_size = updater_exe.stat().st_size
+            dst_size = staged_exe.stat().st_size
+            if src_size <= 0 or dst_size != src_size:
+                raise OSError("Staged updater exe size mismatch.")
+            if _sha256_file(staged_exe) != _sha256_file(updater_exe):
+                raise OSError("Staged updater exe hash mismatch.")
+            if _dir_signature(internal_src) != _dir_signature(runtime_dir / "_internal"):
+                raise OSError("Staged _internal signature mismatch.")
+            return staged_exe
+        except Exception as err:
+            logger.error("Updater runtime staging failed: %s", err)
+            shutil.rmtree(runtime_dir, ignore_errors=True)
+            return None
 
     @staticmethod
     def _launch_elevated_if_needed(updater_exe: Path, args: list, install_dir: Path) -> None:
