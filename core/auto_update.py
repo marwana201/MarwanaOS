@@ -64,10 +64,6 @@ class AutoUpdateService:
         self._is_checking = False
         self._last_status: UpdateCheckStatus | None = None
 
-    def is_checking(self) -> bool:
-        with self._lock:
-            return self._is_checking
-
     def get_last_status(self) -> UpdateCheckStatus | None:
         with self._lock:
             return self._last_status
