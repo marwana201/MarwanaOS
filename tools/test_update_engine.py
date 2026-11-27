@@ -36,6 +36,7 @@ from updater.orchestrator import (
     _terminate_process,
     _wait_for_pid_exit,
 )
+from updater.rollback import RollbackError, create_backup, restore_backup
 from updater.package import PackageError, extract_package, validate_archive
 
 
@@ -611,6 +612,200 @@ class RetryFsTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             _retry_fs(op, attempts=3, delay=0.01)
         self.assertEqual(calls["n"], 3)
+
+
+class RestoreBackupRetryTests(unittest.TestCase):
+    """Per-operation transient-lock retries inside restore_backup (3H.5R-B)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.install = self.root / "install"
+        self.backups = self.root / "backups"
+        self.install.mkdir()
+        (self.install / "app.txt").write_text("old")
+        self.backup = create_backup(self.install, self.backups)
+        (self.install / "app.txt").write_text("damaged")
+        self.failed = self.root / "install.failed"
+
+    def test_copytree_two_transient_errors_then_success(self):
+        real_copy = shutil.copytree
+        calls = []
+
+        def flaky_copy(src, dst, *args, **kwargs):
+            calls.append((dst, Path(dst).exists()))
+            if len(calls) <= 2:
+                Path(dst).mkdir(parents=True, exist_ok=True)
+                (Path(dst) / "partial.txt").write_text("partial")
+                raise PermissionError(13, "locked by another process")
+            return real_copy(src, dst, *args, **kwargs)
+
+        with mock.patch("shutil.copytree", side_effect=flaky_copy):
+            restore_backup(self.backup, self.install)
+
+        self.assertEqual(len(calls), 3)
+        # Partial install was removed before every retry: dst absent at
+        # call time for attempts 2 and 3.
+        self.assertFalse(calls[1][1])
+        self.assertFalse(calls[2][1])
+        self.assertEqual((self.install / "app.txt").read_text(), "old")
+        # Quarantined old install (.failed) was never deleted by retries.
+        self.assertEqual((self.failed / "app.txt").read_text(), "damaged")
+        # Backup untouched.
+        self.assertEqual((self.backup / "app.txt").read_text(), "old")
+
+    def test_copytree_permanent_lock_exhausts_and_restores_quarantine(self):
+        def always_locked(src, dst, *args, **kwargs):
+            Path(dst).mkdir(parents=True, exist_ok=True)
+            (Path(dst) / "partial.txt").write_text("partial")
+            raise PermissionError(13, "locked by another process")
+
+        with mock.patch("shutil.copytree", side_effect=always_locked), \
+                mock.patch("updater.rollback.time.sleep"):
+            with self.assertRaises(RollbackError) as ctx:
+                restore_backup(self.backup, self.install)
+
+        self.assertIn("after 30 attempts", str(ctx.exception))
+        self.assertIsInstance(ctx.exception.__cause__, PermissionError)
+        # Quarantine restore ran: old install is back in place.
+        self.assertEqual((self.install / "app.txt").read_text(), "damaged")
+        # .failed consumed by the restore-back; backup still intact.
+        self.assertTrue((self.backup / "app.txt").is_file())
+
+    def test_copytree_non_transient_error_stops_immediately(self):
+        with mock.patch("shutil.copytree",
+                        side_effect=FileNotFoundError("gone")) as copy_mock:
+            with self.assertRaises(RollbackError):
+                restore_backup(self.backup, self.install)
+        self.assertEqual(copy_mock.call_count, 1)
+        self.assertEqual((self.install / "app.txt").read_text(), "damaged")
+
+    def test_partial_cleanup_failure_stops_immediately(self):
+        real_rmtree = shutil.rmtree
+        install_str = str(self.install)
+
+        def locked_rmtree(path, *args, **kwargs):
+            if str(path) == install_str:
+                raise PermissionError(13, "still locked")
+            return real_rmtree(path, *args, **kwargs)
+
+        def partial_copy(src, dst, *args, **kwargs):
+            Path(dst).mkdir(parents=True, exist_ok=True)
+            (Path(dst) / "partial.txt").write_text("partial")
+            raise PermissionError(13, "locked by another process")
+
+        with mock.patch("shutil.copytree", side_effect=partial_copy) as copy_mock, \
+                mock.patch("shutil.rmtree", side_effect=locked_rmtree):
+            with self.assertRaises(RollbackError):
+                restore_backup(self.backup, self.install)
+        # No retry into an uncertain state: copytree ran exactly once.
+        self.assertEqual(copy_mock.call_count, 1)
+        # Quarantine and backup both preserved.
+        self.assertEqual((self.failed / "app.txt").read_text(), "damaged")
+        self.assertTrue((self.backup / "app.txt").is_file())
+
+    def test_rmtree_failed_transient_error_retried(self):
+        self.failed.mkdir()
+        (self.failed / "stale.txt").write_text("stale")
+        real_rmtree = shutil.rmtree
+        state = {"failed_once": False}
+
+        def flaky_rmtree(path, *args, **kwargs):
+            if (not state["failed_once"]
+                    and Path(path) == self.failed):
+                state["failed_once"] = True
+                raise PermissionError(13, "locked")
+            return real_rmtree(path, *args, **kwargs)
+
+        with mock.patch("shutil.rmtree", side_effect=flaky_rmtree):
+            restore_backup(self.backup, self.install)
+        self.assertTrue(state["failed_once"])
+        self.assertEqual((self.install / "app.txt").read_text(), "old")
+
+    def test_install_replace_transient_error_retried(self):
+        real_replace = Path.replace
+        state = {"n": 0}
+
+        def flaky_replace(self_path, target):
+            state["n"] += 1
+            if state["n"] == 1:
+                raise PermissionError(13, "locked")
+            return real_replace(self_path, target)
+
+        with mock.patch.object(Path, "replace", flaky_replace):
+            restore_backup(self.backup, self.install)
+        self.assertEqual(state["n"], 2)
+        self.assertEqual((self.install / "app.txt").read_text(), "old")
+
+    def test_quarantine_replace_transient_then_success(self):
+        real_replace = Path.replace
+        real_copy = shutil.copytree
+        replace_calls = {"n": 0}
+
+        def failing_copy(src, dst, *args, **kwargs):
+            raise FileNotFoundError("gone")
+
+        def flaky_replace(self_path, target):
+            replace_calls["n"] += 1
+            # Calls: 1 = install->failed (succeeds), 2-3 = failed->install retries.
+            if replace_calls["n"] in (2, 3):
+                raise PermissionError(13, "locked")
+            return real_replace(self_path, target)
+
+        with mock.patch("shutil.copytree", side_effect=failing_copy), \
+                mock.patch.object(Path, "replace", flaky_replace), \
+                mock.patch("updater.rollback.time.sleep"):
+            with self.assertRaises(RollbackError):
+                restore_backup(self.backup, self.install)
+        self.assertEqual(replace_calls["n"], 4)
+        # Quarantine restore succeeded after retries: old install back.
+        self.assertEqual((self.install / "app.txt").read_text(), "damaged")
+
+    def test_quarantine_replace_permanent_failure_keeps_failed_and_backup(self):
+        real_replace = Path.replace
+        replace_calls = {"n": 0}
+
+        def failing_copy(src, dst, *args, **kwargs):
+            raise FileNotFoundError("gone")
+
+        def flaky_replace(self_path, target):
+            replace_calls["n"] += 1
+            if replace_calls["n"] >= 2:  # failed->install always locked
+                raise PermissionError(13, "locked")
+            return real_replace(self_path, target)
+
+        with mock.patch("shutil.copytree", side_effect=failing_copy), \
+                mock.patch.object(Path, "replace", flaky_replace), \
+                mock.patch("updater.rollback.time.sleep"):
+            with self.assertRaises(RollbackError):
+                restore_backup(self.backup, self.install)
+        # .failed and backup both survive a failed restore attempt.
+        self.assertEqual((self.failed / "app.txt").read_text(), "damaged")
+        self.assertTrue((self.backup / "app.txt").is_file())
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows-only")
+    def test_restore_backup_real_file_lock(self):
+        """A genuinely locked file must produce bounded retries, a
+        RollbackError, and zero destruction — then succeed once released."""
+        stale = self.failed
+        stale.mkdir()
+        locked_file = stale / "locked.txt"
+        locked_file.write_text("x")
+        handle = open(locked_file, "rb")
+        try:
+            with mock.patch("updater.rollback.time.sleep"):
+                with self.assertRaises(RollbackError):
+                    restore_backup(self.backup, self.install)
+        finally:
+            handle.close()
+        # Nothing was destroyed while the lock was held.
+        self.assertEqual((self.install / "app.txt").read_text(), "damaged")
+        self.assertTrue((self.failed / "locked.txt").is_file())
+        self.assertTrue((self.backup / "app.txt").is_file())
+        # Same restore succeeds once the handle is released.
+        restore_backup(self.backup, self.install)
+        self.assertEqual((self.install / "app.txt").read_text(), "old")
 
 
 class ChildTerminationTests(unittest.TestCase):
