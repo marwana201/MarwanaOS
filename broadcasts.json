@@ -1,5 +1,17 @@
 [
   {
+    "id": "bc_3d9dd3da9d",
+    "title": "NEW UPDATE COMMING SOON!",
+    "body": "Whiteboard 3.0 coming out soon!",
+    "category": "important",
+    "priority": "critical",
+    "published_at": "2026-11-27T10:10:18.935619",
+    "publisher_handle": "marwana20",
+    "expires_at": "2026-12-11T10:10:18.935619",
+    "target_version": null,
+    "signature": "e6c02a1c03802aaf1e3e52161d50ab484d81d0108b66f5b91f421f5b5f8e46bb"
+  },
+  {
     "id": "bc_4f5bf500bd",
     "title": "Test",
     "body": "Hello world",
