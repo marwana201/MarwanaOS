@@ -58,18 +58,50 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _dir_signature(root: Path) -> tuple[int, int]:
-    """(file count, total bytes) signature used to validate a copied tree."""
-    count = 0
+def _dir_signature(root: Path) -> tuple[int, int, tuple[str, ...]]:
+    """Deterministic tree signature: (file count, total bytes, sorted
+    relative entry paths including directories).  A renamed file yields a
+    different signature even when count and sizes are unchanged."""
+    entries: list[str] = []
+    file_count = 0
     total = 0
-    for dirpath, _dirnames, filenames in os.walk(root):
+    for dirpath, dirnames, filenames in os.walk(root):
+        base = Path(dirpath)
+        for name in dirnames:
+            entries.append(
+                (base / name).relative_to(root).as_posix()
+            )
         for name in filenames:
+            path = base / name
+            entries.append(path.relative_to(root).as_posix())
             try:
-                total += (Path(dirpath) / name).stat().st_size
-                count += 1
+                total += path.stat().st_size
+                file_count += 1
             except OSError:
                 continue
-    return count, total
+    return file_count, total, tuple(sorted(entries))
+
+
+def _probe_remove_dir(path: Path) -> bool:
+    """Best-effort removal guarded by a rename probe.
+
+    A directory pinned by a running process (image/DLL handles or a process
+    CWD inside it) cannot be renamed on Windows, so a failed probe means
+    "possibly in use" and the directory is kept.  Never raises."""
+    try:
+        probe = path.with_name(path.name + ".probe")
+        path.rename(probe)
+    except Exception:
+        return False
+    try:
+        shutil.rmtree(probe)
+        return True
+    except Exception:
+        try:
+            probe.rename(path)
+        except Exception:
+            pass
+        return False
 
 
 def cleanup_updater_runtimes() -> None:
@@ -91,18 +123,7 @@ def cleanup_updater_runtimes() -> None:
             # Rename probe: a directory pinned by a running updater process
             # (image/DLL handles or a process CWD inside it) cannot be
             # renamed on Windows. Doubt means keep.
-            probe = child.with_name(child.name + ".probe")
-            try:
-                child.rename(probe)
-            except OSError:
-                continue
-            try:
-                shutil.rmtree(probe)
-            except OSError:
-                try:
-                    probe.rename(child)
-                except OSError:
-                    pass
+            _probe_remove_dir(child)
     except Exception as err:  # cleanup must never block app startup
         logger.debug("Updater runtime cleanup skipped: %s", err)
 
@@ -357,7 +378,18 @@ class AutoUpdateService:
                         "could not be staged; installation left untouched."
                     )
                     return False
-                self._launch_elevated_if_needed(staged_exe, args, install_dir)
+                try:
+                    self._launch_elevated_if_needed(staged_exe, args, install_dir)
+                except Exception:
+                    # Launch failed: no updater process was started, so this
+                    # attempt's runtime can be removed.  The probe keeps it
+                    # if anything did manage to start using it.  Cleanup
+                    # errors must not mask the original launch failure.
+                    try:
+                        _probe_remove_dir(staged_exe.parent)
+                    except Exception:
+                        pass
+                    raise
             else:
                 # Source-tree fallback for development.
                 subprocess.Popen(
