@@ -6,6 +6,7 @@ from core.app_registry import AppRegistry
 from core.config import load_config
 from core.display_geometry import enable_per_monitor_dpi_awareness, primary_monitor_geometry
 from core.ai_runtime import AIRuntimeManager
+from core.event_bus import event_bus
 
 from ui.desktop import create_desktop
 from ui.boot import create_boot_screen
@@ -45,7 +46,7 @@ class MarwanaOS(ctk.CTk):
         self.bind("<F11>", self.toggle_fullscreen)
 
         self.configure(
-            fg_color="#050505"
+            fg_color="#070B12"
         )
 
         # Accessibility: user-chosen interface scale (applies to all CTk widgets live).
@@ -96,8 +97,9 @@ class MarwanaOS(ctk.CTk):
         try:
             if self.fullscreen_active:
                 self._apply_fullscreen_geometry()
-            self.deiconify()
-            self.lift()
+            if not load_config().get("startup", {}).get("minimized"):
+                self.deiconify()
+                self.lift()
         except Exception:
             # A normal decorated window remains a safe platform fallback.
             self.deiconify()
@@ -193,6 +195,9 @@ class MarwanaOS(ctk.CTk):
 
 
         self.desktop = create_desktop(self, self.registry, self.animation)
+        # Lets event_bus subscribers requesting on_gui_thread=True dispatch
+        # through root.after() instead of running on the publisher's thread.
+        event_bus.set_gui_root(self)
         self._palette_sequence = load_config().get("palette_hotkey", "<Control-space>")
         self.bind_all(self._palette_sequence, self.open_command_palette)
         self.bind_all("<Control-n>", lambda _e: self.toggle_notification_center())
@@ -215,6 +220,11 @@ class MarwanaOS(ctk.CTk):
         self._boot_marker_fired = False
         self._boot_marker_funcid = self.bind(
             "<Map>", self._write_boot_marker_once, add="+")
+        # <Map> already fired when the root was first deiconified (before the
+        # boot animation finished), so the bind alone would never trigger.
+        # A short delayed call is the reliable proof that the event loop is
+        # live and the desktop is mapped; the one-shot flag keeps it single.
+        self.after(1200, self._write_boot_marker_once)
 
     def rebind_palette_hotkey(self):
         """Apply a changed palette_hotkey from settings without restart."""
@@ -272,9 +282,9 @@ class MarwanaOS(ctk.CTk):
             self._maybe_auto_backup()
         except Exception:
             pass
-        # Recurring remote broadcast poll (~every 5 minutes, network off-thread)
+        # Immediate remote pull + recurring poll every ~60s (network off-thread)
         try:
-            self.after(300_000, self._broadcast_sync_tick)
+            self._broadcast_sync_tick()
         except Exception:
             pass
 
@@ -293,7 +303,7 @@ class MarwanaOS(ctk.CTk):
 
         threading.Thread(target=_worker, daemon=True).start()
         try:
-            self.after(300_000, self._broadcast_sync_tick)
+            self.after(60_000, self._broadcast_sync_tick)
         except Exception:
             pass
 
@@ -409,11 +419,50 @@ class MarwanaOS(ctk.CTk):
         super().destroy()
 
 
+_INSTANCE_MUTEX = None
+
+
+def _acquire_single_instance():
+    """Hold a named Windows mutex for the process lifetime.
+
+    Returns the mutex handle when this is the only MarwanaOS, ``None`` when
+    another instance already owns it, and ``True`` on non-Windows platforms
+    where the guard simply does not apply.
+    """
+    try:
+        import ctypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateMutexW.restype = ctypes.c_void_p
+        kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_int,
+                                          ctypes.c_wchar_p]
+        handle = kernel32.CreateMutexW(None, False, "MarwanaOS_SingleInstance")
+        if not handle:
+            return True  # cannot determine -> don't block startup
+        if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+            kernel32.CloseHandle(handle)
+            return None
+        return handle
+    except Exception:
+        return True
+
+
 def main():
+    global _INSTANCE_MUTEX
     if "--marwanacraft" in sys.argv:
         from apps.marwanacraft.game import run
         run()
         return
+
+    _INSTANCE_MUTEX = _acquire_single_instance()
+    if _INSTANCE_MUTEX is None:
+        import tkinter as tk
+        from tkinter import messagebox
+        root = tk.Tk()
+        root.withdraw()
+        messagebox.showinfo("MarwanaOS", "MarwanaOS draait al.")
+        root.destroy()
+        return
+
     app = MarwanaOS()
 
     app.mainloop()

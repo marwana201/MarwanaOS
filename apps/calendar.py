@@ -35,7 +35,7 @@ def open_calendar(app):
 
     events = read_json("calendar.json", [])
     state = {"year": date.today().year, "month": date.today().month}
-    header = ctk.CTkFrame(w, fg_color="#0B1420", corner_radius=12,
+    header = ctk.CTkFrame(w, fg_color="#070B12", corner_radius=12,
                           border_width=1, border_color=BORDER)
     header.pack(fill="x", padx=18, pady=(18, 12))
     ctk.CTkLabel(header, text="▦", font=font("heading", "bold"),

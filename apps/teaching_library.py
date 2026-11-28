@@ -7,7 +7,8 @@ from core.data_store import read_json, write_json
 from core.window_manager import register_window
 from ui.design import (
     ACCENT, BG, BORDER, DANGER_SOFT, MUTED, PANEL, PANEL_HOVER, TEXT,
-    empty_state, font, primary, section_label, style_entry, style_scroll,
+    animated_hover, empty_state, font, primary, section_label, style_entry,
+    style_scroll,
 )
 
 DEFAULT_CATEGORIES = ("Lesmateriaal", "Werkbladen", "Toetsen", "Presentaties", "Video's", "Overig")
@@ -113,7 +114,7 @@ def open_teaching_library(app):
         ctk.CTkLabel(dialog, text="NOTITIES", font=font("micro", "bold", mono=True),
                      text_color=MUTED).pack(anchor="w", padx=16, pady=(10, 2))
         notes_box = ctk.CTkTextbox(dialog, height=90, font=font("small"), corner_radius=10,
-                                   border_width=1, border_color=BORDER, fg_color="#0B1420",
+                                   border_width=1, border_color=BORDER, fg_color="#070B12",
                                    text_color=TEXT)
         notes_box.insert("1.0", record.get("notes", "")); notes_box.pack(fill="x", padx=16)
         fav_var = ctk.BooleanVar(value=bool(record.get("favorite")))
@@ -145,10 +146,11 @@ def open_teaching_library(app):
             return
         for record in items:
             fav = bool(record.get("favorite"))
-            row = ctk.CTkFrame(frame, fg_color="#152A3D" if fav else PANEL,
+            row = ctk.CTkFrame(frame, fg_color="#1D3145" if fav else PANEL,
                                corner_radius=12, border_width=1,
                                border_color=ACCENT if fav else BORDER)
             row.pack(fill="x", pady=4)
+            animated_hover(row, row.cget("fg_color"), PANEL_HOVER, recursive=True)
             info = ctk.CTkFrame(row, fg_color="transparent")
             info.pack(side="left", fill="x", expand=True, padx=12, pady=10)
             ctk.CTkLabel(info, text=f"{'★ ' if fav else ''}{record.get('name', 'Materiaal')}",
@@ -169,7 +171,7 @@ def open_teaching_library(app):
                     font=font("micro", "bold", mono=True)).pack(side="right", padx=2, pady=8)
             ctk.CTkButton(row, text="×", width=34, height=32, corner_radius=8,
                           fg_color="transparent", hover_color=DANGER_SOFT,
-                          text_color="#FF8A80", font=font("body", "bold"),
+                          text_color="#FF6B6B", font=font("body", "bold"),
                           command=lambda r=record: remove_record(r)).pack(side="right", padx=4, pady=8)
 
     def add_material():

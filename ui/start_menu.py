@@ -4,9 +4,9 @@ from tkinter import Menu
 from core.config import load_config, save_config
 from core.search_engine import SearchResult, search as universal_search
 from ui.design import (
-    ACCENT, ACCENT_SOFT, BG_ALT, BORDER, BORDER_STRONG, CYAN, MUTED, PANEL,
-    PANEL_ACTIVE, PANEL_HOVER, TEXT, font, icon_badge, primary, section_label,
-    style_entry, style_scroll,
+    ACCENT, BG_ALT, BORDER, BORDER_STRONG, MUTED, PANEL, PANEL_ACTIVE, PANEL_HOVER,
+    TEXT, animated_hover, font, icon_badge, primary, section_label, style_entry,
+    style_scroll,
 )
 from ui.focus import schedule_focus
 from ui.search_actions import open_search_result
@@ -24,6 +24,7 @@ class StartMenu:
         self.selected = 0
         self.closing = False
         self._focus_job = None
+        self._render_job = None
 
     def is_open(self):
         return self.menu is not None and self.menu.winfo_exists()
@@ -35,7 +36,7 @@ class StartMenu:
         if self.is_open():
             return
         self.menu = ctk.CTkFrame(self.desktop, width=self.WIDTH, height=self.HEIGHT,
-                                 fg_color="#0B1420", corner_radius=18,
+                                 fg_color=BG_ALT, corner_radius=18,
                                  border_width=1, border_color=BORDER_STRONG)
         self.menu.pack_propagate(False)
         self.menu.place(x=18, rely=1, y=-74, anchor="sw")
@@ -116,8 +117,21 @@ class StartMenu:
         self.render()
 
     def changed(self, event):
-        if event.keysym not in ("Up", "Down", "Return", "Escape"):
-            self.selected = 0
+        if event.keysym in ("Up", "Down", "Return", "Escape"):
+            return
+        self.selected = 0
+        # Debounce: rebuilding hundreds of card widgets per keystroke makes
+        # typing feel laggy; wait for a short pause instead.
+        if self._render_job:
+            try:
+                self.menu.after_cancel(self._render_job)
+            except Exception:
+                pass
+        self._render_job = self.menu.after(120, self._render_now)
+
+    def _render_now(self):
+        self._render_job = None
+        if self.is_open():
             self.render()
 
     def navigate(self, event):
@@ -194,7 +208,7 @@ class StartMenu:
         is_fav = name in fav
         cardw = ctk.CTkFrame(
             grid,
-            fg_color="#1B3247" if chosen else PANEL,
+            fg_color=PANEL_ACTIVE if chosen else PANEL,
             corner_radius=12,
             border_width=1,
             border_color=ACCENT if chosen else BORDER,
@@ -221,6 +235,12 @@ class StartMenu:
             star.place(relx=1.0, x=-6, y=6, anchor="ne")
 
         self._bind_card_click(cardw, item)
+        animated_hover(
+            cardw,
+            cardw.cget("fg_color"),
+            "#28536F" if chosen else PANEL_HOVER,
+            recursive=True,
+        )
         return cardw
 
     def grid(self, items, highlight=False):

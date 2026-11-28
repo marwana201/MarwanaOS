@@ -8,8 +8,8 @@ from core.data_store import read_json, write_json
 from core.event_catalog import DocumentEvents, NoteEvents, SystemEvents
 from core.window_manager import register_window
 from ui.design import (
-    ACCENT, BG, BG_ALT, BORDER, MUTED, PANEL, PANEL_HOVER, TEXT,
-    font, primary, section_label, style_entry, style_scroll,
+    ACCENT, BG, BG_ALT, BORDER, PANEL, PANEL_HOVER, TEXT, animated_hover,
+    font, primary, style_entry, style_scroll,
 )
 
 AUTOSAVE_MS = 1500
@@ -49,7 +49,7 @@ def open_notes(app, note_id=None):
     style_entry(title)
     title.pack(fill="x", pady=(0, 8))
     body = ctk.CTkTextbox(main, font=font("body"), corner_radius=10, border_width=1,
-                          border_color=BORDER, fg_color="#0B1420", text_color=TEXT)
+                          border_color=BORDER, fg_color="#070B12", text_color=TEXT)
     body.pack(fill="both", expand=True)
 
     def has_content():
@@ -69,11 +69,16 @@ def open_notes(app, note_id=None):
                 text=f"{'★ ' if note.get('favorite') else ''}{note['title']}\n{note.get('updated','')[:16]}",
                 command=lambda item=note: load(item),
                 height=52, anchor="w",
-                fg_color="#152A3D" if note.get("id") == selected["id"] else PANEL,
-                hover_color=PANEL_HOVER,
+                fg_color="#1D3145" if note.get("id") == selected["id"] else PANEL,
+                hover_color="#1D3145" if note.get("id") == selected["id"] else PANEL,
                 border_width=1,
                 border_color=ACCENT if note.get("id") == selected["id"] else BORDER,
                 text_color=TEXT, font=font("small"),
+            )
+            animated_hover(
+                note_btn,
+                "#1D3145" if note.get("id") == selected["id"] else PANEL,
+                "#28536F" if note.get("id") == selected["id"] else PANEL_HOVER,
             )
             note_btn.pack(side="left", fill="x", expand=True)
             ctk.CTkButton(

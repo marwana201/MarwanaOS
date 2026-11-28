@@ -21,11 +21,11 @@ from core.notification_service import (
 from ui.design import (
     ACCENT, BORDER, MUTED, PANEL, PANEL_HOVER, TEXT, font,
 )
-from ui.toast import PRIORITY_COLORS
+from ui.toast import PRIORITY_COLORS, CATEGORY_ICONS
 
 logger = get_logger("NotificationCenter")
 
-PANEL_BG = "#0B1420"
+PANEL_BG = "#070B12"
 PANEL_BORDER = BORDER
 CARD_BG = PANEL
 CARD_HOVER = PANEL_HOVER
@@ -78,18 +78,10 @@ class NotificationCenter:
         panel = self.panel
         self.panel = None
         if panel and panel.winfo_exists():
-            # Slide back out to the right, then destroy.
-            from ui.motion import motion_enabled, slide_widget
-            def _destroy():
-                try:
-                    if panel.winfo_exists():
-                        panel.destroy()
-                except Exception:
-                    pass
-            if motion_enabled():
-                slide_widget(panel, "x", 0, 380, steps=7, on_done=_destroy)
-            else:
-                _destroy()
+            try:
+                panel.destroy()
+            except Exception:
+                pass
         if self.on_state_change:
             self.on_state_change(False)
         event_bus.publish(SystemEvents.NOTIFICATION_CENTER_CLOSED, publisher="NotificationCenter")
@@ -113,15 +105,11 @@ class NotificationCenter:
         self.panel.place(
             relx=1.0,
             y=0,
-            x=width,
+            x=0,
             anchor="ne",
             relheight=1.0,
         )
         self.panel.lift()
-
-        # Slide in from the right edge — iOS-style drawer entrance.
-        from ui.motion import slide_widget
-        slide_widget(self.panel, "x", width, 0, steps=9)
 
         # Header Frame
         header = ctk.CTkFrame(self.panel, fg_color="transparent", height=50)
@@ -174,11 +162,42 @@ class NotificationCenter:
             corner_radius=5,
             fg_color=CARD_BG,
             hover_color="#3A1C20",
-            text_color="#FF8A80",
+            text_color="#FF6B6B",
             font=font("small"),
             command=self._clear_all,
         )
         clear_all_btn.pack(side="left")
+
+        # Unread-only filter toggle
+        self._unread_btn = ctk.CTkButton(
+            action_bar,
+            text="Ongelezen",
+            width=90,
+            height=26,
+            corner_radius=5,
+            fg_color=CARD_BG,
+            hover_color=CARD_HOVER,
+            text_color=MUTED_COLOR,
+            font=font("small"),
+            command=self._toggle_unread_filter,
+        )
+        self._unread_btn.pack(side="left", padx=(10, 6))
+
+        # Category filter dropdown
+        self._cat_menu = ctk.CTkOptionMenu(
+            action_bar,
+            width=130,
+            height=26,
+            corner_radius=5,
+            fg_color=CARD_BG,
+            button_color=CARD_HOVER,
+            button_hover_color="#243447",
+            text_color=TEXT_COLOR,
+            font=font("small"),
+            values=["Alle categorieën"],
+            command=self._on_category_filter,
+        )
+        self._cat_menu.pack(side="left")
 
         # Scrollable Notifications Container
         self.scroll_frame = ctk.CTkScrollableFrame(
@@ -189,6 +208,62 @@ class NotificationCenter:
         self.scroll_frame.pack(fill="both", expand=True, padx=12, pady=(0, 70))
 
         self._render_notifications()
+
+    def _toggle_unread_filter(self) -> None:
+        self._filter_unread_only = not self._filter_unread_only
+        if self._filter_unread_only:
+            self._unread_btn.configure(
+                text_color=CYAN_ACCENT,
+                border_width=1,
+                border_color=CYAN_ACCENT,
+            )
+        else:
+            self._unread_btn.configure(
+                text_color=MUTED_COLOR,
+                border_width=0,
+            )
+        self._render_notifications()
+
+    def _on_category_filter(self, value: str) -> None:
+        self._category_filter = (
+            None if value == "Alle categorieën" else value.lower())
+        self._render_notifications()
+
+    def _refresh_category_filter(self, notifications: list[Notification]) -> None:
+        """Populate the category dropdown with categories actually present."""
+        cats = sorted({n.category for n in notification_service.get_notifications()})
+        values = ["Alle categorieën"] + [c.capitalize() for c in cats]
+        try:
+            self._cat_menu.configure(values=values)
+        except Exception:
+            pass
+        # Keep selection consistent with stored filter
+        if self._category_filter:
+            label = self._category_filter.capitalize()
+            if label in values:
+                try:
+                    self._cat_menu.set(label)
+                except Exception:
+                    pass
+
+    @staticmethod
+    def _rel_time(ts: str) -> str:
+        """Compact relative timestamp: 'now', '5m', '2h', 'yesterday', date."""
+        try:
+            dt = datetime.fromisoformat(ts)
+        except Exception:
+            return ""
+        delta = datetime.now() - dt
+        secs = int(delta.total_seconds())
+        if secs < 60:
+            return "now"
+        if secs < 3600:
+            return f"{secs // 60}m"
+        if secs < 86400:
+            return f"{secs // 3600}h"
+        if delta.days == 1:
+            return "gisteren"
+        return dt.strftime("%d %b")
 
     def _mark_all_read(self) -> None:
         notification_service.mark_all_as_read()
@@ -207,6 +282,14 @@ class NotificationCenter:
             child.destroy()
 
         notifications = notification_service.get_notifications()
+        self._refresh_category_filter(notifications)
+        if self._filter_unread_only:
+            notifications = [n for n in notifications if not n.read]
+        if self._category_filter:
+            notifications = [
+                n for n in notifications
+                if n.category == self._category_filter
+            ]
         if not notifications:
             empty_frame = ctk.CTkFrame(self.scroll_frame, fg_color="transparent")
             empty_frame.pack(fill="both", expand=True, pady=100)
@@ -255,20 +338,31 @@ class NotificationCenter:
 
     def _create_notification_item(self, notif: Notification) -> None:
         """Create a single card widget for a notification."""
+        unread = not notif.read
+        dot_color = PRIORITY_COLORS.get(notif.priority, CYAN_ACCENT)
         item_frame = ctk.CTkFrame(
             self.scroll_frame,
-            fg_color=CARD_BG if not notif.read else "#0F1622",
-            corner_radius=8,
+            fg_color=CARD_BG if unread else "#0F1622",
+            corner_radius=10,
             border_width=1,
-            border_color="#1E2B3D" if not notif.read else "#141D29",
+            border_color=dot_color if unread else "#141D29",
         )
-        item_frame.pack(fill="x", pady=4, padx=4)
+        item_frame.pack(fill="x", pady=5, padx=4)
 
-        # Header: Priority Dot + Source App + Timestamp + Dismiss Button
-        card_header = ctk.CTkFrame(item_frame, fg_color="transparent", height=20)
-        card_header.pack(fill="x", padx=10, pady=(8, 2))
+        # Header: Category icon + Priority Dot + Source App + Timestamp + Dismiss
+        card_header = ctk.CTkFrame(item_frame, fg_color="transparent", height=24)
+        card_header.pack(fill="x", padx=10, pady=(9, 2))
 
-        dot_color = PRIORITY_COLORS.get(notif.priority, CYAN_ACCENT)
+        icon = CATEGORY_ICONS.get(notif.category, "🔔")
+        ctk.CTkLabel(
+            card_header,
+            text=icon,
+            font=font(13),
+            fg_color=CARD_HOVER,
+            corner_radius=8,
+            width=24, height=24,
+        ).pack(side="left", padx=(0, 6))
+
         ctk.CTkLabel(
             card_header,
             text="●",
@@ -281,16 +375,11 @@ class NotificationCenter:
             card_header,
             text=notif.source_app.upper(),
             font=font("micro", "bold", mono=True),
-            text_color=CYAN_ACCENT if not notif.read else MUTED_COLOR,
+            text_color=CYAN_ACCENT if unread else MUTED_COLOR,
         ).pack(side="left", padx=4)
 
-        # Time formatting
-        time_text = ""
-        try:
-            dt = datetime.fromisoformat(notif.timestamp)
-            time_text = dt.strftime("%H:%M")
-        except Exception:
-            pass
+        # Time formatting — compact relative ("5m", "2h", "gisteren")
+        time_text = self._rel_time(notif.timestamp)
 
         ctk.CTkLabel(
             card_header,
@@ -318,8 +407,8 @@ class NotificationCenter:
         ctk.CTkLabel(
             item_frame,
             text=notif.title,
-            font=font("small", "bold"),
-            text_color=TEXT_COLOR if not notif.read else MUTED_COLOR,
+            font=font("body", "bold") if unread else font("small", "bold"),
+            text_color=TEXT_COLOR if unread else MUTED_COLOR,
             anchor="w",
             justify="left",
             wraplength=310,
@@ -336,12 +425,171 @@ class NotificationCenter:
             wraplength=310,
         ).pack(fill="x", padx=12, pady=(0, 8))
 
-        # Clicking marks as read
-        if not notif.read:
-            def _mark_read(_e: Any) -> None:
-                notification_service.mark_as_read(notif.id)
-                self._render_notifications()
-            item_frame.bind("<Button-1>", _mark_read)
+        # Hover highlight + click-open binds — attached once all children
+        # exist (Enter/Leave don't propagate from child widgets)
+        def _enter(_e=None):
+            item_frame.configure(border_color="#2A4A66")
+        def _leave(_e=None):
+            item_frame.configure(
+                border_color=dot_color if unread else "#141D29")
+        self._bind_tree_events(item_frame, "<Enter>", _enter)
+        self._bind_tree_events(item_frame, "<Leave>", _leave)
+        # Clicking anywhere on the card opens the enlarged detail view
+        # (marks it read inside _open_detail); buttons keep their own actions.
+        self._bind_click_tree(item_frame, lambda _e: self._open_detail(notif))
+
+    @staticmethod
+    def _bind_click_tree(widget: Any, command: Callable) -> None:
+        """Bind Button-1 on a widget and all descendants (skipping buttons)."""
+        try:
+            if not isinstance(widget, ctk.CTkButton):
+                widget.bind("<Button-1>", command)
+        except Exception:
+            pass
+        try:
+            for child in widget.winfo_children():
+                NotificationCenter._bind_click_tree(child, command)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _bind_tree_events(widget: Any, sequence: str, command: Callable) -> None:
+        """Bind an event on a widget and all descendants."""
+        try:
+            widget.bind(sequence, command)
+        except Exception:
+            pass
+        try:
+            for child in widget.winfo_children():
+                NotificationCenter._bind_tree_events(child, sequence, command)
+        except Exception:
+            pass
+
+    def _open_detail(self, notif: Notification) -> None:
+        """Enlarged detail popup for a single notification."""
+        if notif.read is False:
+            notification_service.mark_as_read(notif.id)
+
+        win = ctk.CTkToplevel(self.master)
+        win.title(notif.title[:60])
+        win.geometry("480x420")
+        win.minsize(380, 300)
+        win.configure(fg_color=PANEL_BG)
+        win.transient(self.master)
+        try:
+            win.attributes("-topmost", True)
+        except Exception:
+            pass
+
+        dot_color = PRIORITY_COLORS.get(notif.priority, CYAN_ACCENT)
+        icon = CATEGORY_ICONS.get(notif.category, "🔔")
+
+        # ---- Header ----
+        header = ctk.CTkFrame(win, fg_color="transparent")
+        header.pack(fill="x", padx=22, pady=(20, 8))
+
+        ctk.CTkLabel(
+            header, text=icon, font=font(30),
+            fg_color=CARD_HOVER, corner_radius=14,
+            width=56, height=56,
+        ).pack(side="left", padx=(0, 14))
+
+        meta = ctk.CTkFrame(header, fg_color="transparent")
+        meta.pack(side="left", fill="both", expand=True)
+
+        ctk.CTkLabel(
+            meta, text=notif.title, font=font("heading", "bold"),
+            text_color=TEXT_COLOR, anchor="w", justify="left",
+            wraplength=340,
+        ).pack(anchor="w")
+        ctk.CTkLabel(
+            meta,
+            text=f"{notif.source_app}  ·  {notif.category}  ·  {notif.priority}",
+            font=font("small"), text_color=MUTED_COLOR, anchor="w",
+        ).pack(anchor="w", pady=(4, 0))
+        try:
+            dt = datetime.fromisoformat(notif.timestamp)
+            ts = dt.strftime("%d %b %Y · %H:%M")
+            rel = self._rel_time(notif.timestamp)
+            if rel and rel not in ("now",):
+                ts = f"{rel} · {ts}"
+        except Exception:
+            ts = notif.timestamp
+        ctk.CTkLabel(
+            meta, text=ts, font=font("small", mono=True),
+            text_color=MUTED_COLOR, anchor="w",
+        ).pack(anchor="w", pady=(2, 0))
+
+        ctk.CTkButton(
+            header, text="✕", width=30, height=30, corner_radius=8,
+            fg_color="transparent", hover_color=CARD_BG,
+            text_color=MUTED_COLOR, font=font("body"),
+            command=win.destroy,
+        ).pack(side="right")
+
+        # ---- Body (scrollable for long messages) ----
+        body = ctk.CTkScrollableFrame(
+            win, fg_color=CARD_BG, corner_radius=10,
+            border_width=1, border_color="#1E2B3D",
+        )
+        body.pack(fill="both", expand=True, padx=22, pady=(4, 10))
+
+        ctk.CTkLabel(
+            body, text=notif.message, font=font("body"),
+            text_color=TEXT_COLOR, anchor="w", justify="left",
+            wraplength=410,
+        ).pack(fill="x", padx=18, pady=16)
+
+        # ---- Footer actions ----
+        footer = ctk.CTkFrame(win, fg_color="transparent")
+        footer.pack(fill="x", padx=22, pady=(0, 18))
+
+        def _copy() -> None:
+            try:
+                win.clipboard_clear()
+                win.clipboard_append(notif.message)
+                copy_btn.configure(text="Gekopieerd ✓")
+                win.after(1500, lambda: copy_btn.configure(text="Kopieer"))
+            except Exception:
+                pass
+
+        copy_btn = ctk.CTkButton(
+            footer, text="Kopieer", width=90, height=32,
+            corner_radius=16, fg_color=CARD_BG,
+            hover_color=CARD_HOVER, text_color=MUTED_COLOR,
+            font=font("small"), command=_copy,
+        )
+        copy_btn.pack(side="left", padx=(0, 8))
+
+        if notif.action_event:
+            def _run_action() -> None:
+                from core.event_bus import event_bus
+                event_bus.publish(
+                    notif.action_event,
+                    data=notif.action_data or {},
+                    publisher="NotificationCenter",
+                )
+                win.destroy()
+            ctk.CTkButton(
+                footer, text="Open", width=110, height=32,
+                corner_radius=16, fg_color="#1B3A4B",
+                hover_color="#2A4E63", text_color=CYAN_ACCENT,
+                font=font("small", "bold"), command=_run_action,
+            ).pack(side="left")
+
+        ctk.CTkButton(
+            footer, text="Sluiten", width=100, height=32,
+            corner_radius=16, fg_color=CARD_BG,
+            hover_color=CARD_HOVER, text_color=MUTED_COLOR,
+            font=font("small"), command=win.destroy,
+        ).pack(side="right")
+
+        # No entrance animation — instant appear (stutter-free).
+
+        try:
+            self._render_notifications()
+        except Exception:
+            pass
 
     def _dismiss_item(self, notification_id: str) -> None:
         notification_service.dismiss(notification_id)

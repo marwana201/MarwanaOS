@@ -109,14 +109,14 @@ class OwnerConsoleController:
 
         if is_tampered:
             status_text = "Security Alert: Authentication files modified or damaged.\nSystem locked against unauthorized re-registration."
-            status_color = "#FF8A80"
+            status_color = "#FF6B6B"
         elif not is_prov:
             if has_token:
                 status_text = "Authorized Provisioning Mode: Enter Owner Details & Token"
-                status_color = "#55CC88"
+                status_color = "#4CC38A"
             else:
                 status_text = "Registration Locked: Requires Provisioning Token via Management CLI."
-                status_color = "#FFB74D"
+                status_color = "#FFB454"
         else:
             status_text = "Enter Owner Credentials"
             status_color = MUTED_COLOR
@@ -186,7 +186,7 @@ class OwnerConsoleController:
         )
         secret_entry.pack(pady=(0, 6), padx=30)
 
-        err_label = ctk.CTkLabel(center_card, text="", text_color="#FF8A80", font=("Segoe UI", 11), wraplength=420)
+        err_label = ctk.CTkLabel(center_card, text="", text_color="#FF6B6B", font=("Segoe UI", 11), wraplength=420)
         err_label.pack(pady=4)
 
         def _on_submit() -> None:
@@ -236,7 +236,7 @@ class OwnerConsoleController:
             width=420,
             height=42,
             corner_radius=8,
-            fg_color="#18314A" if not is_tampered else "#2A181C",
+            fg_color="#1D3145" if not is_tampered else "#3A1E24",
             hover_color="#234668" if not is_tampered else "#3D242C",
             text_color=TEXT_COLOR,
             font=("Segoe UI", 12, "bold"),
@@ -267,7 +267,7 @@ class OwnerConsoleController:
             top_bar,
             text="SESSION ACTIVE ●",
             font=("Consolas", 10, "bold"),
-            text_color="#55CC88",
+            text_color="#4CC38A",
         ).pack(side="left", padx=10)
 
         logout_btn = ctk.CTkButton(
@@ -276,9 +276,9 @@ class OwnerConsoleController:
             width=80,
             height=28,
             corner_radius=6,
-            fg_color="#241B20",
+            fg_color="#3A1E24",
             hover_color="#3D242C",
-            text_color="#FF8A80",
+            text_color="#FF6B6B",
             font=("Consolas", 10, "bold"),
             command=self._logout,
         )
@@ -313,7 +313,7 @@ class OwnerConsoleController:
                 height=42,
                 corner_radius=6,
                 font=("Segoe UI", 12),
-                fg_color="#182A3E" if tab_id == self.current_tab else "transparent",
+                fg_color="#1D3145" if tab_id == self.current_tab else "transparent",
                 hover_color="#1F344D",
                 text_color=TEXT_COLOR if tab_id == self.current_tab else MUTED_COLOR,
                 command=lambda t=tab_id: self._select_tab(t),
@@ -327,7 +327,7 @@ class OwnerConsoleController:
         self.current_tab = tab_id
         for tid, btn in self.tab_buttons.items():
             if tid == tab_id:
-                btn.configure(fg_color="#182A3E", text_color=TEXT_COLOR)
+                btn.configure(fg_color="#1D3145", text_color=TEXT_COLOR)
             else:
                 btn.configure(fg_color="transparent", text_color=MUTED_COLOR)
         self._render_current_tab()
@@ -385,13 +385,13 @@ class OwnerConsoleController:
         c2 = ctk.CTkFrame(grid, fg_color=CARD_BG, corner_radius=10, border_width=1, border_color=BORDER_COLOR)
         c2.pack(side="left", fill="both", expand=True, padx=6)
         ctk.CTkLabel(c2, text="TOTAL BROADCASTS", font=("Consolas", 10, "bold"), text_color=MUTED_COLOR).pack(anchor="w", padx=16, pady=(14, 2))
-        ctk.CTkLabel(c2, text=str(len(broadcasts)), font=("Segoe UI", 20, "bold"), text_color="#55CC88").pack(anchor="w", padx=16, pady=(0, 14))
+        ctk.CTkLabel(c2, text=str(len(broadcasts)), font=("Segoe UI", 20, "bold"), text_color="#4CC38A").pack(anchor="w", padx=16, pady=(0, 14))
 
         # Card 3: Security Status
         c3 = ctk.CTkFrame(grid, fg_color=CARD_BG, corner_radius=10, border_width=1, border_color=BORDER_COLOR)
         c3.pack(side="left", fill="both", expand=True, padx=6)
         ctk.CTkLabel(c3, text="SECURITY ARCHITECTURE", font=("Consolas", 10, "bold"), text_color=MUTED_COLOR).pack(anchor="w", padx=16, pady=(14, 2))
-        ctk.CTkLabel(c3, text="SCRYPT ENFORCED", font=("Segoe UI", 16, "bold"), text_color="#FFB74D").pack(anchor="w", padx=16, pady=(0, 14))
+        ctk.CTkLabel(c3, text="SCRYPT ENFORCED", font=("Segoe UI", 16, "bold"), text_color="#FFB454").pack(anchor="w", padx=16, pady=(0, 14))
 
         # Recent Broadcasts Section
         ctk.CTkLabel(frame, text="LATEST PUBLISHED BROADCAST", font=("Segoe UI", 13, "bold"), text_color=TEXT_COLOR, anchor="w").pack(fill="x", pady=(10, 6))
@@ -441,11 +441,11 @@ class OwnerConsoleController:
             t = title_entry.get().strip()
             b = body_text.get("1.0", "end-1c").strip()
             if not t or not b:
-                status_msg.configure(text="Title and body are required.", text_color="#FF8A80")
+                status_msg.configure(text="Title and body are required.", text_color="#FF6B6B")
                 return
 
             if not self.current_session:
-                status_msg.configure(text="No active session.", text_color="#FF8A80")
+                status_msg.configure(text="No active session.", text_color="#FF6B6B")
                 return
 
             msg, err = broadcast_service.publish_broadcast(
@@ -457,7 +457,7 @@ class OwnerConsoleController:
             )
 
             if msg:
-                status_msg.configure(text=f"Broadcast '{msg.title}' published successfully! (ID: {msg.id})", text_color="#55CC88")
+                status_msg.configure(text=f"Broadcast '{msg.title}' published successfully! (ID: {msg.id})", text_color="#4CC38A")
                 title_entry.delete(0, "end")
                 body_text.delete("1.0", "end")
                 # Immediately poll on local client
@@ -471,19 +471,19 @@ class OwnerConsoleController:
                         if self.window.winfo_exists():
                             self.window.after(0, lambda: status_msg.configure(
                                 text=status_msg.cget("text") + f" | Remote: {note}",
-                                text_color="#55CC88" if ok else "#FFB74D"))
+                                text_color="#4CC38A" if ok else "#FFB454"))
                     except Exception:
                         pass
                 threading.Thread(target=_push, daemon=True).start()
             else:
-                status_msg.configure(text=f"Publish failed: {err}", text_color="#FF8A80")
+                status_msg.configure(text=f"Publish failed: {err}", text_color="#FF6B6B")
 
         ctk.CTkButton(
             frame,
             text="SIGN & PUBLISH BROADCAST",
             height=40,
             corner_radius=8,
-            fg_color="#18314A",
+            fg_color="#1D3145",
             hover_color="#234668",
             text_color=TEXT_COLOR,
             font=("Segoe UI", 12, "bold"),
@@ -520,12 +520,16 @@ class OwnerConsoleController:
             def _cb(st: Any) -> None:
                 def _gui_update() -> None:
                     if st.is_available:
-                        update_info_lbl.configure(text=f"Update found: v{st.latest_version}! Desktop notified.", text_color="#55CC88")
+                        update_info_lbl.configure(text=f"Update found: v{st.latest_version}! Desktop notified.", text_color="#4CC38A")
                     elif st.error_message:
-                        update_info_lbl.configure(text=f"Check failed: {st.error_message}", text_color="#FF8A80")
+                        update_info_lbl.configure(text=f"Check failed: {st.error_message}", text_color="#FF6B6B")
                     else:
                         update_info_lbl.configure(text=f"System up to date (v{st.current_version}).", text_color=MUTED_COLOR)
-                self.window.after(0, _gui_update)
+                try:
+                    if self.window.winfo_exists():
+                        self.window.after(0, _gui_update)
+                except Exception:
+                    pass
 
             auto_update_service.check_for_updates_async(manual=True, on_complete=_cb)
 
@@ -534,7 +538,7 @@ class OwnerConsoleController:
             text="CHECK FOR UPDATES NOW",
             height=38,
             corner_radius=8,
-            fg_color="#18314A",
+            fg_color="#1D3145",
             hover_color="#234668",
             text_color=TEXT_COLOR,
             font=("Segoe UI", 12, "bold"),
@@ -599,7 +603,7 @@ class OwnerConsoleController:
             row = ctk.CTkFrame(frame, fg_color=CARD_BG, corner_radius=6, border_width=1, border_color=BORDER_COLOR)
             row.pack(fill="x", pady=3)
 
-            status_color = "#55CC88" if entry.get("success") else "#FF8A80"
+            status_color = "#4CC38A" if entry.get("success") else "#FF6B6B"
             ctk.CTkLabel(row, text="●", text_color=status_color, width=16, font=("Consolas", 12)).pack(side="left", padx=(10, 4))
             ctk.CTkLabel(row, text=str(entry.get("timestamp", ""))[:19].replace("T", " "), font=("Consolas", 10), text_color=MUTED_COLOR).pack(side="left", padx=6)
             ctk.CTkLabel(row, text=str(entry.get("action", "")), font=("Consolas", 10, "bold"), text_color=TEXT_COLOR).pack(side="left", padx=10)

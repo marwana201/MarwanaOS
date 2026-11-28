@@ -137,13 +137,13 @@ def configure_tags(text: tk.Text, theme_config: dict | None = None) -> None:
     text.tag_configure("italic", font=(font_family, font_size, "italic"))
     text.tag_configure("quote", foreground=MUTED, lmargin1=18, lmargin2=18, rmargin=12, spacing1=4, spacing3=4)
     text.tag_configure("rule", foreground="#354657", justify="center", spacing1=8, spacing3=8)
-    text.tag_configure("inline_code", foreground="#E9D9B5", background="#15212E", font=("Cascadia Mono", font_size - 1))
+    text.tag_configure("inline_code", foreground="#E9D9B5", background="#0A1018", font=("Cascadia Mono", font_size - 1))
 
     # Mathematics tags (Cambria Math handles complex OpenType mathematical glyphs)
-    text.tag_configure("math", foreground="#E2EDF4", background="#101B26", font=("Cambria Math", font_size + 1))
+    text.tag_configure("math", foreground="#E2EDF4", background="#070B12", font=("Cambria Math", font_size + 1))
     text.tag_configure("math_pending", foreground=MUTED, background="#0E1620",
                        font=("Cambria Math", font_size), overstrike=False)
-    text.tag_configure("display_math", foreground="#F0F0EC", background="#0B131C",
+    text.tag_configure("display_math", foreground="#F0F0EC", background="#070B12",
                        font=("Cambria Math", font_size + 2), justify="center", spacing1=8, spacing3=8)
 
     # Code tags
@@ -162,7 +162,7 @@ class FractionWidget(tk.Canvas):
     """Small embedded Canvas that draws a genuine stacked inline fraction."""
 
     def __init__(self, master: tk.Misc, numerator: str, denominator: str, *,
-                 foreground: str = TEXT, background: str = "#101B26", font_size: int = 13):
+                 foreground: str = TEXT, background: str = "#070B12", font_size: int = 13):
         font = tkfont.Font(root=master, family="Cambria Math", size=max(10, font_size))
         numerator = numerator.strip()
         denominator = denominator.strip()

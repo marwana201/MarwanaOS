@@ -6,8 +6,8 @@ import customtkinter as ctk
 
 from core.window_manager import register_window
 from ui.design import (
-    ACCENT, ACCENT_SOFT, BG, BORDER, DANGER, MUTED, PANEL, PANEL_HOVER, TEXT,
-    card, font, primary, section_label, style_entry,
+    ACCENT, BG, BORDER, DANGER, MUTED, PANEL, PANEL_HOVER, TEXT, card, font,
+    primary, section_label, style_entry,
 )
 
 SAFE = {name: getattr(math, name) for name in ("sin", "cos", "tan", "sqrt", "pi", "log", "radians")}
@@ -26,7 +26,7 @@ def open_math_toolbox(app):
     ctk.CTkLabel(header, text="Wiskunde-tools", font=font("heading", "bold"), text_color=TEXT).pack(side="left")
     section_label(header, "Scientific", text_color=MUTED).pack(side="right", pady=8)
 
-    entry_card = card(window, fg_color="#0B1420")
+    entry_card = card(window, fg_color="#070B12")
     entry_card.pack(fill="x", padx=24, pady=(4, 0))
     entry = ctk.CTkEntry(entry_card, placeholder_text="Wetenschappelijke uitdrukking, bijv. sqrt(144) + sin(radians(30))",
                          height=44, border_width=0, fg_color="transparent", text_color=TEXT,

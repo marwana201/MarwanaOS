@@ -20,7 +20,7 @@ def open_lesson_planner(app, lesson_index=None):
     lessons = read_json("lessons.json", [])
     selected = {"index": None}
 
-    left = ctk.CTkScrollableFrame(window, width=250, fg_color="#0B1420", corner_radius=0)
+    left = ctk.CTkScrollableFrame(window, width=250, fg_color="#070B12", corner_radius=0)
     left.pack(side="left", fill="y")
     style_scroll(left)
     main = ctk.CTkFrame(window, fg_color="transparent")
@@ -39,15 +39,15 @@ def open_lesson_planner(app, lesson_index=None):
     lesson_date.pack(fill="x", pady=6)
 
     goals = ctk.CTkTextbox(main, height=75, font=font("small"), corner_radius=10,
-                           border_width=1, border_color=BORDER, fg_color="#0B1420", text_color=TEXT)
+                           border_width=1, border_color=BORDER, fg_color="#070B12", text_color=TEXT)
     goals.pack(fill="x", pady=6)
     goals.insert("1.0", "Lesdoelen (één per regel)")
     phases = ctk.CTkTextbox(main, height=115, font=font("small"), corner_radius=10,
-                            border_width=1, border_color=BORDER, fg_color="#0B1420", text_color=TEXT)
+                            border_width=1, border_color=BORDER, fg_color="#070B12", text_color=TEXT)
     phases.pack(fill="x", pady=6)
     phases.insert("1.0", "Lesfasen: fase | minuten (één per regel)")
     notes = ctk.CTkTextbox(main, height=130, font=font("small"), corner_radius=10,
-                           border_width=1, border_color=BORDER, fg_color="#0B1420", text_color=TEXT)
+                           border_width=1, border_color=BORDER, fg_color="#070B12", text_color=TEXT)
     notes.pack(fill="both", expand=True, pady=6)
     notes.insert("1.0", "Notities")
 
@@ -87,7 +87,7 @@ def open_lesson_planner(app, lesson_index=None):
         for index, item in enumerate(lessons):
             btn = primary(left, f"{item['date']}\n{item['title']}",
                           lambda i=index: load(i), height=54, anchor="w")
-            btn.configure(fg_color="#152A3D" if selected["index"] == index else PANEL,
+            btn.configure(fg_color="#1D3145" if selected["index"] == index else PANEL,
                           hover_color=PANEL_HOVER,
                           border_width=1,
                           border_color=ACCENT if selected["index"] == index else BORDER,

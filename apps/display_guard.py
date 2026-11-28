@@ -9,6 +9,7 @@ import customtkinter as ctk
 import psutil
 
 from core.window_manager import register_window
+from ui.design import BORDER, MUTED, PANEL, PANEL_HOVER, TEXT, font
 
 
 APP_NAME = "MarwanaOS Display Guard"
@@ -525,12 +526,10 @@ class DisplayGuard(ctk.CTkToplevel):
 
             self,
 
-            text="MARWANAOS DISPLAY GUARD",
+            text="🛡  Display Guard",
 
-            font=ctk.CTkFont(
-                size=28,
-                weight="bold"
-            )
+            font=font("display", "bold"),
+            text_color=TEXT
         )
 
         title.grid(
@@ -546,13 +545,11 @@ class DisplayGuard(ctk.CTkToplevel):
 
             self,
 
-            text="Automatic presentation & privacy protection",
+            text="Automatische presentatie- en privacybescherming",
 
-            font=ctk.CTkFont(
-                size=14
-            ),
+            font=font("body"),
 
-            text_color="#5E7386"
+            text_color=MUTED
         )
 
         subtitle.grid(
@@ -571,7 +568,9 @@ class DisplayGuard(ctk.CTkToplevel):
         self.status = ctk.CTkFrame(
             self,
             corner_radius=16,
-            fg_color="#111B28"
+            fg_color=PANEL,
+            border_width=1,
+            border_color=BORDER
         )
 
         self.status.grid(
@@ -594,10 +593,8 @@ class DisplayGuard(ctk.CTkToplevel):
 
             text="DISPLAY STATUS",
 
-            font=ctk.CTkFont(
-                size=13,
-                weight="bold"
-            )
+            font=font("micro", "bold", mono=True),
+            text_color=MUTED
 
         ).grid(
             row=0,
@@ -644,7 +641,10 @@ class DisplayGuard(ctk.CTkToplevel):
 
             self,
 
-            label_text="CONTROL PANEL"
+            fg_color="transparent",
+            label_text="CONTROL PANEL",
+            label_font=font("micro", "bold", mono=True),
+            label_text_color=MUTED
         )
 
         panel.grid(
@@ -663,6 +663,7 @@ class DisplayGuard(ctk.CTkToplevel):
             panel,
 
             text="Sleep Protection when external display is connected",
+            font=font("small"),
 
             command=self.save_from_ui
         )
@@ -684,6 +685,7 @@ class DisplayGuard(ctk.CTkToplevel):
             panel,
 
             text="Privacy Guard for selected applications",
+            font=font("small"),
 
             command=self.save_from_ui
         )
@@ -705,6 +707,7 @@ class DisplayGuard(ctk.CTkToplevel):
             panel,
 
             text="Automatically switch Windows to 'Extend' mode",
+            font=font("small"),
 
             command=self.save_from_ui
         )
@@ -741,7 +744,11 @@ class DisplayGuard(ctk.CTkToplevel):
 
         self.apps_box = ctk.CTkTextbox(
             panel,
-            height=130
+            height=130,
+            font=font("small", mono=True),
+            fg_color="#070B12",
+            border_width=1,
+            border_color=BORDER
         )
 
         self.apps_box.pack(
@@ -768,7 +775,10 @@ class DisplayGuard(ctk.CTkToplevel):
 
             command=self.save_from_ui,
 
-            height=40
+            height=40,
+            fg_color="#1D3145",
+            hover_color="#28536F",
+            font=font("small", "bold")
         )
 
         save_button.pack(
@@ -783,11 +793,14 @@ class DisplayGuard(ctk.CTkToplevel):
 
         debug_button = ctk.CTkButton(
             panel,
-            text="🔍 SCAN DISPLAYS",
+            text="🔍  SCAN DISPLAYS",
             command=self.debug_displays,
             height=40,
-            fg_color="#111B28",
-            hover_color="#182636"
+            fg_color=PANEL,
+            hover_color=PANEL_HOVER,
+            border_width=1,
+            border_color=BORDER,
+            font=font("small", "bold")
         )
 
         debug_button.pack(
@@ -804,7 +817,11 @@ class DisplayGuard(ctk.CTkToplevel):
 
             height=95,
 
-            state="disabled"
+            state="disabled",
+            font=font("small", mono=True),
+            fg_color="#070B12",
+            border_width=1,
+            border_color=BORDER
         )
 
         self.log.grid(

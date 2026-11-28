@@ -1,7 +1,7 @@
 import customtkinter as ctk
 
 from core.window_manager import register_window
-from ui.design import ACCENT, BG, BORDER, MUTED, PANEL, TEXT, font, section_label
+from ui.design import BG, BORDER, MUTED, PANEL, TEXT, font
 
 
 def open_ahk_center(app):

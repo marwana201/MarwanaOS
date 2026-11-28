@@ -1,11 +1,27 @@
 """Universal search across MarwanaOS apps and local teaching content."""
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from core.data_store import read_json
+
+# Providers hit disk on every call; search runs per keystroke, so raw
+# candidates are cached briefly. Scoring still happens fresh each query.
+_CACHE_TTL = 2.0
+_provider_cache: dict[str, tuple[float, Any]] = {}
+
+
+def _cached(key: str, loader: Callable[[], Any]) -> Any:
+    now = time.monotonic()
+    entry = _provider_cache.get(key)
+    if entry is not None and now - entry[0] < _CACHE_TTL:
+        return entry[1]
+    value = loader()
+    _provider_cache[key] = (now, value)
+    return value
 
 
 @dataclass(frozen=True)
@@ -49,7 +65,7 @@ def _score(query: str, *fields: Any) -> int:
 
 
 def _json_list(name: str) -> list[dict[str, Any]]:
-    data = read_json(name, [])
+    data = _cached(f"json:{name}", lambda: read_json(name, []))
     return data if isinstance(data, list) else []
 
 
@@ -124,7 +140,7 @@ def _lesson_results(query: str, limit: int) -> list[SearchResult]:
 def _math_document_results(query: str, limit: int) -> list[SearchResult]:
     try:
         from core.math_studio import load_documents
-        documents = load_documents()
+        documents = _cached("math_documents", load_documents)
     except Exception:
         return []
     results = []
@@ -179,7 +195,7 @@ def _material_results(query: str, limit: int) -> list[SearchResult]:
 def _question_results(query: str, limit: int) -> list[SearchResult]:
     try:
         from core.math_studio import load_question_bank
-        bank = load_question_bank()
+        bank = _cached("question_bank", load_question_bank)
     except Exception:
         return []
     results = []
@@ -221,7 +237,8 @@ def _calendar_results(query: str, limit: int) -> list[SearchResult]:
     return results[:limit]
 
 
-def _whiteboard_results(query: str, limit: int) -> list[SearchResult]:
+def _whiteboard_candidates() -> list[tuple[str, str, Any]]:
+    """(title, path, page_count) for recent whiteboards — the expensive scan."""
     try:
         from core.whiteboard.persistence import WhiteboardPersistence
         directory = WhiteboardPersistence.get_whiteboards_dir()
@@ -230,20 +247,31 @@ def _whiteboard_results(query: str, limit: int) -> list[SearchResult]:
     if not directory.exists():
         return []
     files = sorted(directory.glob("*.mwb"), key=lambda p: p.stat().st_mtime, reverse=True)[:200]
-    results = []
+    candidates = []
     for path in files:
         metadata = WhiteboardPersistence.get_document_metadata(path) or {}
-        title = str(metadata.get("title") or path.stem)
+        candidates.append((
+            str(metadata.get("title") or path.stem),
+            str(path),
+            metadata.get("page_count", "?"),
+        ))
+    return candidates
+
+
+def _whiteboard_results(query: str, limit: int) -> list[SearchResult]:
+    results = []
+    for title, path_str, page_count in _cached("whiteboard_candidates", _whiteboard_candidates):
+        path = Path(path_str)
         score = _score(query, title, path.name)
         if score <= 0:
             continue
         results.append(SearchResult(
             kind="whiteboard",
             title=title,
-            subtitle=f"Whiteboard • {metadata.get('page_count', '?')} pagina('s)",
+            subtitle=f"Whiteboard • {page_count} pagina('s)",
             icon="✎",
             category="Classroom",
-            payload={"type": "open_whiteboard", "path": str(path)},
+            payload={"type": "open_whiteboard", "path": path_str},
             score=score,
         ))
     return results[:limit]

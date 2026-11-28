@@ -126,7 +126,7 @@ def style_button(button, kind="ghost", **_ignored):
         "primary": dict(fg_color=PANEL_ACTIVE, hover_color="#28536F", text_color=TEXT),
         "accent": dict(fg_color=ACCENT_SOFT, hover_color="#235066", text_color=ACCENT),
         "ghost": dict(fg_color="transparent", hover_color=PANEL_HOVER, text_color=TEXT),
-        "danger": dict(fg_color=DANGER_SOFT, hover_color="#4A242B", text_color=DANGER),
+        "danger": dict(fg_color=DANGER_SOFT, hover_color="#4A242E", text_color=DANGER),
     }
     for key, value in presets.get(kind, presets["ghost"]).items():
         button.configure(**{key: value})
@@ -177,3 +177,148 @@ def style_scroll(frame, **kwargs):
     kwargs.setdefault("scrollbar_button_hover_color", MUTED)
     frame.configure(**kwargs)
     return frame
+
+
+# ---------------------------------------------------------------------------
+# Global scroll normalization
+# ---------------------------------------------------------------------------
+
+def _install_scroll_theme() -> None:
+    """Give every CTkScrollableFrame the MarwanaOS scrollbar colors by default.
+
+    Runs at import time so all apps — including ones that build raw
+    ``ctk.CTkScrollableFrame`` widgets — share one scrollbar look.
+    Explicit per-instance kwargs always win.
+    """
+    original_init = ctk.CTkScrollableFrame.__init__
+
+    def themed_init(self, *args, **kwargs):
+        kwargs.setdefault("scrollbar_button_color", BORDER_STRONG)
+        kwargs.setdefault("scrollbar_button_hover_color", MUTED)
+        original_init(self, *args, **kwargs)
+
+    ctk.CTkScrollableFrame.__init__ = themed_init
+
+
+_install_scroll_theme()
+
+
+# ---------------------------------------------------------------------------
+# Micro-interactions: smooth hover color tweens
+# ---------------------------------------------------------------------------
+
+def _hex_to_rgb(value):
+    value = value.lstrip("#")
+    if len(value) == 3:
+        value = "".join(ch * 2 for ch in value)
+    if len(value) != 6:
+        return None
+    try:
+        return tuple(int(value[i:i + 2], 16) for i in (0, 2, 4))
+    except ValueError:
+        return None
+
+
+def _rgb_to_hex(rgb):
+    return "#{:02X}{:02X}{:02X}".format(*[max(0, min(255, int(round(c)))) for c in rgb])
+
+
+def _lerp_color(a, b, t):
+    return tuple(a[i] + (b[i] - a[i]) * t for i in range(3))
+
+
+def animated_hover(widget, normal, hover, *, attr="fg_color", steps=6,
+                   step_ms=22, recursive=False):
+    """Tween ``attr`` between two ``#RRGGBB`` colors on pointer enter/leave.
+
+    ``recursive=True`` treats the widget and all descendants as one hover
+    surface (for cards made of frames/labels). Falls back to an instant
+    swap for non-hex colors like ``"transparent"`` or when motion is off.
+    """
+    rgb_a, rgb_b = _hex_to_rgb(str(normal)), _hex_to_rgb(str(hover))
+    if rgb_a is None or rgb_b is None:
+        return widget
+
+    state = {"job": None}
+
+    def motion_off():
+        try:
+            from ui.motion import motion_enabled
+            return not motion_enabled()
+        except Exception:
+            return False
+
+    def apply(target_rgb):
+        if state["job"] is not None:
+            try:
+                widget.after_cancel(state["job"])
+            except Exception:
+                pass
+            state["job"] = None
+        try:
+            start_rgb = _hex_to_rgb(str(widget.cget(attr))) or rgb_a
+        except Exception:
+            start_rgb = rgb_a
+        if motion_off() or start_rgb == target_rgb:
+            try:
+                widget.configure(**{attr: _rgb_to_hex(target_rgb)})
+            except Exception:
+                pass
+            return
+
+        def tick(i):
+            try:
+                if not widget.winfo_exists():
+                    return
+                t = min(1.0, i / steps)
+                eased = 1 - (1 - t) ** 3
+                widget.configure(**{attr: _rgb_to_hex(_lerp_color(start_rgb, target_rgb, eased))})
+                if t < 1.0:
+                    state["job"] = widget.after(step_ms, lambda: tick(i + 1))
+                else:
+                    state["job"] = None
+            except Exception:
+                pass
+
+        state["job"] = widget.after(step_ms, lambda: tick(1))
+
+    def inside():
+        try:
+            px, py = widget.winfo_pointerxy()
+            x0, y0 = widget.winfo_rootx(), widget.winfo_rooty()
+            return x0 <= px <= x0 + widget.winfo_width() and y0 <= py <= y0 + widget.winfo_height()
+        except Exception:
+            return False
+
+    def on_enter(_event=None):
+        apply(rgb_b)
+
+    def on_leave(_event=None):
+        if not recursive:
+            apply(rgb_a)
+            return
+        # Children fire their own Leave; only fade out once the pointer is
+        # truly outside the whole card.
+        def check():
+            if widget.winfo_exists() and not inside():
+                apply(rgb_a)
+        widget.after(70, check)
+
+    targets = [widget]
+    if recursive:
+        stack = [widget]
+        while stack:
+            try:
+                children = stack.pop().winfo_children()
+            except Exception:
+                continue
+            for child in children:
+                targets.append(child)
+                stack.append(child)
+    for target in targets:
+        try:
+            target.bind("<Enter>", on_enter, add="+")
+            target.bind("<Leave>", on_leave, add="+")
+        except Exception:
+            pass
+    return widget

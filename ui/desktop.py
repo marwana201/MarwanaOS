@@ -1,6 +1,10 @@
 import customtkinter as ctk
 from datetime import datetime
 from PIL import Image
+from PIL import ImageDraw
+from PIL import ImageEnhance
+from PIL import ImageFilter
+from PIL import ImageFont
 from PIL import ImageOps
 
 from core.config import WALLPAPER_PATH, load_config
@@ -9,9 +13,10 @@ from core.event_catalog import SystemEvents
 from core.notification_service import notification_service
 from core.window_manager import set_taskbar
 from ui.design import (
-    ACCENT, BG_ALT, BORDER, MUTED, PANEL, PANEL_ACTIVE, PANEL_HOVER, SUCCESS, TEXT,
-    card, font,
+    ACCENT, BG_ALT, BG_DEEPEST, BORDER, MUTED, PANEL, PANEL_ACTIVE,
+    PANEL_HOVER, TEXT, animated_hover, font,
 )
+from ui.motion import motion_enabled
 from ui.notification_center import NotificationCenter
 from ui.start_menu import StartMenu
 from ui.toast import ToastManager
@@ -46,17 +51,46 @@ class WallpaperCache:
         return image
 
 
+_GREETING_FONT_CACHE: dict = {}
+
+
+def _greeting_font(size: int, bold: bool = False):
+    key = (size, bold)
+    cached = _GREETING_FONT_CACHE.get(key)
+    if cached is not None:
+        return cached
+    name = "segoeuib.ttf" if bold else "segoeui.ttf"
+    try:
+        font_obj = ImageFont.truetype(name, size)
+    except Exception:
+        try:
+            font_obj = ImageFont.truetype("arial.ttf", size)
+        except Exception:
+            font_obj = ImageFont.load_default()
+    _GREETING_FONT_CACHE[key] = font_obj
+    return font_obj
+
+
 def scale_wallpaper(source, width, height, mode):
     """Scale one background the same way the desktop always has, at most once per size."""
     target = (max(1, int(width)), max(1, int(height)))
     if mode == "fill":
         return ImageOps.fit(source, target, method=Image.Resampling.LANCZOS)
-    if mode == "fit":
-        image = source.copy()
-        image.thumbnail(target, Image.Resampling.LANCZOS)
-        return image
     if mode == "stretch":
         return source.resize(target, Image.Resampling.LANCZOS)
+    if mode in ("fit", "center"):
+        # Whole image stays visible; the letterbox area is filled with a
+        # blurred, dimmed copy of the same wallpaper so no black bars show.
+        canvas = source.resize(target, Image.Resampling.LANCZOS)
+        canvas = canvas.filter(ImageFilter.GaussianBlur(30))
+        canvas = ImageEnhance.Brightness(canvas).enhance(0.9)
+        fitted = source.copy()
+        fitted.thumbnail(target, Image.Resampling.LANCZOS)
+        canvas.paste(
+            fitted,
+            ((target[0] - fitted.width) // 2, (target[1] - fitted.height) // 2),
+        )
+        return canvas
     return source.copy()
 
 
@@ -82,7 +116,7 @@ class Desktop:
 
         self.frame = ctk.CTkFrame(
             master,
-            fg_color="#070B12",
+            fg_color=BG_DEEPEST,
             corner_radius=0
         )
 
@@ -209,9 +243,72 @@ class Desktop:
         image = self._wallpaper_cache.get(
             self._wallpaper_source, width, height, mode, self._wallpaper_token
         )
-        self.wallpaper = ctk.CTkImage(light_image=image, dark_image=image, size=image.size)
-        self.wallpaper_label.configure(image=self.wallpaper)
+        self._wallpaper_base = image
+        self._set_wallpaper(self._compose_greeting(image))
         self._wallpaper_shown = key
+
+    def _set_wallpaper(self, image) -> None:
+        try:
+            if not self.wallpaper_label.winfo_exists():
+                return
+        except Exception:
+            return
+        try:
+            scaling = self.wallpaper_label._get_widget_scaling()
+        except Exception:
+            scaling = 1.0
+        if not scaling or scaling <= 0:
+            scaling = 1.0
+        # Tk reports physical pixels while CTkImage multiplies `size` by the
+        # DPI factor — divide it back out, otherwise the photo overflows the
+        # label and the wallpaper renders zoomed/cropped (greeting off-screen).
+        disp_size = (max(1, round(image.width / scaling)),
+                     max(1, round(image.height / scaling)))
+        self.wallpaper = ctk.CTkImage(light_image=image, dark_image=image, size=disp_size)
+        self.wallpaper_label.configure(image=self.wallpaper)
+
+    def _compose_greeting(self, image, y_offset: int = 0):
+        """Burn the greeting/date line into the wallpaper.
+
+        CustomTkinter labels can never be truly transparent over an image —
+        their internal canvas always paints a solid bg — so the text is
+        composited into the wallpaper pixels instead.
+        """
+        try:
+            now = datetime.now()
+            hour = now.hour
+            greeting = ("Goedemorgen" if hour < 12
+                        else "Goedemiddag" if hour < 18 else "Goedenavond")
+            date_line = now.strftime("%A %d %B %Y").capitalize()
+            img = image.copy()
+            draw = ImageDraw.Draw(img)
+            title_font = _greeting_font(30, True)
+            sub_font = _greeting_font(12)
+            ty = 30 + y_offset
+            draw.text((42, ty + 2), greeting, font=title_font, fill=(3, 5, 9))
+            draw.text((40, ty), greeting, font=title_font, fill=(255, 255, 255))
+            sy = 75 + y_offset
+            line = f"{date_line}  ·  MARWANAOS"
+            draw.text((45, sy + 1), line, font=sub_font, fill=(3, 5, 9))
+            draw.text((44, sy), line, font=sub_font, fill=(143, 169, 187))
+            return img
+        except Exception:
+            return image
+
+    def _play_greeting_entrance(self) -> None:
+        """Slide the baked-in greeting upward once (motion-config aware)."""
+        base = getattr(self, "_wallpaper_base", None)
+        if base is None or not motion_enabled():
+            return
+        steps = 10
+        for i in range(1, steps + 1):
+            t = i / steps
+            eased = 1 - (1 - t) ** 3
+            offset = round(20 * (1 - eased))
+            self.master.after(
+                500 + i * 18,
+                lambda o=offset: self._set_wallpaper(self._compose_greeting(base, o)),
+            )
 
 
     # ========================================================
@@ -221,80 +318,11 @@ class Desktop:
     def build_desktop(self):
 
         # ====================================================
-        # TITLE
+        # GREETING
         # ====================================================
-
-        now = datetime.now()
-        hour = now.hour
-        greeting = "Goedemorgen" if hour < 12 else ("Goedemiddag" if hour < 18 else "Goedenavond")
-        date_line = now.strftime("%A %d %B %Y").capitalize()
-
-        title = ctk.CTkLabel(
-            self.frame,
-            text=greeting,
-            font=font("display", "bold"),
-            text_color="#FFFFFF"
-        )
-
-        title.place(
-            x=35,
-            y=28
-        )
-
-        subtitle = ctk.CTkLabel(
-            self.frame,
-            text=f"{date_line}  ·  MARWANAOS",
-            font=font("small"),
-            text_color=MUTED
-        )
-
-        subtitle.place(
-            x=38,
-            y=76
-        )
-
-
-        # ====================================================
-        # SYSTEM STATUS
-        # ====================================================
-
-        status = card(
-            self.frame,
-            width=230,
-            height=118,
-            fg_color="#0B1420",
-            corner_radius=14,
-        )
-
-        status.place(
-            relx=1.0,
-            x=-35,
-            y=30,
-            anchor="ne"
-        )
-
-        ctk.CTkLabel(
-            status,
-            text="SYSTEM STATUS",
-            font=font("micro", "bold", mono=True),
-            text_color=MUTED
-        ).pack(
-            anchor="w",
-            padx=18,
-            pady=(14, 10)
-        )
-
-        for label in ("CORE ONLINE", "DISPLAY ONLINE", "AI RUNTIME"):
-            ctk.CTkLabel(
-                status,
-                text=f"●  {label}",
-                text_color=SUCCESS,
-                font=font("small", mono=True)
-            ).pack(
-                anchor="w",
-                padx=18,
-                pady=2
-            )
+        # Drawn into the wallpaper itself (see _compose_greeting) — a
+        # CustomTkinter label can never be truly transparent over an image.
+        self.master.after(500, self._play_greeting_entrance)
 
 
         # ====================================================
@@ -330,13 +358,14 @@ class Desktop:
             height=40,
             corner_radius=10,
             fg_color=PANEL,
-            hover_color=PANEL_HOVER,
+            hover_color=PANEL,
             border_width=1,
             border_color=BORDER,
             text_color=TEXT,
             font=font("small", "bold"),
             command=self.toggle_start_menu
         )
+        animated_hover(self.start_button, PANEL, PANEL_HOVER)
 
         self.start_button.pack(
             side="left",
@@ -355,6 +384,7 @@ class Desktop:
         # NOTIFICATION CENTER TRAY BUTTON & INDICATOR
         # ====================================================
         self.notification_center = NotificationCenter(self.frame, on_state_change=self._on_notif_center_toggle)
+        self.toast_manager._detail_opener = self.notification_center._open_detail
         self.notif_button = ctk.CTkButton(
             self.taskbar,
             text="🔔",

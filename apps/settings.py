@@ -1,4 +1,5 @@
 import copy
+import os
 import sys
 import platform
 from pathlib import Path
@@ -12,6 +13,7 @@ from core.config import DEFAULT_CONFIG, CONFIG_FILE, last_config_error, load_con
 from core.data_store import copy_wallpaper
 from core.ai_runtime import AIRuntimeManager
 from core.i18n import tr
+from ui.design import BORDER, MUTED, TEXT, font, primary, style_entry, style_scroll
 
 
 def open_settings(app):
@@ -63,8 +65,8 @@ def open_settings(app):
         ctk.CTkLabel(
             parent,
             text=text,
-            font=("Arial", 12, "bold"),
-            text_color="#8FA9BB"
+            font=font("small", "bold"),
+            text_color=MUTED
         ).pack(anchor="w", padx=20, pady=(10, 2))
 
     def segmented(parent, options, variable, command, **kwargs):
@@ -137,7 +139,7 @@ def open_settings(app):
             if validate_fn is not None:
                 problem = validate_fn(shortcut)
                 if problem:
-                    value_label.configure(text=problem, text_color="#FF8080")
+                    value_label.configure(text=problem, text_color="#FF6B6B")
                     return
 
             apply_fn(shortcut)
@@ -202,7 +204,8 @@ def open_settings(app):
     root = ctk.CTkFrame(window, fg_color="transparent")
     root.pack(fill="both", expand=True, padx=10, pady=10)
 
-    nav = ctk.CTkFrame(root, width=200, fg_color="#111B28", corner_radius=12)
+    nav = ctk.CTkFrame(root, width=210, fg_color="#070B12", corner_radius=14,
+                      border_width=1, border_color=BORDER)
     nav.pack(side="left", fill="y")
     nav.pack_propagate(False)
 
@@ -211,9 +214,10 @@ def open_settings(app):
         nav,
         textvariable=search_var,
         placeholder_text=T("search_placeholder"),
-        width=170,
-        height=34
+        width=180,
+        height=36
     )
+    style_entry(search_box, font=font("small"))
     search_box.pack(anchor="w", padx=12, pady=(14, 6))
 
     nav_buttons = {}
@@ -223,6 +227,7 @@ def open_settings(app):
     content_area.pack(side="left", fill="both", expand=True, padx=(10, 0))
 
     scroll = ctk.CTkScrollableFrame(content_area, fg_color="transparent")
+    style_scroll(scroll)
     scroll.pack(fill="both", expand=True)
 
     pages = {}
@@ -258,11 +263,11 @@ def open_settings(app):
 
     def build_home(p):
         ctk.CTkLabel(
-            p, text=T("home_title"), font=("Arial", 18, "bold"), text_color="#FFFFFF"
+            p, text=T("home_title"), font=font("title", "bold"), text_color=TEXT
         ).pack(anchor="w", padx=20, pady=(8, 4))
         ctk.CTkLabel(
-            p, text=T("home_desc"), font=("Segoe UI", 12),
-            text_color="#8FA9BB", justify="left", wraplength=560
+            p, text=T("home_desc"), font=font("body"),
+            text_color=MUTED, justify="left", wraplength=560
         ).pack(anchor="w", padx=20, pady=(0, 12))
 
         info = ctk.CTkFrame(p, fg_color="#111B28", corner_radius=12)
@@ -282,7 +287,7 @@ def open_settings(app):
             ctk.CTkLabel(
                 info,
                 text=f"{T('config_warning')}\n{T('error')}: {config_error}",
-                justify="left", font=("Consolas", 12), text_color="#FF8080"
+                justify="left", font=("Consolas", 12), text_color="#FF6B6B"
             ).pack(anchor="w", padx=20, pady=(0, 14))
 
         # ---- Quick stats card ----
@@ -352,7 +357,7 @@ def open_settings(app):
                     personal["wallpaper_path"] = str(copy_wallpaper(path))
                     wallpaper_status.configure(text=T("wallpaper_applied"))
                 except Exception:
-                    wallpaper_status.configure(text=T("wallpaper_broken"), text_color="#FF8080")
+                    wallpaper_status.configure(text=T("wallpaper_broken"), text_color="#FF6B6B")
                     return
             personal["wallpaper_mode"] = wallpaper_mode.get()
             save_config(config)
@@ -556,10 +561,14 @@ def open_settings(app):
             manager = getattr(app, "ai_runtime", None) or AIRuntimeManager()
 
             def done(ready, status):
-                window.after(0, lambda: runtime_status.configure(
-                    text=(T("runtime_ok") if ready else status.get("last_error") or status.get("message")),
-                    text_color="#4CC38A" if ready else "#CC5555"
-                ))
+                try:
+                    if window.winfo_exists():
+                        window.after(0, lambda: runtime_status.configure(
+                            text=(T("runtime_ok") if ready else status.get("last_error") or status.get("message")),
+                            text_color="#4CC38A" if ready else "#FF6B6B"
+                        ))
+                except Exception:
+                    pass
 
             manager.ensure_running_background(done, force=True)
 
@@ -593,6 +602,7 @@ def open_settings(app):
         notif_retention = ctk.StringVar(value=str(notif_cfg.get("retention_days", 7)))
         notif_max_visible = ctk.StringVar(value=str(notif_cfg.get("max_visible_toasts", 4)))
         notif_position = ctk.StringVar(value=notif_cfg.get("position", "top-right"))
+        notif_toast_size = ctk.StringVar(value=notif_cfg.get("toast_size", "normal"))
         quiet = notif_cfg.get("quiet_hours", {}) or {}
         q_enabled = ctk.BooleanVar(value=quiet.get("enabled", False))
         q_start = ctk.StringVar(value=str(quiet.get("start", "08:00")))
@@ -625,6 +635,7 @@ def open_settings(app):
             except (TypeError, ValueError):
                 nc["max_visible_toasts"] = 4
             nc["position"] = notif_position.get()
+            nc["toast_size"] = notif_toast_size.get()
             nc["quiet_hours"] = {
                 "enabled": q_enabled.get(),
                 "start": q_start.get().strip() or "08:00",
@@ -677,6 +688,15 @@ def open_settings(app):
         ctk.CTkButton(
             toast_frame, text=T("save"), width=70, command=save_notif_settings
         ).pack(side="left", padx=(10, 0))
+
+        size_frame = ctk.CTkFrame(p, fg_color="transparent")
+        size_frame.pack(anchor="w", padx=20, pady=(4, 6))
+        ctk.CTkLabel(size_frame, text=T("toast_size"), font=("Segoe UI", 12), text_color="#8FA9BB").pack(side="left", padx=(0, 8))
+        segmented(
+            size_frame,
+            [(v, T("size_" + v)) for v in ("compact", "normal", "large")],
+            notif_toast_size, save_notif_settings
+        ).pack(side="left")
 
         # ---- Quiet hours (Focus mode during lessons) ----
         sublabel(p, T("quiet_hours"))
@@ -773,7 +793,7 @@ def open_settings(app):
                 ctk.CTkSwitch(row, text=app_name, variable=var, command=toggle, width=50).pack(side="left")
                 ctk.CTkButton(
                     row, text="✕", width=28, height=24, fg_color="transparent",
-                    hover_color="#3a2020", text_color="#FF8080",
+                    hover_color="#3A1E24", text_color="#FF6B6B",
                     command=lambda n=app_name: remove_filter(n)
                 ).pack(side="right")
 
@@ -824,7 +844,7 @@ def open_settings(app):
                 ctk.CTkLabel(row, text="★ " + name, font=("Segoe UI", 11), text_color="#EAF3F8").pack(side="left")
                 ctk.CTkButton(
                     row, text="✕", width=28, height=24, fg_color="transparent",
-                    hover_color="#3a2020", text_color="#FF8080",
+                    hover_color="#3A1E24", text_color="#FF6B6B",
                     command=lambda n=name: remove_favorite(n)
                 ).pack(side="right")
 
@@ -979,7 +999,7 @@ def open_settings(app):
                     if status.error_message:
                         update_status.configure(
                             text=f"{T('check_failed')}\n{status.error_message}",
-                            text_color="#CC5555"
+                            text_color="#FF6B6B"
                         )
                     elif status.is_available:
                         install_button.configure(state="normal")
@@ -1001,7 +1021,11 @@ def open_settings(app):
                             ),
                             text_color="#4CC38A"
                         )
-                window.after(0, _apply)
+                try:
+                    if window.winfo_exists():
+                        window.after(0, _apply)
+                except Exception:
+                    pass
 
             auto_update_service.check_for_updates_async(manual=True, on_complete=_on_check_done)
 
@@ -1039,15 +1063,15 @@ def open_settings(app):
                 app.after(800, app.destroy)
             else:
                 install_button.configure(text=T("install_update"), state="normal")
-                update_status.configure(text=T("updater_failed"), text_color="#CC5555")
+                update_status.configure(text=T("updater_failed"), text_color="#FF6B6B")
 
-        install_button = ctk.CTkButton(
+        install_button = primary(
             p,
-            text=T("install_update"),
-            width=250, height=40, corner_radius=8,
-            fg_color="#1d4ed8", hover_color="#1e40af",
+            T("install_update"),
+            install_update,
+            kind="accent",
+            width=250, height=40,
             state="disabled",
-            command=install_update
         )
         install_button.pack(anchor="w", padx=20, pady=(0, 5))
 
@@ -1071,7 +1095,7 @@ def open_settings(app):
             if path is None:
                 ctk.CTkLabel(
                     dlg, text=T("release_notes_missing"),
-                    font=("Segoe UI", 12), text_color="#8FA9BB",
+                    font=font("small"), text_color=MUTED,
                     justify="left", wraplength=560
                 ).pack(anchor="w", padx=20, pady=20)
                 return
@@ -1181,9 +1205,80 @@ def open_settings(app):
                     autostart_status.configure(text=T("autostart_off"), text_color="#8FA9BB")
                 winreg.CloseKey(key)
             except Exception as err:
-                autostart_status.configure(text=str(err), text_color="#FF8080")
+                autostart_status.configure(text=str(err), text_color="#FF6B6B")
 
         switch_row(p, T("start_with_windows"), autostart_var, toggle_autostart)
+
+        minimized_var = ctk.BooleanVar(
+            value=bool(load_config().get("startup", {}).get("minimized")))
+
+        def toggle_minimized():
+            cfg = load_config()
+            cfg.setdefault("startup", {})["minimized"] = minimized_var.get()
+            save_config(cfg)
+
+        switch_row(p, T("start_minimized"), minimized_var, toggle_minimized)
+        ctk.CTkLabel(
+            p, text=T("start_minimized_desc"), font=("Segoe UI", 10),
+            text_color="#8FA9BB", justify="left", wraplength=560
+        ).pack(anchor="w", padx=20, pady=(0, 6))
+
+        shortcut_status = ctk.CTkLabel(
+            p, text="", font=("Segoe UI", 11), text_color="#8FA9BB")
+        shortcut_status.pack(anchor="w", padx=20, pady=(0, 4))
+
+        def create_start_menu_shortcut():
+            import subprocess as _sp
+            project_dir = str(Path(__file__).resolve().parent.parent)
+            main_py = os.path.join(project_dir, "main.py")
+            if not os.path.isfile(main_py):
+                shortcut_status.configure(
+                    text="main.py niet gevonden", text_color="#FF6B6B")
+                return
+            frozen = bool(getattr(sys, "frozen", False))
+            if frozen:
+                target = sys.executable
+                arguments = ""
+            else:
+                target = sys.executable.replace("python.exe", "pythonw.exe")
+                if not os.path.isfile(target):
+                    target = sys.executable
+                arguments = f'"{main_py}"'
+            shortcut_dir = os.path.join(
+                os.environ.get("APPDATA", os.path.expanduser("~")),
+                "Microsoft", "Windows", "Start Menu", "Programs")
+            lnk = os.path.join(shortcut_dir, "MarwanaOS.lnk")
+            ps = (
+                "$ws=New-Object -ComObject WScript.Shell;"
+                f"$s=$ws.CreateShortcut('{lnk}');"
+                f"$s.TargetPath='{target}';"
+                f"$s.Arguments='{arguments}';"
+                f"$s.WorkingDirectory='{project_dir}';"
+                "$s.Save()"
+            )
+            try:
+                _sp.run(
+                    ["powershell", "-NoProfile", "-Command", ps],
+                    check=True, capture_output=True, timeout=15)
+                shortcut_status.configure(
+                    text=T("shortcut_created"), text_color="#4CC38A")
+            except Exception as err:
+                shortcut_status.configure(
+                    text=str(err), text_color="#FF6B6B")
+
+        def _shortcut_row(parent):
+            row = ctk.CTkFrame(parent, fg_color="transparent")
+            row.pack(fill="x", padx=20, pady=4)
+            ctk.CTkLabel(
+                row, text=T("start_menu_shortcut"), font=("Segoe UI", 12),
+                text_color="#E6F1F8"
+            ).pack(side="left")
+            ctk.CTkButton(
+                row, text=T("create"), width=90, height=30,
+                font=("Segoe UI", 11), fg_color="#1B3A4B",
+                hover_color="#2A4E63", command=create_start_menu_shortcut
+            ).pack(side="right")
+        _shortcut_row(p)
 
         # ---- User profiles ----
         sublabel(p, T("profiles"))
@@ -1234,7 +1329,7 @@ def open_settings(app):
                 ).pack(side="right", padx=(4, 0))
                 ctk.CTkButton(
                     row, text="✕", width=28, height=26, fg_color="transparent",
-                    hover_color="#3a2020", text_color="#FF8080",
+                    hover_color="#3A1E24", text_color="#FF6B6B",
                     command=lambda n=name: (profiles.pop(n, None), save_profiles(profiles), render_profiles())
                 ).pack(side="right")
 
@@ -1349,10 +1444,10 @@ def open_settings(app):
                 ok, msg = BackupManager().restore_snapshot(path, APP_DATA_DIR)
                 data_status.configure(
                     text=(T("restored_ok") if ok else T("restored_failed", error=msg)),
-                    text_color="#4CC38A" if ok else "#FF8080"
+                    text_color="#4CC38A" if ok else "#FF6B6B"
                 )
             except Exception as err:
-                data_status.configure(text=str(err), text_color="#FF8080")
+                data_status.configure(text=str(err), text_color="#FF6B6B")
 
         render_backups()
 
@@ -1372,15 +1467,15 @@ def open_settings(app):
                     if path.exists()
                 ]
                 if not sources:
-                    data_status.configure(text=T("backup_failed"), text_color="#FF8080")
+                    data_status.configure(text=T("backup_failed"), text_color="#FF6B6B")
                     return
                 result = BackupManager().create_snapshot(sources, label="manual", max_retention=10)
                 if result:
                     data_status.configure(text=T("backup_done", name=result.name))
                 else:
-                    data_status.configure(text=T("backup_failed"), text_color="#FF8080")
+                    data_status.configure(text=T("backup_failed"), text_color="#FF6B6B")
             except Exception as err:
-                data_status.configure(text=str(err), text_color="#FF8080")
+                data_status.configure(text=str(err), text_color="#FF6B6B")
 
         def export_config():
             path = filedialog.asksaveasfilename(
@@ -1395,7 +1490,7 @@ def open_settings(app):
                 shutil.copy2(CONFIG_FILE, path)
                 data_status.configure(text=T("export_done", name=Path(path).name))
             except OSError as err:
-                data_status.configure(text=str(err), text_color="#FF8080")
+                data_status.configure(text=str(err), text_color="#FF6B6B")
 
         def import_config():
             path = filedialog.askopenfilename(
@@ -1415,7 +1510,7 @@ def open_settings(app):
                 data_status.configure(text=T("import_done"), text_color="#4CC38A")
                 messagebox.showinfo(T("import_config"), T("import_done"), parent=window)
             except OSError as err:
-                data_status.configure(text=str(err), text_color="#FF8080")
+                data_status.configure(text=str(err), text_color="#FF6B6B")
 
         def wipe_chats():
             if not messagebox.askyesno(
@@ -1427,7 +1522,7 @@ def open_settings(app):
                 chat_sessions._write({"version": 1, "sessions": []})
                 data_status.configure(text=T("chats_wiped"))
             except Exception as err:
-                data_status.configure(text=str(err), text_color="#FF8080")
+                data_status.configure(text=str(err), text_color="#FF6B6B")
 
         btns = ctk.CTkFrame(p, fg_color="transparent")
         btns.pack(anchor="w", padx=20, pady=(0, 6))
@@ -1446,7 +1541,7 @@ def open_settings(app):
 
         ctk.CTkButton(
             p, text=T("wipe_chats"), width=220, height=34,
-            fg_color="#3A1E24", hover_color="#7f1d1d",
+            fg_color="#3A1E24", hover_color="#4A242E",
             command=wipe_chats
         ).pack(anchor="w", padx=20, pady=(10, 20))
 
@@ -1529,7 +1624,7 @@ def open_settings(app):
             p,
             text=T("reset_all_button"),
             width=280, height=38, corner_radius=8,
-            fg_color="#7f1d1d", hover_color="#991b1b",
+            fg_color="#4A242E", hover_color="#5A2B36",
             command=reset_all_settings
         ).pack(anchor="w", padx=20, pady=(0, 20))
 

@@ -130,11 +130,11 @@ PALETTE = {
     "sidebar": "#FAFAFB",          # Light gray sidebar
     "toolbar": "#FFFFFF",          # White floating toolbar background
     "card_bg": "#FFFFFF",          # Page card background
-    "card_active": "#F5F3FF",      # Soft lavender active card fill
-    "card_border_active": "#7C3AED", # Purple active card border
-    "card_border_idle": "#E5E7EB", # Light border
-    "accent": "#7C3AED",           # Primary accent
-    "accent_hover": "#6D28D9",     # Darker accent on hover
+    "card_active": "#E6F6FA",      # Soft cyan active card fill
+    "card_border_active": "#0E7490", # Deep cyan active card border
+    "card_border_idle": "#E2E8F0", # Light border
+    "accent": "#0E7490",           # Primary accent
+    "accent_hover": "#155E75",     # Darker accent on hover
     "btn_bg": "#F3F4F6",           # Neutral button background
     "btn_hover": "#E5E7EB",        # Light hover background
     "text_main": "#1F2937",        # Dark main text
@@ -437,9 +437,9 @@ class ModernWhiteboardApp:
                     width=38,
                     height=38,
                     corner_radius=19,
-                    fg_color="#EDE9FE" if is_active else "transparent",
+                    fg_color="#D7F1F6" if is_active else "transparent",
                     hover_color=PALETTE["btn_hover"],
-                    text_color="#7C3AED" if is_active else "#4B5563",
+                    text_color="#0E7490" if is_active else "#4B5563",
                     font=ctk.CTkFont(family="Segoe UI Symbol", size=16, weight="bold"),
                     command=lambda tid=tool_id: self._on_toolbar_button_click(tid),
                 )
@@ -489,7 +489,7 @@ class ModernWhiteboardApp:
             header,
             text="🎚 Parameters & Schuifregelaars",
             font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
-            text_color="#7C3AED",
+            text_color="#0E7490",
         )
         lbl.pack(side="left")
         btn_close = ctk.CTkButton(
@@ -531,7 +531,7 @@ class ModernWhiteboardApp:
             header,
             text="🧮 Algebra & Vergelijkingen",
             font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
-            text_color="#7C3AED",
+            text_color="#0E7490",
         )
         lbl.pack(side="left")
         btn_close = ctk.CTkButton(
@@ -554,8 +554,8 @@ class ModernWhiteboardApp:
         self.seg_algebra_mode = ctk.CTkSegmentedButton(
             body,
             values=["Vergelijking", "Ongelijkheid", "Stelsel", "Vereenvoudig"],
-            selected_color="#7C3AED",
-            selected_hover_color="#6D28D9",
+            selected_color="#0E7490",
+            selected_hover_color="#155E75",
             command=self._on_algebra_mode_changed,
         )
         self.seg_algebra_mode.set("Vergelijking")
@@ -570,7 +570,7 @@ class ModernWhiteboardApp:
         btn_row.pack(fill="x", pady=4)
         ctk.CTkButton(
             btn_row, text="= Bereken & Los Op", height=28, corner_radius=6,
-            fg_color="#7C3AED", hover_color="#6D28D9", text_color="#FFFFFF",
+            fg_color="#0E7490", hover_color="#155E75", text_color="#FFFFFF",
             font=ctk.CTkFont(size=11, weight="bold"),
             command=self._on_solve_algebra_full,
         ).pack(side="left", fill="x", expand=True, padx=(0, 4))
@@ -586,7 +586,7 @@ class ModernWhiteboardApp:
             body, text="Voer een vergelijking in en klik op 'Bereken & Los Op'",
             font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
             text_color="#5B21B6",
-            fg_color="#EDE9FE",
+            fg_color="#D7F1F6",
             corner_radius=6,
             padx=8, pady=6,
             justify="left",
@@ -614,7 +614,7 @@ class ModernWhiteboardApp:
             self.ribbon_controls,
             text=tool_names.get(self.current_tool, self.current_tool),
             font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
-            text_color="#7C3AED",
+            text_color="#0E7490",
         )
         lbl.pack(side="left", padx=(6, 8), pady=3)
 
@@ -632,7 +632,7 @@ class ModernWhiteboardApp:
                     self.ribbon_controls, text="", width=18, height=18, corner_radius=9,
                     fg_color=col, hover_color=col,
                     border_width=2 if is_sel else 0,
-                    border_color="#7C3AED" if is_sel else "#E5E7EB",
+                    border_color="#0E7490" if is_sel else "#E5E7EB",
                     command=lambda c=col: self._set_pen_color(c),
                 ).pack(side="left", padx=2, pady=5)
 
@@ -641,9 +641,9 @@ class ModernWhiteboardApp:
                 is_sel = (abs(self.pen_width - w_val) < 0.2)
                 ctk.CTkButton(
                     self.ribbon_controls, text=w_label, width=46, height=24, corner_radius=12,
-                    fg_color="#EDE9FE" if is_sel else "#F3F4F6",
+                    fg_color="#D7F1F6" if is_sel else "#F3F4F6",
                     hover_color="#DDD6FE" if is_sel else "#E5E7EB",
-                    text_color="#7C3AED" if is_sel else "#374151",
+                    text_color="#0E7490" if is_sel else "#374151",
                     font=ctk.CTkFont(size=10, weight="bold" if is_sel else "normal"),
                     command=lambda val=w_val: self._set_pen_width(val),
                 ).pack(side="left", padx=2, pady=5)
@@ -657,7 +657,7 @@ class ModernWhiteboardApp:
                     self.ribbon_controls, text="", width=18, height=18, corner_radius=9,
                     fg_color=col, hover_color=col,
                     border_width=2 if is_sel else 0,
-                    border_color="#7C3AED" if is_sel else "#E5E7EB",
+                    border_color="#0E7490" if is_sel else "#E5E7EB",
                     command=lambda c=col: self._set_highlighter_color(c),
                 ).pack(side="left", padx=2, pady=5)
 
@@ -666,9 +666,9 @@ class ModernWhiteboardApp:
                 is_sel = (abs(self.highlighter_width - w_val) < 0.5)
                 ctk.CTkButton(
                     self.ribbon_controls, text=w_label, width=46, height=24, corner_radius=12,
-                    fg_color="#EDE9FE" if is_sel else "#F3F4F6",
+                    fg_color="#D7F1F6" if is_sel else "#F3F4F6",
                     hover_color="#DDD6FE" if is_sel else "#E5E7EB",
-                    text_color="#7C3AED" if is_sel else "#374151",
+                    text_color="#0E7490" if is_sel else "#374151",
                     font=ctk.CTkFont(size=10, weight="bold" if is_sel else "normal"),
                     command=lambda val=w_val: self._set_highlighter_width(val),
                 ).pack(side="left", padx=2, pady=5)
@@ -680,9 +680,9 @@ class ModernWhiteboardApp:
                 is_sel = (self.active_shape == s_id)
                 ctk.CTkButton(
                     self.ribbon_controls, text=s_name, height=24, corner_radius=12,
-                    fg_color="#EDE9FE" if is_sel else "#F3F4F6",
+                    fg_color="#D7F1F6" if is_sel else "#F3F4F6",
                     hover_color="#DDD6FE" if is_sel else "#E5E7EB",
-                    text_color="#7C3AED" if is_sel else "#374151",
+                    text_color="#0E7490" if is_sel else "#374151",
                     font=ctk.CTkFont(size=10, weight="bold" if is_sel else "normal"),
                     command=lambda sid=s_id: self._set_active_shape(sid),
                 ).pack(side="left", padx=2, pady=5)
@@ -695,19 +695,19 @@ class ModernWhiteboardApp:
                     self.ribbon_controls, text="", width=16, height=16, corner_radius=8,
                     fg_color=col, hover_color=col,
                     border_width=2 if is_sel else 0,
-                    border_color="#7C3AED" if is_sel else "#E5E7EB",
+                    border_color="#0E7490" if is_sel else "#E5E7EB",
                     command=lambda c=col: self._set_shape_stroke(c),
                 ).pack(side="left", padx=2, pady=6)
 
             _add_ribbon_sep()
-            shape_fills = [("", "Geen"), ("#EDE9FE", "Paars"), ("#DBEAFE", "Blauw"), ("#FEF3C7", "Geel")]
+            shape_fills = [("", "Geen"), ("#D7F1F6", "Paars"), ("#DBEAFE", "Blauw"), ("#FEF3C7", "Geel")]
             for f_val, f_lbl in shape_fills:
                 is_sel = (self.shape_fill_color == f_val)
                 ctk.CTkButton(
                     self.ribbon_controls, text=f_lbl, width=38, height=22, corner_radius=11,
-                    fg_color="#EDE9FE" if is_sel else "#F3F4F6",
+                    fg_color="#D7F1F6" if is_sel else "#F3F4F6",
                     hover_color="#DDD6FE" if is_sel else "#E5E7EB",
-                    text_color="#7C3AED" if is_sel else "#374151",
+                    text_color="#0E7490" if is_sel else "#374151",
                     font=ctk.CTkFont(size=9, weight="bold" if is_sel else "normal"),
                     command=lambda fv=f_val: self._set_shape_fill(fv),
                 ).pack(side="left", padx=1, pady=6)
@@ -723,16 +723,16 @@ class ModernWhiteboardApp:
                 is_sel = (self.active_geo_tool == gid)
                 ctk.CTkButton(
                     self.ribbon_controls, text=gname, height=24, corner_radius=12,
-                    fg_color="#EDE9FE" if is_sel else "#F3F4F6",
+                    fg_color="#D7F1F6" if is_sel else "#F3F4F6",
                     hover_color="#DDD6FE" if is_sel else "#E5E7EB",
-                    text_color="#7C3AED" if is_sel else "#374151",
+                    text_color="#0E7490" if is_sel else "#374151",
                     font=ctk.CTkFont(size=10, weight="bold" if is_sel else "normal"),
                     command=lambda i=gid: self._set_active_geo_tool(i),
                 ).pack(side="left", padx=1, pady=5)
 
         elif self.current_tool == "formula":
             _add_ribbon_sep()
-            ctk.CTkLabel(self.ribbon_controls, text="f(x) =", font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"), text_color="#7C3AED").pack(side="left", padx=(2, 2))
+            ctk.CTkLabel(self.ribbon_controls, text="f(x) =", font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"), text_color="#0E7490").pack(side="left", padx=(2, 2))
             self.entry_function = ctk.CTkEntry(
                 self.ribbon_controls, width=150, height=26, corner_radius=6,
                 fg_color="#FFFFFF", border_color="#D1D5DB",
@@ -744,7 +744,7 @@ class ModernWhiteboardApp:
 
             ctk.CTkButton(
                 self.ribbon_controls, text="+ Plot", width=50, height=24, corner_radius=12,
-                fg_color="#7C3AED", hover_color="#6D28D9",
+                fg_color="#0E7490", hover_color="#155E75",
                 text_color="#FFFFFF", font=ctk.CTkFont(size=10, weight="bold"),
                 command=self._on_add_function_plot,
             ).pack(side="left", padx=2, pady=5)
@@ -758,9 +758,9 @@ class ModernWhiteboardApp:
 
             ctk.CTkButton(
                 self.ribbon_controls, text="📐 Assen", width=56, height=24, corner_radius=12,
-                fg_color="#EDE9FE" if self.doc.active_page.background.show_axes else "#F3F4F6",
+                fg_color="#D7F1F6" if self.doc.active_page.background.show_axes else "#F3F4F6",
                 hover_color="#DDD6FE" if self.doc.active_page.background.show_axes else "#E5E7EB",
-                text_color="#7C3AED" if self.doc.active_page.background.show_axes else "#374151",
+                text_color="#0E7490" if self.doc.active_page.background.show_axes else "#374151",
                 font=ctk.CTkFont(size=10),
                 command=self._toggle_axes,
             ).pack(side="left", padx=2, pady=5)
@@ -778,7 +778,7 @@ class ModernWhiteboardApp:
 
             ctk.CTkButton(
                 self.ribbon_controls, text="= Los Op", width=58, height=24, corner_radius=12,
-                fg_color="#7C3AED", hover_color="#6D28D9",
+                fg_color="#0E7490", hover_color="#155E75",
                 text_color="#FFFFFF", font=ctk.CTkFont(size=10, weight="bold"),
                 command=self._on_solve_algebra_quick,
             ).pack(side="left", padx=2, pady=5)
@@ -793,7 +793,7 @@ class ModernWhiteboardApp:
         elif self.current_tool == "select" and self.selection_mgr.has_selection:
             _add_ribbon_sep()
             sel_objs = self.selection_mgr.get_selected_objects(self.doc.active_page)
-            ctk.CTkLabel(self.ribbon_controls, text=f"{len(sel_objs)} geselecteerd", font=ctk.CTkFont(size=10, weight="bold"), text_color="#7C3AED").pack(side="left", padx=(2, 4))
+            ctk.CTkLabel(self.ribbon_controls, text=f"{len(sel_objs)} geselecteerd", font=ctk.CTkFont(size=10, weight="bold"), text_color="#0E7490").pack(side="left", padx=(2, 4))
 
             for col in ["#7C3AED", "#1F2937", "#2563EB", "#DC2626", "#16A34A"]:
                 ctk.CTkButton(
@@ -860,7 +860,7 @@ class ModernWhiteboardApp:
                 self.pages_scroll,
                 fg_color="#F5F3FF" if is_active else "#FFFFFF",
                 border_width=2 if is_active else 1,
-                border_color="#7C3AED" if is_active else "#E5E7EB",
+                border_color="#0E7490" if is_active else "#E5E7EB",
                 corner_radius=8,
                 height=76,
             )
@@ -878,8 +878,8 @@ class ModernWhiteboardApp:
                 width=20,
                 height=20,
                 corner_radius=10,
-                fg_color="#EDE9FE" if is_active else "#F3F4F6",
-                text_color="#7C3AED" if is_active else "#6B7280",
+                fg_color="#D7F1F6" if is_active else "#F3F4F6",
+                text_color="#0E7490" if is_active else "#6B7280",
                 font=ctk.CTkFont(family="Segoe UI", size=10, weight="bold"),
             )
             num_badge.pack(side="left")
@@ -953,8 +953,8 @@ class ModernWhiteboardApp:
         for tid, btn in self.tool_buttons.items():
             is_cur = (tid == tool_id)
             btn.configure(
-                fg_color="#EDE9FE" if is_cur else "transparent",
-                text_color="#7C3AED" if is_cur else "#6B7280",
+                fg_color="#D7F1F6" if is_cur else "transparent",
+                text_color="#0E7490" if is_cur else "#6B7280",
             )
         self._update_ribbon_ui()
         if tool_id == "move":
@@ -1114,7 +1114,7 @@ class ModernWhiteboardApp:
 
     def _show_canvas_settings_menu(self) -> None:
         """Dropdown menu for view and canvas settings (Weergave-instellingen)."""
-        menu = tk.Menu(self.root, tearoff=0, font=("Segoe UI", 10), bg="#FFFFFF", fg="#1F2937", activebackground="#EDE9FE", activeforeground="#7C3AED")
+        menu = tk.Menu(self.root, tearoff=0, font=("Segoe UI", 10), bg="#FFFFFF", fg="#1F2937", activebackground="#D7F1F6", activeforeground="#0E7490")
         
         # Menu Title Header (disabled label)
         menu.add_command(label="── Weergave-instellingen ──", state="disabled")
@@ -1254,7 +1254,7 @@ class ModernWhiteboardApp:
             header_row,
             text=f"{param} =",
             font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
-            text_color="#7C3AED",
+            text_color="#0E7490",
             width=25,
             anchor="w",
         )
@@ -1279,9 +1279,9 @@ class ModernWhiteboardApp:
             width=24,
             height=24,
             corner_radius=4,
-            fg_color="#EDE9FE" if is_playing else "#F3F4F6",
+            fg_color="#D7F1F6" if is_playing else "#F3F4F6",
             hover_color="#DDD6FE",
-            text_color="#7C3AED",
+            text_color="#0E7490",
             font=ctk.CTkFont(size=11),
             command=lambda p=param: self._toggle_param_animation(p),
         )
@@ -1311,9 +1311,9 @@ class ModernWhiteboardApp:
             to=max_val,
             number_of_steps=int((max_val - min_val) / step),
             height=16,
-            progress_color="#7C3AED",
-            button_color="#7C3AED",
-            button_hover_color="#6D28D9",
+            progress_color="#0E7490",
+            button_color="#0E7490",
+            button_hover_color="#155E75",
             command=lambda val, p=param: self._on_slider_moved(p, val),
         )
         slider.set(curr_val)
@@ -1390,7 +1390,7 @@ class ModernWhiteboardApp:
             if param not in self.param_anim_directions:
                 self.param_anim_directions[param] = 1.0
             if param in self.slider_widgets:
-                self.slider_widgets[param]["btn_anim"].configure(text="⏸", fg_color="#EDE9FE")
+                self.slider_widgets[param]["btn_anim"].configure(text="⏸", fg_color="#D7F1F6")
             if not self._param_anim_job:
                 self._run_param_animation_step()
 
@@ -2238,7 +2238,7 @@ class ModernWhiteboardApp:
                 sx1, sy1, sx2, sy2,
                 outline=PALETTE["accent"],
                 dash=(3, 2),
-                fill="#EDE9FE",
+                fill="#D7F1F6",
                 stipple="gray25",
                 tags="marquee_box",
             )

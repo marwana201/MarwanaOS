@@ -7,8 +7,8 @@ import customtkinter as ctk
 from core.data_store import read_json, write_json
 from core.window_manager import register_window
 from ui.design import (
-    ACCENT, ACCENT_SOFT, BG, BORDER, MUTED, PANEL, PANEL_ACTIVE, PANEL_HOVER,
-    TEXT, card, font, primary, section_label, style_button, style_entry,
+    ACCENT, ACCENT_SOFT, BG, MUTED, PANEL, PANEL_HOVER, TEXT, card, font,
+    section_label,
 )
 
 SAFE = {key: getattr(math, key) for key in ("sin", "cos", "tan", "sqrt", "log", "log10", "pi", "e", "radians")}
@@ -28,7 +28,7 @@ def open_calculator(app):
     ctk.CTkLabel(header, text="Rekenmachine", font=font("heading", "bold"), text_color=TEXT).pack(side="left")
     section_label(header, "Scientific", text_color=MUTED).pack(side="right", pady=8)
 
-    display_card = card(w, fg_color="#0B1420")
+    display_card = card(w, fg_color="#070B12")
     display_card.pack(fill="x", padx=20, pady=(6, 4))
     display = ctk.CTkEntry(display_card, height=56, font=font("title", mono=True),
                            justify="right", border_width=0, fg_color="transparent",
@@ -49,7 +49,7 @@ def open_calculator(app):
             history.insert(0, {"expression": display.get(), "result": str(value)})
             write_json("calculator_history.json", history[:50])
         except Exception as e:
-            result.configure(text=f"Fout: {e}", text_color="#FF8080")
+            result.configure(text=f"Fout: {e}", text_color="#FF6B6B")
 
     grid = ctk.CTkFrame(w, fg_color="transparent")
     grid.pack(fill="both", expand=True, padx=20, pady=12)
@@ -65,8 +65,8 @@ def open_calculator(app):
                                 command=calculate)
         elif key == "C":
             btn = ctk.CTkButton(grid, text="C", height=48, corner_radius=10,
-                                fg_color="#3A1E24", hover_color="#4A242B",
-                                text_color="#FF8A80", font=font("body", "bold"),
+                                fg_color="#3A1E24", hover_color="#4A242E",
+                                text_color="#FF6B6B", font=font("body", "bold"),
                                 command=lambda: (display.delete(0, "end"), result.configure(text="")))
         elif key in "/*-+(":
             btn = ctk.CTkButton(grid, text=key, height=48, corner_radius=10,

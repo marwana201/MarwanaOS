@@ -106,6 +106,46 @@ def slide_fade_in(widget: Any, dy: int = -28, steps: int = 10,
     widget.after_idle(start)
 
 
+def slide_rise(widget: Any, dy: int = 14, steps: int = 5,
+               step_ms: int = 20) -> None:
+    """Geometry-only vertical slide for toplevels — no alpha channel.
+
+    ``-alpha`` per frame forces expensive layered-window updates on
+    Windows; pure window moves are dramatically cheaper on weak GPUs.
+    """
+    if not motion_enabled():
+        return
+    state: dict[str, Any] = {}
+
+    def start() -> None:
+        try:
+            if not widget.winfo_exists():
+                return
+            geo = widget.geometry()
+            parts = geo.replace("x", " ").replace("+", " ").split()
+            state["x"], state["y"] = (
+                (int(parts[2]), int(parts[3])) if len(parts) >= 4 else (0, 0))
+            widget.geometry(f"+{state['x']}+{state['y'] + dy}")
+        except Exception:
+            state["x"], state["y"] = 0, 0
+        tick(1)
+
+    def tick(i: int) -> None:
+        try:
+            if not widget.winfo_exists():
+                return
+            t = i / steps
+            eased = 1 - ((1 - t) ** 3)
+            widget.geometry(
+                f"+{state['x']}+{round(state['y'] + dy * (1 - eased))}")
+            if i < steps:
+                widget.after(step_ms, lambda: tick(i + 1))
+        except Exception:
+            pass
+
+    widget.after_idle(start)
+
+
 def animate_popup(widget: Any, dy: int = -14, steps: int = 8) -> None:
     """Standard entrance for app dialogs/popups: gentle drop + fade."""
     try:

@@ -46,6 +46,86 @@ _MATH_RANK = {"incorrect": 0, "unsupported": 1, "not_checked": 1, "failed": 0,
 _DIDACTIC_RANK = {"failed": 0, "insufficient": 0, "attention": 1,
                   "not_checked": 1, "approved": 2}
 
+# Fase 5B.8D: cap for a persisted REJECTED improvement proposal. Accepted
+# texts are never duplicated here (they live in msg["variants"]).
+_MAX_IMPROVEMENT_TEXT = 12000
+
+
+def _sanitize_improvement(value) -> dict:
+    """Tolerant reader/writer for the improvement transparency record."""
+    if not isinstance(value, dict):
+        return {}
+    decision = str(value.get("decision") or "")
+    if decision not in {"accepted", "rejected", "failed"}:
+        return {}
+    out = {"decision": decision,
+           "reason": str(value.get("reason") or "")[:400],
+           "rounds": int(value.get("rounds") or 0),
+           "truncated": bool(value.get("truncated")),
+           "text": None}
+    text = value.get("text")
+    if isinstance(text, str) and text:
+        out["text"] = text[:_MAX_IMPROVEMENT_TEXT]
+        out["truncated"] = out["truncated"] or len(text) > _MAX_IMPROVEMENT_TEXT
+    return out
+
+
+def _record_improvement(report: "QualityReport", decision: str,
+                        reason: str, text: str | None = None) -> None:
+    """Store ONE improvement-attempt outcome on the report (5B.8D)."""
+    report.improvement = _sanitize_improvement({
+        "decision": decision, "reason": reason,
+        "rounds": int(report.rounds or 0),
+        "text": text if decision == "rejected" else None})
+
+
+# Fase 6.4: optional task metadata (Task Intent + Response Type +
+# Quality Strategy). Compact primitives only — never source text.
+_TASK_STR_FIELDS = ("intent", "intent_confidence", "response_type",
+                    "response_confidence", "strategy_confidence")
+_TASK_LIST_FIELDS = ("secondary_intents", "secondary_response_types",
+                     "strategy_warnings")
+_CONFIDENCE_VALUES = {"high", "medium", "low"}
+
+
+def _sanitize_task(value):
+    """Tolerant reader/writer for the optional task-metadata dict.
+
+    Returns a normalized dict, or ``None`` when the input carries no
+    usable task information. Referent metadata is limited to
+    {kind, role, index} — never message text.
+    """
+    if not isinstance(value, dict):
+        return None
+    has_any = any(k in value for k in
+                  _TASK_STR_FIELDS + _TASK_LIST_FIELDS + ("referent",))
+    if not has_any:
+        return None
+    out = {}
+    for key in _TASK_STR_FIELDS:
+        v = value.get(key)
+        if v is None:
+            continue
+        s = str(v)[:80]
+        if key.endswith("confidence") and s not in _CONFIDENCE_VALUES:
+            s = "low"
+        out[key] = s
+    for key in _TASK_LIST_FIELDS:
+        v = value.get(key)
+        if not isinstance(v, (list, tuple)):
+            continue
+        out[key] = [str(x)[:80] for x in v[:12]]
+    ref = value.get("referent")
+    if isinstance(ref, dict):
+        out["referent"] = {
+            "kind": str(ref.get("kind") or "")[:40],
+            "role": str(ref.get("role") or "")[:20],
+            "index": int(ref.get("index") or 0),
+        }
+    elif ref is not None:
+        out["referent"] = None
+    return out
+
 
 @dataclass
 class QualityReport:
@@ -61,6 +141,12 @@ class QualityReport:
     improved: bool = False
     improved_text: str | None = None
     improvement_note: str = ""
+    # Fase 5B.8D: transparency record for ONE improvement attempt.
+    # {"decision": "accepted"|"rejected"|"failed", "reason": str,
+    #  "text": str|None, "rounds": int, "truncated": bool}
+    # 'text' is ONLY stored for rejected proposals (the accepted text
+    # already lives in msg["variants"]). Capped at _MAX_IMPROVEMENT_TEXT.
+    improvement: dict = field(default_factory=dict)
     rounds: int = 0
     error: str | None = None
     # Fase 4: structured review detail + assessment history + timings.
@@ -78,6 +164,11 @@ class QualityReport:
     confidence: float = 0.0
     # Fase 5B.3: deterministic answer-type classification.
     answer_type: str = ""   # lesson_plan | worked_math | explanation | general
+    # Fase 6.4: optional task metadata {intent, intent_confidence,
+    # response_type, response_confidence, secondary_intents,
+    # secondary_response_types, strategy_confidence, strategy_warnings,
+    # referent{kind,role,index}}. None on all pre-6.4 reports.
+    task: dict | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -90,6 +181,7 @@ class QualityReport:
             "improved": self.improved,
             "improved_text": None,  # never persist the full improved text twice
             "improvement_note": self.improvement_note,
+            "improvement": _sanitize_improvement(self.improvement),
             "rounds": self.rounds,
             "error": self.error,
             "didactic_criteria": dict(self.didactic_criteria),
@@ -104,39 +196,66 @@ class QualityReport:
             "coverage": self.coverage,
             "confidence": self.confidence,
             "answer_type": self.answer_type,
+            "task": _sanitize_task(self.task),
         }
 
     @classmethod
     def from_dict(cls, data: dict) -> "QualityReport":
         if not isinstance(data, dict):
             return cls()
+        # Fase 5B.9: every container field is read tolerantly — legacy or
+        # hand-edited sessions may carry strings/None where a dict/list
+        # is expected; a malformed report must never crash the chat UI.
+        def _dict(v):
+            return dict(v) if isinstance(v, dict) else {}
+        def _dictmap(v):
+            return {str(k): dict(x) for k, x in v.items()
+                    if isinstance(x, dict)} if isinstance(v, dict) else {}
+        def _list(v):
+            return list(v) if isinstance(v, list) else []
+        def _num(v, default=0.0):
+            # Fase 5B.9.1: corrupt persisted numbers must not crash the
+            # report loader; semantics unchanged (no clamping).
+            try:
+                return float(v)
+            except (TypeError, ValueError):
+                return default
+        def _int(v, default=0):
+            try:
+                return int(v)
+            except (TypeError, ValueError):
+                return default
+        history = [dict(h) for h in _list(data.get("review_history"))
+                   if isinstance(h, dict)][:4]
         return cls(
             math_status=str(data.get("math_status", "not_checked")),
             math_note=str(data.get("math_note", "")),
             math_claims=[{"claim": str(c.get("claim") or ""),
                           "status": str(c.get("status") or ""),
                           "detail": str(c.get("detail") or "")}
-                         for c in (data.get("math_claims") or [])
+                         for c in _list(data.get("math_claims"))
                          if isinstance(c, dict)],
             didactic_status=str(data.get("didactic_status", "not_checked")),
-            didactic_notes=[str(n) for n in data.get("didactic_notes", [])][:5],
+            didactic_notes=[str(n) for n in _list(data.get("didactic_notes"))][:5],
             improved=bool(data.get("improved", False)),
             improved_text=None,
             improvement_note=str(data.get("improvement_note", "")),
-            rounds=int(data.get("rounds", 0) or 0),
+            improvement=_sanitize_improvement(data.get("improvement")),
+            rounds=_int(data.get("rounds", 0)),
             error=data.get("error"),
-            didactic_criteria=dict(data.get("didactic_criteria") or {}),
-            didactic_confidence=float(data.get("didactic_confidence") or 0.0),
-            review_history=[dict(h) for h in data.get("review_history", [])][:4],
-            timings=dict(data.get("timings") or {}),
-            structure_checks={k: dict(v) for k, v in (data.get("structure_checks") or {}).items()},
-            didactic_checks={k: dict(v) for k, v in (data.get("didactic_checks") or {}).items()},
-            ai_review=dict(data.get("ai_review") or {}),
+            didactic_criteria=_dict(data.get("didactic_criteria")),
+            didactic_confidence=_num(data.get("didactic_confidence")),
+            review_history=history,
+            timings=_dict(data.get("timings")),
+            structure_checks=_dictmap(data.get("structure_checks")),
+            didactic_checks=_dictmap(data.get("didactic_checks")),
+            ai_review=_dict(data.get("ai_review")),
             overall_status=str(data.get("overall_status", "")),
             technical_ok=bool(data.get("technical_ok", True)),
-            coverage=float(data.get("coverage", 0.0) or 0.0),
-            confidence=float(data.get("confidence", 0.0) or 0.0),
+            coverage=_num(data.get("coverage")),
+            confidence=_num(data.get("confidence")),
             answer_type=str(data.get("answer_type", "") or ""),
+            task=_sanitize_task(data.get("task")),
         )
 
     @property
@@ -1550,10 +1669,13 @@ def run_quality_pipeline(model: str, question: str, answer: str,
         mark_improve_model(model, suitable=False)
         report.error = f"Verbetering mislukt: {exc}"
         report.timings["improve_s"] = round(time.perf_counter() - t, 3)
+        _record_improvement(report, "failed", report.error)
         return report
     report.timings["improve_s"] = round(time.perf_counter() - t, 3)
     if not improved or len(improved) < max(40, len(answer) // 4):
         report.error = "Verbeterde versie te kort of leeg — origineel behouden."
+        _record_improvement(report, "rejected", report.error,
+                            improved or None)
         return report
 
     # Re-check the improved version: deterministic always (cheap); the AI
@@ -1620,6 +1742,7 @@ def run_quality_pipeline(model: str, question: str, answer: str,
                        "origineel antwoord behouden.")
     if claims_blocked:
         report.improvement_note = claims_note
+        _record_improvement(report, "rejected", claims_note, improved)
         # math_status keeps the ORIGINAL verdict — 'incorrect' is never
         # laundered into 'not_checked' through adoption.
         report.timings["total_s"] = round(time.perf_counter() - t_start, 3)
@@ -1635,6 +1758,8 @@ def run_quality_pipeline(model: str, question: str, answer: str,
     if math_regressed or didactic_regressed or not (math_better or didactic_better):
         report.improvement_note = ("Verbeterde versie violates de hercontrole "
                                    "— origineel antwoord behouden.")
+        _record_improvement(report, "rejected", report.improvement_note,
+                            improved)
         report.timings["total_s"] = round(time.perf_counter() - t_start, 3)
         return report
 
@@ -1654,6 +1779,9 @@ def run_quality_pipeline(model: str, question: str, answer: str,
         report.coverage = new_cov
         report.confidence = new_conf
     report.improvement_note = "Antwoord verbeterd na kwaliteitscontrole."
+    # Fase 5B.8D: accepted proposal is NOT duplicated — the chat layer
+    # already stores it in msg["variants"]; we keep decision + reason only.
+    _record_improvement(report, "accepted", report.improvement_note)
     report.timings["total_s"] = round(time.perf_counter() - t_start, 3)
     return report
 

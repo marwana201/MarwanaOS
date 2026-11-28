@@ -3,8 +3,8 @@ import customtkinter as ctk
 from core.config import load_config, save_config
 from core.search_engine import search as universal_search
 from ui.design import (
-    ACCENT, BORDER, BORDER_STRONG, MUTED, PANEL, PANEL_ACTIVE, PANEL_HOVER,
-    TEXT, font, style_entry, style_scroll,
+    ACCENT, BG, BORDER, MUTED, PANEL, PANEL_ACTIVE, PANEL_HOVER, TEXT, font,
+    style_entry, style_scroll,
 )
 from ui.focus import schedule_focus
 from ui.motion import slide_fade_in
@@ -19,10 +19,11 @@ class CommandPalette(ctk.CTkToplevel):
         self.actions = []
         self.selected = 0
         self._row_widgets = []
+        self._refresh_job = None
         self.title("MarwanaOS Command Palette")
         self.geometry("700x500")
         self.resizable(False, False)
-        self.configure(fg_color="#0A1018")
+        self.configure(fg_color=BG)
         self.transient(master)
         self.grab_set()
         self.protocol("WM_DELETE_WINDOW", self.destroy)
@@ -112,6 +113,22 @@ class CommandPalette(ctk.CTkToplevel):
         if _event is not None and getattr(_event, "keysym", "") in (
                 "Up", "Down", "Return", "Escape", "Prior", "Next"):
             return
+        if _event is None:
+            self._refresh_now()
+            return
+        # Debounce keystrokes: row widgets are expensive to rebuild, so wait
+        # for a short typing pause before re-rendering results.
+        if self._refresh_job:
+            try:
+                self.query.after_cancel(self._refresh_job)
+            except Exception:
+                pass
+        self._refresh_job = self.query.after(110, self._refresh_now)
+
+    def _refresh_now(self):
+        self._refresh_job = None
+        if not self.winfo_exists():
+            return
         query = self.query.get()
         for child in self.results.winfo_children():
             child.destroy()
@@ -179,11 +196,29 @@ class CommandPalette(ctk.CTkToplevel):
         delta = 1 if event.keysym == "Down" else -1
         self.selected = (self.selected + delta) % len(self._row_widgets)
         self._paint_selection()
+        self._scroll_selected_into_view()
+        return "break"
+
+    def _scroll_selected_into_view(self):
+        """Keep the keyboard-selected row visible inside the results scroller."""
         try:
-            self._row_widgets[self.selected].event_generate("<Configure>")
+            canvas = self.results._parent_canvas
+            row = self._row_widgets[self.selected]
+            bbox = canvas.bbox("all")
+            if not bbox:
+                return
+            content_h = max(1, bbox[3] - bbox[1])
+            view_h = max(1, canvas.winfo_height())
+            row_frac = max(0.0, min(1.0, row.winfo_y() / content_h))
+            top, bottom = canvas.yview()
+            span = max(0.01, bottom - top)
+            margin = span * 0.15
+            if row_frac < top + margin:
+                canvas.yview_moveto(max(0.0, row_frac - margin))
+            elif row_frac > bottom - margin:
+                canvas.yview_moveto(min(1.0 - span, row_frac - span + margin))
         except Exception:
             pass
-        return "break"
 
     def _activate(self, _event=None):
         if 0 <= self.selected < len(self._entries):

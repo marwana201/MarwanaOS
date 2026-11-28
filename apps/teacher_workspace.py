@@ -196,7 +196,7 @@ def open_teacher_workspace(app):
     window.configure(fg_color=BG)
     register_window(window, "TEACHER WORKSPACE")
 
-    header = ctk.CTkFrame(window, fg_color="#0B1420", height=64, corner_radius=0)
+    header = ctk.CTkFrame(window, fg_color="#070B12", height=64, corner_radius=0)
     header.pack(fill="x")
     ctk.CTkFrame(header, height=1, fg_color=BORDER, corner_radius=0).pack(fill="x", side="bottom")
     ctk.CTkLabel(header, text="▦", font=font("heading", "bold"),

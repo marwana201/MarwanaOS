@@ -31,9 +31,9 @@ from ui.design import NAVY, PANEL, PANEL_ACTIVE, CYAN, TEXT, MUTED, primary
 THEMES = {
     "scientific_dark": {
         "label": "Scientific Dark",
-        "bg": "#070E17", "sidebar": "#0B121B", "header": "#0D1621", "chat_bg": "#07101B",
+        "bg": "#070B12", "sidebar": "#0A1018", "header": "#0D1520", "chat_bg": "#080E16",
         "input_bg": PANEL, "accent": CYAN, "text": TEXT, "muted": MUTED,
-        "user_msg_bg": "#0E1A27", "ai_msg_bg": "#0A1420", "selected": PANEL_ACTIVE,
+        "user_msg_bg": "#10202E", "ai_msg_bg": "#0C1622", "selected": PANEL_ACTIVE,
     },
     "midnight": {
         "label": "Midnight",
@@ -207,6 +207,43 @@ _MATH_NL = {
     "unsupported": "Buiten bereik van de controle",
     "failed": "Controle mislukt",
     "not_checked": "Niet gecontroleerd",
+}
+# Fase 6.6: task-metadata labels (classifications, never judgements)
+_TASK_INTENT_NL = {
+    "lesson_plan_create": "lesplan maken",
+    "lesson_plan_review": "lesplan beoordelen",
+    "lesson_plan_grade": "lesplan becijferen",
+    "lesson_plan_improve": "lesplan verbeteren",
+    "math_calculation": "wiskundige berekening",
+    "math_explanation": "wiskundige uitleg",
+    "general_question": "algemene vraag",
+}
+_TASK_RESPONSE_NL = {
+    "lesson_plan": "lesplan",
+    "didactic_review": "didactische beoordeling",
+    "grade_report": "cijferbeoordeling",
+    "improvement_proposal": "verbeteringsvoorstel",
+    "worked_math": "uitgewerkte berekening",
+    "general_explanation": "algemene uitleg",
+}
+_TASK_CONF_NL = {"high": "hoog", "medium": "gemiddeld", "low": "laag"}
+_TASK_WARN_NL = {
+    "response_type_mismatch": "Antwoordtype wijkt af van de gevraagde "
+                               "taak — het antwoord is anders ingedeeld "
+                               "dan de vraag suggereert.",
+    "missing_referent": "Geen eenduidige bron in de conversatie "
+                        "gevonden voor deze verwijzing.",
+    "fallback_referent_kind": "De referentie is een tussenbericht "
+                               "(bijv. een beoordeling), niet het "
+                               "oorspronkelijke bronmateriaal.",
+    "combined_intent": "De vraag combineerde meerdere handelingen; "
+                       "alleen de eerste is als hoofddoel geregistreerd.",
+    "low_intent_confidence": "De herkende taak is onzeker.",
+    "low_response_confidence": "De indeling van het antwoord is onzeker.",
+    "unknown_intent": "De gebruikersintentie kon niet betrouwbaar "
+                      "worden herkend.",
+    "unknown_response_type": "Het antwoordtype kon niet betrouwbaar "
+                              "worden herkend.",
 }
 _STRUCT_STATE_NL = {
     "present": "Aanwezig",
@@ -494,24 +531,149 @@ def _quality_report_model(q) -> list[dict]:
     improved = bool(q.get("improved"))
     rounds = int(q.get("rounds") or 0)
     vrows = []
-    if improved:
+    compare = None
+    imp = q.get("improvement")
+    if isinstance(imp, dict) and imp.get("decision"):
+        # Fase 5B.8D: explicit attempt record — decision + reason + (for
+        # rejected only) the proposed text, capped upstream.
+        decision = str(imp.get("decision"))
+        reason = str(imp.get("reason") or "")
+        prop_text = imp.get("text")
+        if decision == "accepted":
+            vrows.append(("Resultaat", "Voorgestelde verbetering "
+                                       "toegepast — het oorspronkelijke "
+                                       "antwoord blijft beschikbaar via "
+                                       "‹ ›", "good"))
+        elif decision == "rejected":
+            vrows.append(("Resultaat", "Voorgestelde verbetering "
+                                       "afgewezen — origineel antwoord "
+                                       "blijft actief", "warn"))
+            if isinstance(prop_text, str) and prop_text.strip():
+                compare = {"kind": "rejected",
+                           "label": "Voorgestelde (niet-toegepaste) versie",
+                           "text": prop_text,
+                           "note": ("Deze tekst is alleen ter inzage — "
+                                    "deze is NIET via ‹ › te selecteren.")}
+        else:  # failed — technical, never a content verdict
+            vrows.append(("Resultaat", "Verbeterpoging technisch "
+                                       "mislukt — origineel antwoord "
+                                       "ongewijzigd", "warn"))
+        if reason:
+            vrows.append(("Reden", reason[:300], "muted"))
+        if imp.get("truncated"):
+            vrows.append(("Let op", "Voorgestelde tekst is afgekapt "
+                                    "weergegeven.", "muted"))
+    elif improved:
         vrows.append(("Resultaat", "Verbeterde versie toegepast — het "
                                    "oorspronkelijke antwoord blijft "
                                    "herleidbaar via ‹ ›", "good"))
+        inote = str(q.get("improvement_note") or "")
+        if inote:
+            vrows.append(("Reden", inote[:300], "muted"))
     elif rounds:
         vrows.append(("Resultaat", "Verbetering uitgevoerd maar niet "
                                    "toegepast", "warn"))
+        inote = str(q.get("improvement_note") or "")
+        if inote:
+            vrows.append(("Reden", inote[:300], "muted"))
     elif str(q.get("improvement_note") or ""):
         vrows.append(("Resultaat", "Geen verbetering toegepast", "muted"))
+        vrows.append(("Reden", str(q.get("improvement_note"))[:300],
+                      "muted"))
     else:
         vrows.append(("Resultaat", "Geen verbetering nodig of "
                                    "uitgevoerd", "muted"))
-    inote = str(q.get("improvement_note") or "")
-    if inote:
-        vrows.append(("Reden", inote[:300], "muted"))
-    sections.append({"title": "Verbetering", "rows": vrows})
+    sec = {"title": "Verbetering", "rows": vrows}
+    if compare:
+        sec["compare"] = compare
+    sections.append(sec)
+
+    # ---- Fase 6.6: taakcontext & classificatie (collapsible, last) ----
+    task = q.get("task")
+    if isinstance(task, dict) and task:
+        sections.append(_task_metadata_section(task))
 
     return sections
+
+
+def _task_metadata_section(task: dict) -> dict:
+    """Display model for QualityReport.task (Fase 6.4/6.5 metadata).
+
+    Presentational labels only — classifications, never judgements.
+    Missing/invalid fields are simply omitted; nothing is invented.
+    """
+    rows: list[tuple] = []
+
+    def sval(key):
+        v = task.get(key)
+        return str(v).strip() if v is not None else ""
+
+    intent = sval("intent")
+    if intent:
+        nl = _TASK_INTENT_NL.get(intent, intent)
+        conf = _TASK_CONF_NL.get(sval("intent_confidence"), "")
+        rows.append(("Taak", nl + (f" ({conf})" if conf else ""), ""))
+
+    rtype = sval("response_type")
+    if rtype:
+        nl = _TASK_RESPONSE_NL.get(rtype, rtype)
+        conf = _TASK_CONF_NL.get(sval("response_confidence"), "")
+        rows.append(("Antwoordtype",
+                     nl + (f" ({conf})" if conf else ""), ""))
+
+    confs = []
+    for key, label in (("intent_confidence", "intent"),
+                       ("response_confidence", "antwoord"),
+                       ("strategy_confidence", "strategie")):
+        c = _TASK_CONF_NL.get(sval(key))
+        if c:
+            confs.append(f"{label}: {c}")
+    if confs:
+        rows.append(("Betrouwbaarheid", " · ".join(confs), "muted"))
+
+    ref = task.get("referent")
+    if isinstance(ref, dict):
+        kind_nl = {"lesson_plan": "lesplan",
+                   "didactic_review": "didactische beoordeling",
+                   "grade_report": "cijferbeoordeling",
+                   "improvement_proposal": "verbeteringsvoorstel",
+                   "math_answer": "wiskundig antwoord"}.get(
+                       str(ref.get("kind") or ""),
+                       str(ref.get("kind") or "onbekend"))
+        role_nl = {"user": "jouw bericht",
+                   "assistant": "MARWANA AI-antwoord"}.get(
+                       str(ref.get("role") or ""), "onbekend")
+        rows.append(("Bronreferentie", f"{kind_nl} uit {role_nl}", "muted"))
+
+    sec_intents = task.get("secondary_intents")
+    sec_responses = task.get("secondary_response_types")
+    extra = []
+    if isinstance(sec_intents, (list, tuple)) and sec_intents:
+        extra.append("intenties: " + ", ".join(
+            _TASK_INTENT_NL.get(str(i), str(i)) for i in sec_intents[:4]))
+    if isinstance(sec_responses, (list, tuple)) and sec_responses:
+        extra.append("antwoordtypen: " + ", ".join(
+            _TASK_RESPONSE_NL.get(str(r), str(r))
+            for r in sec_responses[:4]))
+    if extra:
+        rows.append(("Aanvullend", " · ".join(extra), "muted"))
+
+    warnings = task.get("strategy_warnings")
+    if isinstance(warnings, (list, tuple)):
+        for w in warnings[:6]:
+            wnl = _TASK_WARN_NL.get(str(w))
+            if wnl:
+                rows.append(("Waarschuwing", wnl, "warn"))
+            elif str(w).strip():
+                rows.append(("Waarschuwing", str(w)[:200], "warn"))
+
+    rows.append(("Toelichting",
+                 "Classificaties zijn inschattingen van taak en antwoord, "
+                 "geen kwaliteitslabels. Waarschuwingen zijn geen "
+                 "inhoudelijke foutstatus; strategische controles zijn "
+                 "nog niet uitgevoerd.", "muted"))
+    return {"title": "Taakcontext en classificatie", "rows": rows,
+            "collapsible": True}
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -2552,6 +2714,15 @@ class MarwanaChat:
         session_id = self.session["id"]
         msg_id = last.get("id")
         model = mode["model"]
+        # Fase 6.5: bounded context snapshot for task-intent classification.
+        # Everything before the produced answer (user + assistant turns);
+        # primitives only — no widget/session objects cross the thread.
+        context = [
+            {"role": m.get("role"), "content": m.get("content", "")}
+            for m in msgs[:-1]
+            if m.get("role") in {"user", "assistant"}
+            and isinstance(m.get("content"), str)
+        ][-24:]
         self._quality_running = True
         self._quality_session_id = session_id
         self._quality_cancel = threading.Event()
@@ -2559,12 +2730,31 @@ class MarwanaChat:
         threading.Thread(
             target=self._quality_worker,
             args=(session_id, msg_id, user_message, answer, model, max_rounds,
-                  self._quality_cancel),
+                  self._quality_cancel, context),
             daemon=True,
         ).start()
 
+    @staticmethod
+    def _task_metadata(question, answer, context):
+        """Fase 6.5: classify intent/response/strategy -> compact dict.
+
+        Advisory metadata only; classification failure returns None and
+        must never break the quality pipeline.
+        """
+        try:
+            from core.task_intent import classify_task_intent
+            from core.response_classifier import classify_response
+            from core.quality_strategy import (
+                build_quality_strategy, task_metadata)
+            intent = classify_task_intent(question, context)
+            response = classify_response(answer)
+            strategy = build_quality_strategy(intent, response)
+            return task_metadata(intent, response, strategy)
+        except Exception:
+            return None
+
     def _quality_worker(self, session_id, msg_id, question, answer, model,
-                        max_rounds, cancel_event=None):
+                        max_rounds, cancel_event=None, context=None):
         report = None
         try:
             self._wait_for_idle()
@@ -2579,6 +2769,9 @@ class MarwanaChat:
             report = run_quality_pipeline(model, question, answer,
                                           max_rounds=max_rounds,
                                           cancel_event=cancel_event)
+            # Fase 6.5: attach compact task metadata — separate guard so a
+            # classification failure can never discard a good report.
+            report.task = self._task_metadata(question, answer, context)
         except Exception as exc:
             from core.teacher_intel import QualityReport
             report = QualityReport(error=f"Kwaliteitscontrole mislukt: {exc}")
@@ -2617,7 +2810,11 @@ class MarwanaChat:
                 else:
                     self._update_quality_ui()
                 self.refresh_sessions()
-        self.window.after(0, apply)
+        try:
+            self.window.after(0, apply)
+        except Exception:
+            # Chat window closed while the worker ran — nothing to update.
+            pass
 
     _QUALITY_COMPACT_NL = {
         "approved": "✓ goedgekeurd",
@@ -2696,22 +2893,72 @@ class MarwanaChat:
             ctk.CTkLabel(content, text=title, text_color=CYAN,
                           font=("Segoe UI", 13, "bold")).pack(anchor="w", pady=(12, 4))
 
-        def row(label, value, tone=""):
-            frame = ctk.CTkFrame(content, fg_color="transparent")
+        def row(parent, label, value, tone=""):
+            frame = ctk.CTkFrame(parent, fg_color="transparent")
             frame.pack(fill="x", pady=2)
             ctk.CTkLabel(frame, text=label, text_color=t["muted"],
-                          font=("Segoe UI", 10), width=190, anchor="w").pack(side="left")
+                          font=("Segoe UI", 10), width=190,
+                          anchor="w").pack(side="left")
             ctk.CTkLabel(frame, text=value,
                           text_color=tone_colors.get(tone, t["text"]),
                           font=("Segoe UI", 10), anchor="w",
-                          wraplength=320, justify="left").pack(side="left", fill="x", expand=True)
+                          wraplength=320, justify="left").pack(
+                              side="left", fill="x", expand=True)
+
+        def render_section(sec, parent):
+            for label, value, tone in sec["rows"]:
+                row(parent, label, value, tone)
+            # Fase 5B.8D: rejected improvement proposal — read-only
+            # preview, never selectable via the ‹ › variant navigation.
+            cmp_ = sec.get("compare")
+            if cmp_:
+                ctk.CTkLabel(parent, text=cmp_["label"],
+                              text_color=t["muted"],
+                              font=("Segoe UI", 10, "bold")).pack(
+                                  anchor="w", pady=(6, 2))
+                box = ctk.CTkTextbox(parent, height=140, wrap="word",
+                                     font=("Segoe UI", 10),
+                                     fg_color=t["sidebar"])
+                box.pack(fill="x", pady=(0, 2))
+                box.insert("1.0", str(cmp_.get("text") or ""))
+                box.configure(state="disabled")
+                if cmp_.get("note"):
+                    ctk.CTkLabel(parent, text=cmp_["note"],
+                                  text_color=t["muted"],
+                                  font=("Segoe UI", 9), wraplength=500,
+                                  justify="left").pack(anchor="w",
+                                                      pady=(0, 4))
 
         # Fase 5B.8B: render the pure display model — robust against old
-        # or partial QualityReport dicts.
+        # or partial QualityReport dicts. Fase 6.6: collapsible sections
+        # render closed by default (metadata must not overshadow results).
         for sec in _quality_report_model(q):
+            if sec.get("collapsible"):
+                state = {"open": False}
+                body = ctk.CTkFrame(content, fg_color="transparent")
+                hdr = ctk.CTkButton(
+                    content, text="▸ " + sec["title"], anchor="w",
+                    fg_color="transparent", hover_color=t["sidebar"],
+                    text_color=CYAN, font=("Segoe UI", 12, "bold"))
+
+                def toggle(st=state, b=body, s=sec, h=hdr):
+                    if st["open"]:
+                        b.pack_forget()
+                        st["open"] = False
+                        h.configure(text="▸ " + s["title"])
+                    else:
+                        b.pack(fill="x", pady=(0, 4))
+                        st["open"] = True
+                        h.configure(text="▾ " + s["title"])
+                        if not getattr(b, "_rendered", False):
+                            render_section(s, b)
+                            b._rendered = True
+
+                hdr.configure(command=toggle)
+                hdr.pack(anchor="w", pady=(12, 2), fill="x")
+                continue
             section(sec["title"])
-            for label, value, tone in sec["rows"]:
-                row(label, value, tone)
+            render_section(sec, content)
         ctk.CTkLabel(content,
                      text="Het oorspronkelijke antwoord blijft bewaard als variant — "
                           "gebruik ‹ › om te wisselen.",
