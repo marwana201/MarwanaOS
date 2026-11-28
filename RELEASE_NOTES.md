@@ -1,4 +1,4 @@
-# MarwanaOS 1.0.0-beta.3 Release Notes
+# MarwanaOS 1.0.0-beta.4 Release Notes
 
 **Release Date:** November 2026
 **Platform:** Windows x64 (portable, no installation required)
@@ -6,98 +6,79 @@
 
 ---
 
+MarwanaOS is a Windows desktop environment for mathematics education: an
+interactive whiteboard, math workspace, classroom tools, teaching
+library, chat assistant, and owner broadcast system — all in one
+portable application.
+
 ## About This Release
 
-Reliability release focused on the in-app updater. The update pipeline now
-proves a successful startup before declaring an update complete, safely
-terminates a failed new build, and retries transient file locks during
-rollback — fixes proven in live end-to-end testing.
+Feature and UX release. It builds on the beta.3 updater-hardening work
+and adds the Marwana Chat quality pipeline, a new custom window chrome,
+notification-center filters, configurable toasts, new settings options,
+and polish across the built-in apps.
 
-## What's New in beta.3
+## What's New in beta.4
 
-### Updater hardening
-- **Boot-marker startup verification** — the updater now waits up to
-  120 seconds for the new build to prove it reached a working desktop,
-  validating process id, version and timestamp. An app that merely stays
-  alive (for example on an error dialog) can no longer pass as a
-  successful update.
-- **Automatic rollback of failed startups** — when startup verification
-  fails, only the process the updater itself launched is terminated
-  (bounded terminate → kill → verify) and the previous version is
-  restored from backup.
-- **Transient file-lock retries** — rollback and restore now tolerate
-  brief Windows file locks left behind by a just-terminated process,
-  instead of failing mid-restore.
-- **Correct architecture selection on ARM64 PCs** — the updater reads
-  the executable's PE header, so x64 builds update correctly on ARM64
-  laptops running under emulation.
-- **Fail-safe process detection** — the old app's exit is confirmed via
-  a system process snapshot, never assumed.
-- **External updater runtime** — before starting an update, MarwanaOS
-  now copies the updater and its complete runtime payload to a staging
-  folder outside the installation and launches it from there. The
-  updater therefore never holds its own files inside the folder it is
-  replacing, eliminating a class of failures where the update could not
-  swap directories and a failed rollback left a damaged installation.
-  Staging is verified (checksum + tree signature) and cleaned up safely;
-  if staging or launch fails, the update is aborted and the current
-  installation keeps running untouched.
+### Marwana Chat quality pipeline
+- **Task-aware answers** — each answer is classified by intent and
+  response type, then checked by deterministic math, structure and
+  didactic validators plus an optional AI review.
+- **Single bounded improvement round** — weak answers may be rewritten
+  once and re-checked; the result is adopted, rejected or marked failed,
+  with the proposal preserved for review — never silently applied.
+- **Task metadata section** — a collapsible panel in the chat shows the
+  detected task classification for transparency.
 
-## Upgrading to beta.3 — important
+### Window & desktop experience
+- **Custom window chrome** — app windows now have a drag bar with
+  minimize / maximize / close and edge resizing.
+- **Single-instance launch** — starting MarwanaOS while it is already
+  running hands off to the existing instance instead of opening a
+  duplicate.
+- **Start in background** — new setting to launch without a visible
+  window (useful with autostart); reopen via the global hotkey or
+  Windows search.
+- **Start menu shortcut creator** — create a shortcut directly from
+  Settings.
 
-**If you are running `1.0.0-beta.2.1`, the in-app updater will NOT offer
-this update.** This is intentional: the beta.2.1 updater predates the
-external-runtime fix and cannot safely perform this particular upgrade.
-To move to beta.3:
+### Notifications
+- **Notification Center filters** — unread-only toggle and a
+  per-category filter dropdown.
+- **Toast size setting** — choose Compact, Normal or Large toasts.
+- **Toast improvements** — countdown progress, hover-to-pause and
+  smoother presentation.
 
-1. Download `MarwanaOS-1.0.0-beta.3-win-x64.zip` from
-   [Releases](https://github.com/marwana20/MarwanaOS/releases).
-2. Close MarwanaOS completely.
-3. Extract the ZIP and replace your existing installation folder (or
-   extract to a new folder and update your shortcut).
-4. Start `MarwanaOS.exe` — it will report version `1.0.0-beta.3`.
+### Apps & polish
+- Improvements across the calculator, calendar, classroom mode and
+  timer, display guard, file manager, lesson planner, math studio and
+  math toolbox, notes, settings, system monitor, teacher workspace,
+  teaching library, terminal, whiteboard shell and AHK center.
+- Whiteboard shell visual refresh (card styling and accent colors).
+- Remote broadcast poll interval reduced to ~60 seconds.
+- New owner-recovery tooling for support scenarios.
+- Updated English and Dutch locales.
 
-From beta.3 onward, all updates use the new external-runtime updater
-with boot-marker verification, safe child termination and rollback
-retries.
+## Upgrading to beta.4
 
-## Highlights (from beta.2, unchanged)
+- **From `1.0.0-beta.3`:** the in-app updater offers this release
+  normally. The update uses the external-runtime updater with
+  boot-marker verification, safe child termination, filesystem retries
+  and rollback — introduced in beta.3.
+- **From `1.0.0-beta.2.1` or older:** the in-app updater will **not**
+  offer this update. This is intentional — the old updater predates the
+  external-runtime fix and cannot safely perform the upgrade. Install
+  beta.4 manually:
 
-### For Mathematics Teachers
-- **Math Studio ↔ Whiteboard bridge** — send whole worksheets, single blocks,
-  graphs, figures, optional answers, and step-by-step algebra solutions to
-  the interactive whiteboard as editable objects.
-- **Exam & grading mode in Math Studio** — fullscreen student view plus a
-  teacher grading assistant with normalized answer checking.
-- **Teaching Library 2.0** — categories, favorites, metadata, notes,
-  edit/delete.
-- **Teacher Workspace hub** — one-click workspace presets (Preparation,
-  Teaching, Presentation, Focus) with automatic window snapping.
-- **Classroom Timer** — presets, volume, alarm, and progress bar in
-  presentation mode.
-- **Classroom Mode** — real lesson flow: auto-launches Display Guard,
-  Timer, Toolbox and Whiteboard in a tiled layout.
-- **Marwana Chat upgrades** — WYSIWYG math editor (LaTeX preview), lesson
-  design prompt, and didactic coaching guidance for math explanations.
+  1. Download `MarwanaOS-1.0.0-beta.4-win-x64.zip` from
+     [Releases](https://github.com/marwana20/MarwanaOS/releases).
+  2. Close MarwanaOS completely.
+  3. Extract the ZIP and replace your existing installation folder
+     (or extract to a new folder and update your shortcut).
+  4. Start `MarwanaOS.exe` — it will report version `1.0.0-beta.4`.
 
-### Owner Broadcasts
-- **Cross-machine announcements** — broadcasts published in the Owner
-  Console are pushed to the official feed; every MarwanaOS install with
-  internet receives them within ~5 minutes as notifications.
-
-### Fluid Desktop Experience
-- Consistent eased motion across the OS: boot sequence, app windows,
-  command palette, notification center, toasts, and dialogs.
-- Faster, smoother boot handoff to the desktop.
-
-### Improvements & Fixes
-- Universal search now covers the question bank, notes, lesson plans,
-  worksheets, teaching materials, agenda items and whiteboards.
-- File Manager: folder navigation, filter, and preview pane.
-- Terminal is now a real command runner; Notes has debounced autosave,
-  delete and favorites; Calendar supports edit/delete.
-- Atomic writes for settings, display guard and game saves.
-- In-app release notes viewer in Settings → Updates.
+  From beta.4 onward, all updates use the hardened external-runtime
+  updater.
 
 ## System Requirements
 
@@ -116,10 +97,12 @@ retries.
 
 ## Known Issues and Limitations
 
-- This is a **beta release**. You may encounter bugs or incomplete features.
-- AI-powered features require a local [Ollama](https://ollama.com)
-  installation and are entirely optional.
-- Owner broadcasts require internet access and propagate within ~5 minutes.
+- This is a **beta release**. You may encounter bugs or incomplete
+  features.
+- AI-powered features (including the chat quality pipeline) require a
+  local [Ollama](https://ollama.com) installation and are entirely
+  optional; without it, answers simply skip the AI review stage.
+- Owner broadcasts require internet access.
 - The x64 build runs under emulation on Windows on ARM devices; a
   native ARM64 build is not included in this release. The updater
   manifest may contain an `arm64`-labeled asset that points to the same

@@ -6,6 +6,38 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [1.0.0-beta.4] — 2026-11-28
+
+### Feature & UX Release
+
+- **Marwana Chat quality pipeline** — answers are now classified by task
+  intent and response type, checked by deterministic math/structure/
+  didactic validators plus an optional AI review, and may be improved in
+  a single bounded round. A collapsible task-metadata section shows the
+  classification; improvement proposals are adopted, rejected or marked
+  failed — never silently.
+- **Custom window chrome** — app windows get a drag bar with
+  minimize/maximize/close plus edge resizing.
+- **Notification Center filters** — unread-only toggle and per-category
+  filter dropdown.
+- **Toast notifications** — configurable size (Compact/Normal/Large),
+  hover-to-pause countdown and progress indication.
+- **Settings additions** — toast size preference, "Start in background"
+  (launch without a visible window, reopen via hotkey/search), and a
+  Start-menu shortcut creator.
+- **Single-instance enforcement** — a second launch hands off to the
+  running instance instead of starting a duplicate.
+- **Owner recovery tooling** — `core/owner_recovery.py` plus
+  `tools/recover_owner.py` for owner-console recovery scenarios.
+- **App-wide polish** — updates across calculator, calendar, classroom
+  mode/timer, display guard, file manager, lesson planner, math studio,
+  math toolbox, notes, settings, system monitor, teacher workspace,
+  teaching library, terminal, whiteboard shell v2, AHK center,
+  search engine, window manager, app registry, chat formatting, command
+  palette, design tokens, desktop, motion, owner console, start menu,
+  taskbar and locales (en/nl).
+- **Broadcast poll** — remote broadcast check interval reduced to ~60s.
+
 ## [1.0.0-beta.3] — 2026-11-27
 
 ### Updater Reliability Release
