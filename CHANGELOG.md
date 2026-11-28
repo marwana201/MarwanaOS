@@ -32,6 +32,23 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Honest rollback reporting** — when the launched process cannot be
   confirmed terminated, rollback is skipped instead of risking a
   half-deleted installation.
+- **External updater runtime** — the updater executable and its full
+  `_internal` payload are now copied to a unique staging directory under
+  `%LOCALAPPDATA%\MarwanaOS\updater-runtime` and launched from there.
+  The updater no longer runs inside the installation it replaces, so its
+  own image and DLLs cannot pin the install directory and block the
+  directory swap (previously this could leave a gutted installation
+  after a failed rollback).
+- **Staging validation and fail-safe hand-off** — the staged runtime is
+  verified (executable size + SHA-256, deterministic tree signature) and
+  any staging or launch failure aborts the update with the application
+  left running and the installation untouched. A guarded cleanup removes
+  stale runtime directories and launch-failure leftovers.
+- **First-upgrade gate** — the published manifest carries
+  `minimum_version = 1.0.0-beta.3`, so beta.2.x installations are not
+  offered this update automatically (their updater predates the
+  external-runtime fix). Users on beta.2.1 must install beta.3 manually
+  once; every update from beta.3 onward uses the hardened updater.
 
 ---
 

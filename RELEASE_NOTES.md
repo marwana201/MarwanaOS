@@ -33,11 +33,33 @@ rollback — fixes proven in live end-to-end testing.
   laptops running under emulation.
 - **Fail-safe process detection** — the old app's exit is confirmed via
   a system process snapshot, never assumed.
+- **External updater runtime** — before starting an update, MarwanaOS
+  now copies the updater and its complete runtime payload to a staging
+  folder outside the installation and launches it from there. The
+  updater therefore never holds its own files inside the folder it is
+  replacing, eliminating a class of failures where the update could not
+  swap directories and a failed rollback left a damaged installation.
+  Staging is verified (checksum + tree signature) and cleaned up safely;
+  if staging or launch fails, the update is aborted and the current
+  installation keeps running untouched.
 
-> Note: the *first* upgrade onto beta.3 is still performed by the
-> previous updater version, which uses a simpler "still running"
-> startup check. All updates **from beta.3 onward** use the hardened
-> updater shipped inside this release.
+## Upgrading to beta.3 — important
+
+**If you are running `1.0.0-beta.2.1`, the in-app updater will NOT offer
+this update.** This is intentional: the beta.2.1 updater predates the
+external-runtime fix and cannot safely perform this particular upgrade.
+To move to beta.3:
+
+1. Download `MarwanaOS-1.0.0-beta.3-win-x64.zip` from
+   [Releases](https://github.com/marwana20/MarwanaOS/releases).
+2. Close MarwanaOS completely.
+3. Extract the ZIP and replace your existing installation folder (or
+   extract to a new folder and update your shortcut).
+4. Start `MarwanaOS.exe` — it will report version `1.0.0-beta.3`.
+
+From beta.3 onward, all updates use the new external-runtime updater
+with boot-marker verification, safe child termination and rollback
+retries.
 
 ## Highlights (from beta.2, unchanged)
 
@@ -99,7 +121,10 @@ rollback — fixes proven in live end-to-end testing.
   installation and are entirely optional.
 - Owner broadcasts require internet access and propagate within ~5 minutes.
 - The x64 build runs under emulation on Windows on ARM devices; a
-  native ARM64 build is not included in this release.
+  native ARM64 build is not included in this release. The updater
+  manifest may contain an `arm64`-labeled asset that points to the same
+  x64 package — this is a compatibility alias for older updaters, **not**
+  a native ARM64 build.
 
 ## Reporting Bugs
 
