@@ -20,6 +20,7 @@ import secrets
 import threading
 from typing import Any
 
+from core import audit_chain
 from core.config import APP_DATA_DIR
 from core.logger import get_logger
 from core.storage import atomic_write, read_json
@@ -347,6 +348,16 @@ class OwnerAuthService:
         except Exception as err:
             logger.error("Failed to write security audit log: %s", err)
 
+        # Tamper-evident hash-chained companion log (Phase A). The v1 file
+        # above stays the primary record; the chain adds seq/prev_hash
+        # integrity and monthly rotation. Never raises.
+        audit_chain.append_event(
+            AUDIT_LOG_FILE,
+            action=action,
+            details=details,
+            success=success,
+        )
+
     def get_audit_log(self, token: str) -> list[dict[str, Any]] | None:
         """Return the security audit entries if caller holds a valid session token."""
         if not self.verify_session(token):
@@ -354,6 +365,190 @@ class OwnerAuthService:
         with self._lock:
             log = read_json(AUDIT_LOG_FILE, default=[])
             return list(reversed(log)) if isinstance(log, list) else []
+
+    # ------------------------------------------------------------------
+    # Phase A: Security Center support (local owner security only)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _session_handle(token: str) -> str:
+        """Non-reversible short handle for a session token (safe to display)."""
+        return hashlib.sha256(token.encode("utf-8")).hexdigest()[:12]
+
+    @staticmethod
+    def _secret_matches(profile_data: dict[str, Any], secret: str) -> bool:
+        """Verify a passphrase against stored scrypt hash/salt."""
+        salt = str(profile_data.get("salt", ""))
+        stored_hash = str(profile_data.get("password_hash", ""))
+        if not salt or not stored_hash:
+            return False
+        candidate_hash = hashlib.scrypt(
+            secret.encode("utf-8"),
+            salt=salt.encode("utf-8"),
+            n=16384,
+            r=8,
+            p=1,
+            maxmem=32 * 1024 * 1024,
+        ).hex()
+        return hmac.compare_digest(candidate_hash, stored_hash)
+
+    def get_security_overview(self) -> dict[str, Any]:
+        """Snapshot of local owner security state for the Security Center."""
+        with self._lock:
+            lockout = self.get_lockout_status()
+            active = [
+                s for s in self._active_sessions.values()
+                if not s.revoked and s.is_valid()
+            ]
+            return {
+                "provisioned": self.is_provisioned(),
+                "handle": self.get_owner_handle(),
+                "lock_active": self.is_lock_active(),
+                "tampered": self.is_tampered(),
+                "failed_attempts": self._failed_attempts,
+                "lockout": lockout,
+                "active_session_count": len(active),
+                "session_duration_hours": SESSION_DURATION_HOURS,
+            }
+
+    def get_lockout_status(self) -> dict[str, Any]:
+        """Current brute-force lockout state (in-memory, per-process)."""
+        with self._lock:
+            now = datetime.now()
+            remaining = 0
+            locked = False
+            if self._lockout_until and now < self._lockout_until:
+                locked = True
+                remaining = int((self._lockout_until - now).total_seconds())
+            return {
+                "locked": locked,
+                "remaining_seconds": remaining,
+                "failed_attempts": self._failed_attempts,
+                "max_attempts": 5,
+            }
+
+    def list_sessions(self, current_token: str) -> list[dict[str, Any]]:
+        """List active/recent owner sessions WITHOUT exposing tokens.
+
+        Each entry carries a non-reversible ``handle`` (SHA-256 prefix of
+        the token) usable with ``revoke_session_by_handle``.
+        """
+        if not self.verify_session(current_token):
+            return []
+        with self._lock:
+            rows = []
+            for token, session in self._active_sessions.items():
+                rows.append({
+                    "handle": self._session_handle(token),
+                    "created_at": session.created_at,
+                    "expires_at": session.expires_at,
+                    "revoked": session.revoked,
+                    "valid": session.is_valid(),
+                    "is_current": hmac.compare_digest(token, current_token),
+                })
+            rows.sort(key=lambda r: r["created_at"], reverse=True)
+            return rows
+
+    def revoke_session_by_handle(
+        self, current_token: str, session_handle: str
+    ) -> tuple[bool, str]:
+        """Revoke a non-current session identified by its display handle."""
+        if not self.verify_session(current_token):
+            return False, "Unauthorized: valid owner session required."
+        with self._lock:
+            for token, session in self._active_sessions.items():
+                if (
+                    self._session_handle(token) == session_handle
+                    and not hmac.compare_digest(token, current_token)
+                ):
+                    if session.revoked:
+                        return False, "Session already revoked."
+                    session.revoked = True
+                    self._record_audit(
+                        "SESSION_REVOKED",
+                        f"Session {session_handle} revoked via Security Center",
+                        True,
+                    )
+                    return True, "Session revoked."
+            return False, "Session not found."
+
+    def revoke_other_sessions(self, current_token: str) -> tuple[int, str]:
+        """Revoke every valid session except the caller's. Returns count."""
+        if not self.verify_session(current_token):
+            return 0, "Unauthorized: valid owner session required."
+        with self._lock:
+            count = 0
+            for token, session in self._active_sessions.items():
+                if hmac.compare_digest(token, current_token):
+                    continue
+                if not session.revoked and session.is_valid():
+                    session.revoked = True
+                    count += 1
+            if count:
+                self._record_audit(
+                    "SESSIONS_REVOKED",
+                    f"{count} other owner session(s) revoked via Security Center",
+                    True,
+                )
+            return count, f"{count} session(s) revoked."
+
+    def change_password(
+        self, token: str, current_secret: str, new_secret: str
+    ) -> tuple[bool, str]:
+        """Change the owner passphrase after re-authentication.
+
+        On success ALL sessions are revoked (including the caller's) — the
+        owner must sign in again with the new passphrase. Preserves
+        owner_id/owner_handle and all other registry fields.
+        """
+        if not self.verify_session(token):
+            return False, "Unauthorized: valid owner session required."
+        if self.is_tampered():
+            self._record_audit("PASSWORD_CHANGE_TAMPER", "Tamper state during password change", False)
+            return False, "Security Error: Authentication files tampered or damaged."
+
+        new_secret = str(new_secret)
+        if len(new_secret) < 10:
+            self._record_audit("PASSWORD_CHANGE_WEAK", "Password change rejected: too short", False)
+            return False, "New passphrase must be at least 10 characters."
+
+        with self._lock:
+            data = read_json(OWNER_DATA_FILE, default=None)
+            if not isinstance(data, dict) or not data.get("is_provisioned"):
+                return False, "No owner profile provisioned."
+
+            if not self._secret_matches(data, str(current_secret)):
+                self._record_audit("PASSWORD_CHANGE_BAD_CURRENT", "Password change failed: current passphrase incorrect", False)
+                return False, "Current passphrase is incorrect."
+
+            salt = secrets.token_hex(32)
+            new_hash = hashlib.scrypt(
+                new_secret.encode("utf-8"),
+                salt=salt.encode("utf-8"),
+                n=16384,
+                r=8,
+                p=1,
+                maxmem=32 * 1024 * 1024,
+            ).hex()
+
+            updated = dict(data)
+            updated["password_hash"] = new_hash
+            updated["salt"] = salt
+            updated["credentials_changed_at"] = datetime.now().isoformat()
+
+            if not atomic_write(OWNER_DATA_FILE, json.dumps(updated, indent=2)):
+                self._record_audit("PASSWORD_CHANGE_WRITE_FAIL", "Password change failed: registry write error", False)
+                return False, "Failed to update owner registry."
+
+            # Invalidate every session — full re-authentication required.
+            self._active_sessions.clear()
+            self._record_audit(
+                "OWNER_PASSWORD_CHANGED",
+                f"Owner passphrase changed for '{data.get('owner_handle', '?')}'",
+                True,
+            )
+            logger.info("Owner passphrase changed; all sessions revoked.")
+            return True, "Passphrase changed. All sessions revoked — sign in again."
 
 
 # Global Singleton

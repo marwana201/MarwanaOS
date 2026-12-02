@@ -1,11 +1,14 @@
 import customtkinter as ctk
 import sys
+from tkinter import TclError
 
 from core.hotkeys import ShortcutManager
 from core.app_registry import AppRegistry
 from core.config import load_config
 from core.display_geometry import enable_per_monitor_dpi_awareness, primary_monitor_geometry
 from core.ai_runtime import AIRuntimeManager
+from core.event_bus import event_bus
+from core.logger import get_logger
 
 from ui.desktop import create_desktop
 from ui.boot import create_boot_screen
@@ -15,6 +18,8 @@ from ui.animation_engine import AnimationEngine
 
 ctk.set_appearance_mode("dark")
 ctk.set_default_color_theme("dark-blue")
+
+_log = get_logger("Shell")
 
 
 class MarwanaOS(ctk.CTk):
@@ -45,7 +50,7 @@ class MarwanaOS(ctk.CTk):
         self.bind("<F11>", self.toggle_fullscreen)
 
         self.configure(
-            fg_color="#050505"
+            fg_color="#070B12"
         )
 
         # Accessibility: user-chosen interface scale (applies to all CTk widgets live).
@@ -62,6 +67,9 @@ class MarwanaOS(ctk.CTk):
 
         self.desktop_started = False
         self.registry = AppRegistry(self)
+        # Whiteboard host is spawned lazily on first open (open_whiteboard
+        # -> _ensure_host) instead of a hidden pywebview+WebView2 process
+        # living for the whole session — see PERFORMANCE_AUDIT_PHASE_0 B1.
         self.palette = None
         self.animation = AnimationEngine(self, lambda: load_config().get("motion", {}))
         self.desktop = None
@@ -78,6 +86,37 @@ class MarwanaOS(ctk.CTk):
             self.toggle_marwanaos
         )
 
+        # Diagnostics: catch EVERY root hide/show — <Unmap>/<Map> fire on
+        # withdraw() and iconify() regardless of which code path caused
+        # it, so the log reveals whether the Alt-a hotkey or something
+        # else is making the shell vanish.
+        self.bind("<Unmap>", lambda _e: _log.info(
+            "Root unmapped — state=%s", self.state()))
+        self.bind("<Map>", lambda _e: _log.info(
+            "Root mapped — state=%s", self.state()))
+        # <Visibility> fires on iconic/visible transitions where <Unmap>
+        # does not — the missing signal for Windows-side minimizes.
+        self.bind("<Visibility>", lambda e: _log.info(
+            "Root visibility=%s state=%s",
+            e.widget.winfo_viewable(), self.state()))
+
+        # Wrap withdraw/iconify so ANY Python-initiated hide logs the
+        # full call stack — identifies the culprit in one reproduction.
+        import traceback as _tb
+        for _name in ("withdraw", "iconify"):
+            _orig = getattr(self, _name)
+            def _make_logged(fn, label):
+                def _logged(*a, **k):
+                    _log.warning(
+                        "root.%s() called — stack:\n%s",
+                        label, "".join(_tb.format_stack()[:-1]))
+                    return fn(*a, **k)
+                return _logged
+            try:
+                setattr(self, _name, _make_logged(_orig, _name))
+            except Exception:
+                pass
+
 
         # ====================================================
         # BOOT SCREEN
@@ -91,16 +130,139 @@ class MarwanaOS(ctk.CTk):
         # Deiconify only after boot content and fullscreen geometry exist.
         self.after_idle(self._show_fullscreen)
 
+        # Windows can iconify the fullscreen shell without any Python
+        # call (Win+D, Win+M, show-desktop click, taskbar gestures) and
+        # Tk does not reliably emit <Unmap> for it — the window just
+        # silently drops to the Windows desktop with no way back for a
+        # mouse-only user. Poll the state and restore automatically:
+        # withdraw() (Alt-a hide) reports "withdrawn", not "iconic",
+        # so the intended hide path is unaffected.
+        self._iconic_watch_job = None
+        self._shell_state_last = None
+        self.after(500, self._watch_iconic_state)
+
+    def _watch_iconic_state(self):
+        """Shell-state watchdog: catch EVERY abnormal root state.
+
+        Withdraw (Alt-a) reports "withdrawn" and is intentional. Anything
+        else — iconic (Windows minimize), unmapped while supposedly
+        visible, off-screen geometry — is logged with full state so the
+        next reproduction names the culprit instead of guessing.
+        """
+        try:
+            if not self.winfo_exists():
+                return
+            state = self.state()
+            mapped = self.winfo_ismapped()
+            geom = self.geometry()
+            abnormal = None
+            if state == "iconic" and not getattr(self, "_shutting_down", False):
+                abnormal = "iconic"
+                _log.warning(
+                    "Root became iconic (Windows minimize) — restoring")
+                self.deiconify()
+                self.lift()
+                if self.fullscreen_active:
+                    self._apply_fullscreen_geometry()
+                if self.desktop is not None:
+                    self.desktop.raise_taskbar()
+                self.focus_force()
+            elif (self.desktop_started
+                    and state not in ("withdrawn", "iconic")
+                    and not mapped):
+                abnormal = f"unmapped(state={state})"
+            elif (self.desktop_started
+                    and state not in ("withdrawn", "iconic")
+                    and not self._geometry_on_screen()):
+                abnormal = f"offscreen(geom={geom})"
+            # The acrylic taskbar twin is an owned window: Windows can
+            # hide it together with the root (withdraw/restore cycles)
+            # and lift() alone cannot remap it — heal it here so no code
+            # path can leave the shell visible without its taskbar.
+            if (self.desktop_started
+                    and state not in ("withdrawn", "iconic")
+                    and self.desktop is not None):
+                twin = getattr(self.desktop, "_taskbar_win", None)
+                if twin is not None:
+                    try:
+                        if not twin.winfo_exists():
+                            pass
+                        elif not twin.winfo_ismapped():
+                            abnormal = abnormal or "taskbar-unmapped"
+                            _log.warning(
+                                "Acrylic taskbar hidden while shell "
+                                "visible — deiconify + raise")
+                            twin.deiconify()
+                            self.desktop.raise_taskbar()
+                    except Exception:
+                        pass
+            snapshot = (state, mapped, geom)
+            if snapshot != self._shell_state_last:
+                _log.info("Shell state: state=%s mapped=%s geom=%s%s",
+                          state, mapped, geom,
+                          f" [ABNORMAL: {abnormal}]" if abnormal else "")
+                self._shell_state_last = snapshot
+        except Exception:
+            pass
+        try:
+            self._iconic_watch_job = self.after(
+                500, self._watch_iconic_state)
+        except Exception:
+            pass
+
+    def _geometry_on_screen(self) -> bool:
+        """True when the root rect intersects the primary monitor."""
+        try:
+            import re as _re
+            m = _re.match(r"(\d+)x(\d+)([+-]\d+)?([+-]\d+)?", self.geometry())
+            if not m:
+                return True
+            w, h = int(m.group(1)), int(m.group(2))
+            x = int(m.group(3) or 0)
+            y = int(m.group(4) or 0)
+            bounds = primary_monitor_geometry(self)
+            return (x < bounds.left + bounds.width
+                    and x + w > bounds.left
+                    and y < bounds.top + bounds.height
+                    and y + h > bounds.top)
+        except Exception:
+            return True
+
     def _show_fullscreen(self):
         """Show the already-fullscreen root without a transient small window."""
         try:
             if self.fullscreen_active:
                 self._apply_fullscreen_geometry()
-            self.deiconify()
-            self.lift()
+            if not load_config().get("startup", {}).get("minimized"):
+                self.deiconify()
+                self.lift()
+                if self.desktop is not None:
+                    self.desktop.raise_taskbar()
+            else:
+                # Started hidden: leave a toast hint so the user knows
+                # MarwanaOS is alive and how to bring it back.
+                try:
+                    self.after(1500, self._notify_minimized_start)
+                except Exception:
+                    pass
         except Exception:
             # A normal decorated window remains a safe platform fallback.
             self.deiconify()
+
+    def _notify_minimized_start(self):
+        """Toast shown when MarwanaOS boots into startup.minimized —
+        otherwise there is no visible sign the shell is running."""
+        try:
+            if self.state() not in ("withdrawn", "iconic"):
+                return
+            from core.notification_service import notification_service
+            notification_service.notify(
+                "MarwanaOS draait op de achtergrond",
+                "Druk op Alt+A om MarwanaOS te tonen.",
+                source_app="System", priority="normal",
+                category="system", persistent=False)
+        except Exception:
+            pass
 
     def toggle_fullscreen(self, _event=None):
         """Retain F11 as a reversible fullscreen toggle for the main shell."""
@@ -162,19 +324,31 @@ class MarwanaOS(ctk.CTk):
 
 
         # ----------------------------------------------------
-        # MarwanaOS zichtbaar?
+        # MarwanaOS verborgen? (withdraw via Alt-a, of iconic
+        # als Windows zelf minimaliseerde — bijv. Win+D of de
+        # show-desktop hoek)
         # ----------------------------------------------------
 
-        if self.state() == "withdrawn":
+        if self.state() in ("withdrawn", "iconic"):
 
+            _log.info("Alt-a hotkey: restoring shell (state=%s)", self.state())
             self.deiconify()
 
             self.lift()
+
+            # An iconic restore can lose the fullscreen style on some
+            # Windows builds — re-assert monitor bounds.
+            if self.fullscreen_active:
+                self._apply_fullscreen_geometry()
+
+            if self.desktop is not None:
+                self.desktop.raise_taskbar()
 
             self.focus_force()
 
         else:
 
+            _log.info("Alt-a hotkey: hiding shell (withdraw)")
             self.withdraw()
 
 
@@ -193,6 +367,17 @@ class MarwanaOS(ctk.CTk):
 
 
         self.desktop = create_desktop(self, self.registry, self.animation)
+        # Restore the persisted Connected session in the background so the
+        # access token is validated/refreshed before account-dependent
+        # components make their first call. Never blocks desktop startup.
+        try:
+            from core.connected.auth import account_auth
+            account_auth.kickoff_restore()
+        except Exception:
+            pass
+        # Lets event_bus subscribers requesting on_gui_thread=True dispatch
+        # through root.after() instead of running on the publisher's thread.
+        event_bus.set_gui_root(self)
         self._palette_sequence = load_config().get("palette_hotkey", "<Control-space>")
         self.bind_all(self._palette_sequence, self.open_command_palette)
         self.bind_all("<Control-n>", lambda _e: self.toggle_notification_center())
@@ -215,6 +400,11 @@ class MarwanaOS(ctk.CTk):
         self._boot_marker_fired = False
         self._boot_marker_funcid = self.bind(
             "<Map>", self._write_boot_marker_once, add="+")
+        # <Map> already fired when the root was first deiconified (before the
+        # boot animation finished), so the bind alone would never trigger.
+        # A short delayed call is the reliable proof that the event loop is
+        # live and the desktop is mapped; the one-shot flag keeps it single.
+        self.after(1200, self._write_boot_marker_once)
 
     def rebind_palette_hotkey(self):
         """Apply a changed palette_hotkey from settings without restart."""
@@ -242,17 +432,21 @@ class MarwanaOS(ctk.CTk):
         """
         if self._boot_marker_fired:
             return
-        self._boot_marker_fired = True
-        funcid = getattr(self, "_boot_marker_funcid", None)
-        if funcid is not None:
-            try:
-                self.unbind("<Map>", funcid)
-            except Exception:
-                pass
         try:
+            # Only consume the one-shot once the marker is actually
+            # written: the after(1200) fallback can fire while the root is
+            # still unmapped (boot animation), and unbinding <Map> there
+            # would lose the marker forever on slow boots.
             if self.winfo_ismapped():
                 from core.boot_marker import write_boot_marker
                 write_boot_marker()
+                self._boot_marker_fired = True
+                funcid = getattr(self, "_boot_marker_funcid", None)
+                if funcid is not None:
+                    try:
+                        self.unbind("<Map>", funcid)
+                    except Exception:
+                        pass
         except Exception:
             pass
 
@@ -272,9 +466,9 @@ class MarwanaOS(ctk.CTk):
             self._maybe_auto_backup()
         except Exception:
             pass
-        # Recurring remote broadcast poll (~every 5 minutes, network off-thread)
+        # Immediate remote pull + recurring poll every ~60s (network off-thread)
         try:
-            self.after(300_000, self._broadcast_sync_tick)
+            self._broadcast_sync_tick()
         except Exception:
             pass
 
@@ -293,7 +487,7 @@ class MarwanaOS(ctk.CTk):
 
         threading.Thread(target=_worker, daemon=True).start()
         try:
-            self.after(300_000, self._broadcast_sync_tick)
+            self.after(60_000, self._broadcast_sync_tick)
         except Exception:
             pass
 
@@ -388,13 +582,136 @@ class MarwanaOS(ctk.CTk):
 
 
     # ========================================================
+    # GRACEFUL SHUTDOWN / RESTART
+    # ========================================================
+
+    def restart(self):
+        """Graceful restart: same close path as shutdown(), then the
+        process relaunches itself once the old instance is gone."""
+        if getattr(self, "_shutting_down", False):
+            return
+        import os
+        if getattr(sys, "frozen", False):
+            self._restart_argv = [sys.executable] + list(sys.argv[1:])
+        else:
+            self._restart_argv = [
+                sys.executable, os.path.abspath(__file__)
+            ] + list(sys.argv[1:])
+        self.shutdown()
+
+    def shutdown(self):
+        """Graceful MarwanaOS shutdown (taskbar power button).
+
+        Desktop panels close instantly, every managed window runs its own
+        WM_DELETE_WINDOW path (each fades itself out), the desktop fades,
+        and only then does the root get destroyed — nothing is torn down
+        mid-animation.
+        """
+        if getattr(self, "_shutting_down", False):
+            return
+        self._shutting_down = True
+
+        try:
+            if self.desktop is not None:
+                self.desktop._close_sibling_panels("shutdown")
+        except Exception:
+            pass
+
+        # Dispatch every window's close path NOW — apps run their cleanup
+        # and start their own close fade. destroy() skips re-dispatching.
+        self._windows_close_dispatched = True
+        try:
+            from core import window_manager as _wm
+            _wm.close_all_managed_windows()
+        except Exception:
+            pass
+
+        motion = bool(load_config().get("motion", {}).get("enabled", True))
+        steps, step_ms = (10, 30) if motion else (1, 1)
+
+        def tick():
+            i = getattr(self, "_shutdown_step", 0) + 1
+            self._shutdown_step = i
+            try:
+                if i <= steps:
+                    self.attributes("-alpha", round(1.0 - i / steps, 3))
+                    self.after(step_ms, tick)
+                else:
+                    # Per-window close fades take ~190-300ms; give them
+                    # room to finish before the interpreter is torn down.
+                    self.after(320 if motion else 0, self.destroy)
+            except Exception:
+                try:
+                    self.destroy()
+                except Exception:
+                    pass
+
+        self.after(step_ms, tick)
+
+    # ========================================================
     # CLOSE
     # ========================================================
 
+    @staticmethod
+    def _is_dead_widget_focus(tb) -> bool:
+        """True when the traceback ends inside tkinter's ``Misc.focus``.
+
+        That is the signature of CustomTkinter's deferred focus-restore
+        (``after(1|10ms, saved_widget.focus)`` after every
+        withdraw/deiconify cycle): the captured widget can belong to a
+        window that teardown already destroyed. The match is a name
+        prefix: it covers ``focus`` AND any sibling whose name starts
+        with ``focus`` inside ``tkinter/__init__.py`` (e.g. ``focus_set``,
+        ``focus_force``, ``focus_displayof``). It is still bounded to
+        dead-widget ``TclError: invalid command name`` /
+        ``bad window path name`` reports, so genuine non-Tcl focus bugs
+        in app code still surface.
+        """
+        while tb is not None:
+            code = tb.tb_frame.f_code
+            if code.co_name.startswith("focus") and code.co_filename.replace(
+                    "\\", "/").endswith("tkinter/__init__.py"):
+                return True
+            tb = tb.tb_next
+        return False
+
+    def report_callback_exception(self, exc, val, tb):
+        """Keep benign dead-widget focus noise off stderr.
+
+        CustomTkinter schedules a delayed ``.focus`` restore after every
+        withdraw/deiconify cycle; when the target widget was destroyed
+        first (per-window close AND app shutdown), Tkinter prints
+        ``TclError: invalid command name`` via the callback reporter.
+        Suppress ONLY that exact pattern — TclError + ``invalid command
+        name`` raised through ``Misc.focus``. Every other callback
+        exception, including other TclErrors and all focus_set bugs,
+        keeps default reporting. This FILTERS framework teardown noise;
+        it does not fix the underlying CTk race (third-party code).
+        """
+        if isinstance(val, TclError) \
+                and ("invalid command name" in str(val)
+                     or "bad window path name" in str(val)) \
+                and self._is_dead_widget_focus(tb):
+            return
+        super().report_callback_exception(exc, val, tb)
+
     def destroy(self):
+
+        self._shutting_down = True
 
         if hasattr(self, "boot_controller"):
             self.boot_controller.cancel()
+
+        # Let every managed window run its own close path first — Notes
+        # joins its autosave write there, other apps run cleanup hooks.
+        # Without this, root teardown skips WM_DELETE_WINDOW entirely.
+        # Skipped when shutdown() already dispatched the close paths.
+        if not getattr(self, "_windows_close_dispatched", False):
+            try:
+                from core import window_manager as _wm
+                _wm.close_all_managed_windows()
+            except Exception:
+                pass
 
         if hasattr(
             self,
@@ -406,15 +723,89 @@ class MarwanaOS(ctk.CTk):
         if hasattr(self, "animation"):
             self.animation.shutdown()
 
+        # Stop owned child processes BEFORE interpreter teardown: the
+        # whiteboard pywebview host and the local uvicorn backend must
+        # not outlive the shell (Job Objects cover crashes; this covers
+        # the clean path).
+        try:
+            from apps.whiteboard import shutdown_whiteboard
+            shutdown_whiteboard()
+        except Exception:
+            pass
+        try:
+            from core.connected.backend_host import shutdown_backend
+            shutdown_backend()
+        except Exception:
+            pass
+
         super().destroy()
+
+        # Restart handoff: the process is still alive here (destroy()
+        # only tears down widgets), so spawning now relaunches MarwanaOS
+        # right after this instance exits — the single-instance mutex is
+        # already released by then.
+        restart_argv = getattr(self, "_restart_argv", None)
+        if restart_argv:
+            try:
+                import subprocess
+                subprocess.Popen(restart_argv, close_fds=True)
+            except Exception:
+                pass
+
+
+_INSTANCE_MUTEX = None
+
+
+def _acquire_single_instance():
+    """Hold a named Windows mutex for the process lifetime.
+
+    Returns the mutex handle when this is the only MarwanaOS, ``None`` when
+    another instance already owns it, and ``True`` on non-Windows platforms
+    where the guard simply does not apply.
+    """
+    try:
+        import ctypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateMutexW.restype = ctypes.c_void_p
+        kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_int,
+                                          ctypes.c_wchar_p]
+        handle = kernel32.CreateMutexW(None, False, "MarwanaOS_SingleInstance")
+        if not handle:
+            return True  # cannot determine -> don't block startup
+        if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+            kernel32.CloseHandle(handle)
+            return None
+        return handle
+    except Exception:
+        return True
 
 
 def main():
+    global _INSTANCE_MUTEX
     if "--marwanacraft" in sys.argv:
         from apps.marwanacraft.game import run
         run()
         return
+
+    _INSTANCE_MUTEX = _acquire_single_instance()
+    if _INSTANCE_MUTEX is None:
+        import tkinter as tk
+        from tkinter import messagebox
+        root = tk.Tk()
+        root.withdraw()
+        messagebox.showinfo("MarwanaOS", "MarwanaOS draait al.")
+        root.destroy()
+        return
+
     app = MarwanaOS()
+
+    # Warm the Connected backend in the background (dev/local only —
+    # backend_host no-ops for remote URLs, packaged builds and tests).
+    try:
+        from core.connected.backend_host import warm_start
+        warm_start()
+    except Exception:
+        pass
 
     app.mainloop()
 

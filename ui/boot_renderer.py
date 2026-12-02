@@ -70,13 +70,19 @@ class BootRenderer:
         video_path = Path(resource_path("assets", "boot", "signature_intro.mp4"))
         self.player = VideoPlayer(video_path)
 
-        self.canvas.bind("<Configure>", self._on_configure)
+        self._configure_funcid = self.canvas.bind("<Configure>", self._on_configure)
+
+    def _player_is_valid(self) -> bool:
+        """Lifecycle-safe player check — cleanup() sets player to None
+        while Configure callbacks may still be queued."""
+        player = getattr(self, "player", None)
+        return player is not None and bool(getattr(player, "is_valid", False))
 
     def _on_configure(self, event: Any) -> None:
         """Handle screen resize and update target resolution."""
         w = max(event.width, 1)
         h = max(event.height, 1)
-        if self.player.is_valid:
+        if self._player_is_valid():
             self.player.set_target_resolution(w, h)
         self.draw()
 
@@ -149,7 +155,7 @@ class BootRenderer:
 
         # Retrieve video frame from worker thread
         frame_img = None
-        if self.player.is_valid:
+        if self._player_is_valid():
             frame_img = self.player.get_current_frame(elapsed_seconds)
 
         if frame_img:
@@ -251,7 +257,18 @@ class BootRenderer:
         self.draw(elapsed_seconds=elapsed)
 
     def cleanup(self) -> None:
-        """Release video resources."""
-        if hasattr(self, "player") and self.player:
-            self.player.stop()
+        """Release video resources and detach pending canvas callbacks."""
+        funcid = getattr(self, "_configure_funcid", None)
+        if funcid is not None:
+            try:
+                if self.canvas.winfo_exists():
+                    self.canvas.unbind("<Configure>", funcid)
+            except Exception:
+                pass
+            self._configure_funcid = None
+        if getattr(self, "player", None):
+            try:
+                self.player.stop()
+            except Exception:
+                pass
             self.player = None

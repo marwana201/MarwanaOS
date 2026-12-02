@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MarwanaOS Share</title>
+<style>
+  :root { --bg:#0B131E; --card:#111E2E; --border:#1B2E46; --text:#EAF3F8;
+          --muted:#8FA9BB; --ok:#4CC38A; --warn:#FFB454; --bad:#FF6B6B;
+          --accent:#1D3145; --accent-h:#234668; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+         font-family:"Segoe UI",system-ui,sans-serif; }
+  header { display:flex; align-items:center; gap:12px; padding:12px 18px;
+           border-bottom:1px solid var(--border); background:var(--card);
+           position:sticky; top:0; z-index:5; }
+  header h1 { font-size:15px; margin:0; font-weight:600;
+              white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .badge { font-size:11px; padding:3px 10px; border-radius:99px;
+           border:1px solid var(--border); color:var(--muted); }
+  .badge.edit { color:var(--ok); border-color:var(--ok); }
+  .badge.view { color:var(--warn); border-color:var(--warn); }
+  .spacer { flex:1; }
+  button { background:var(--accent); color:var(--text); border:0;
+           border-radius:8px; padding:8px 16px; font-size:13px;
+           cursor:pointer; }
+  button:hover { background:var(--accent-h); }
+  button.ghost { background:transparent; border:1px solid var(--border);
+                 color:var(--muted); }
+  button:disabled { opacity:.45; cursor:default; }
+  #stage { position:relative; height:calc(100vh - 57px); overflow:hidden;
+           touch-action:none; cursor:grab; }
+  #stage.dragging { cursor:grabbing; }
+  #stage.drawing { cursor:crosshair; }
+  svg { position:absolute; inset:0; width:100%; height:100%; }
+  .overlay { position:absolute; inset:0; display:flex;
+             align-items:center; justify-content:center;
+             background:rgba(11,19,30,.92); z-index:10; }
+  .card { background:var(--card); border:1px solid var(--border);
+          border-radius:14px; padding:32px 28px; width:min(420px,92vw);
+          text-align:center; }
+  .card h2 { margin:0 0 6px; font-size:17px; }
+  .card p { color:var(--muted); font-size:13px; margin:0 0 18px;
+            line-height:1.5; }
+  .card input { width:100%; padding:11px 13px; border-radius:9px;
+                border:1px solid var(--border); background:#0D1724;
+                color:var(--text); font-size:14px; margin-bottom:12px; }
+  .card .err { color:var(--bad); font-size:12px; min-height:16px;
+               margin-bottom:8px; }
+  #toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%);
+           background:var(--card); border:1px solid var(--border);
+           color:var(--text); padding:10px 18px; border-radius:10px;
+           font-size:13px; display:none; z-index:50; }
+  #zoomctl { position:absolute; right:14px; bottom:14px; display:flex;
+             gap:6px; z-index:4; }
+  #zoomctl button { width:38px; height:34px; padding:0; font-size:16px; }
+  .hidden { display:none !important; }
+  @media (max-width:640px) {
+    header h1 { font-size:13px; }
+    button { padding:7px 12px; font-size:12px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">MarwanaOS Share</h1>
+  <span class="badge" id="permBadge">…</span>
+  <span class="badge hidden" id="pwBadge">🔒 password</span>
+  <div class="spacer"></div>
+  <button class="ghost hidden" id="btnReload">Reload</button>
+  <button class="hidden" id="btnDraw">✎ Draw</button>
+  <button class="hidden" id="btnSave">Save</button>
+</header>
+
+<div id="stage">
+  <svg id="board" xmlns="http://www.w3.org/2000/svg"></svg>
+  <div id="zoomctl">
+    <button id="zin" title="Zoom in">＋</button>
+    <button id="zout" title="Zoom out">－</button>
+    <button id="zreset" title="Reset view">⤾</button>
+  </div>
+</div>
+
+<div class="overlay" id="pwGate">
+  <div class="card">
+    <h2>Protected document</h2>
+    <p>This shared document is password-protected.</p>
+    <input type="password" id="pwInput" placeholder="Password" autocomplete="off">
+    <div class="err" id="pwErr"></div>
+    <button id="pwGo" style="width:100%">Open</button>
+  </div>
+</div>
+
+<div class="overlay hidden" id="errGate">
+  <div class="card">
+    <h2>Unavailable</h2>
+    <p>This share link is no longer available. It may have been revoked
+       or expired.</p>
+  </div>
+</div>
+
+<div class="overlay hidden" id="conflictGate">
+  <div class="card">
+    <h2>Conflict</h2>
+    <p id="conflictMsg">This document was changed elsewhere. Reload to
+       see the latest version before saving again.</p>
+    <button id="btnConflictReload" style="width:100%">Reload latest</button>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+"use strict";
+const token = location.pathname.split("/").filter(Boolean).pop();
+const API = "/api/v1/public/share/" + encodeURIComponent(token);
+let password = null;          // kept in JS memory only — never in URL
+let meta = null, doc = null, version = 0;
+let editable = false, drawing = false;
+let view = { x: 0, y: 0, scale: 1 };   // screen = world*scale + offset
+let stage = document.getElementById("stage");
+let svg = document.getElementById("board");
+let currentStroke = null;
+
+const NS = "http://www.w3.org/2000/svg";
+function el(tag, attrs, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function toast(msg, bad) {
+  const t = document.getElementById("toast");
+  t.textContent = msg; t.style.display = "block";
+  t.style.borderColor = bad ? "var(--bad)" : "var(--border)";
+  clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", 3500);
+}
+async function api(path, opts) {
+  opts = opts || {};
+  const headers = Object.assign({"Accept": "application/json"}, opts.headers || {});
+  if (password) headers["X-Share-Password"] = password;
+  const r = await fetch(API + path, Object.assign({}, opts, {headers}));
+  if (r.status === 401) {
+    const j = await r.json().catch(() => ({}));
+    if (j.error && j.error.code === "share_password_required") return {needPw: true};
+    throw new Error(j.error ? j.error.code : "unauthorized");
+  }
+  if (r.status === 404) { showUnavailable(); throw new Error("unavailable"); }
+  if (!r.ok) {
+    const j = await r.json().catch(() => ({}));
+    const e = new Error(j.error ? j.error.code : "http_" + r.status);
+    e.status = r.status; e.current_version = j.error ? j.error.current_version : undefined;
+    throw e;
+  }
+  return r.json();
+}
+function showUnavailable() { document.getElementById("errGate").classList.remove("hidden"); }
+
+/* ---------------- whiteboard renderer ---------------- */
+function render() {
+  svg.innerHTML = "";
+  const g = el("g", {}, svg);
+  g.setAttribute("transform",
+    `translate(${view.x},${view.y}) scale(${view.scale})`);
+  // page backgrounds
+  (doc.pages || []).forEach((p, pi) => {
+    const bg = el("rect", {
+      x: 0, y: 0, width: 1600, height: 1000, fill: pageColor(p)
+    }, g);
+    if (pi > 0) bg.setAttribute("opacity", "0.35");
+    renderPage(g, p);
+  });
+}
+function pageColor(p) {
+  const b = p.background || {};
+  return b.color || (b.type === "dark" ? "#0D1724" : "#F4F7FA");
+}
+function objStyle(o) {
+  return {
+    stroke: o.stroke || o.color || "#334155",
+    fill: o.fill || "transparent",
+    w: o.stroke_width || 2,
+    opacity: o.opacity != null ? o.opacity : 1,
+    vis: o.visible !== false,
+  };
+}
+function ptsAttr(points) {
+  return (points || []).map(p => p.join(",")).join(" ");
+}
+function renderPage(g, p) {
+  for (const o of (p.objects || [])) {
+    if (o.visible === false) continue;
+    const s = objStyle(o);
+    const kind = (o.kind || "stroke").toLowerCase();
+    try {
+      if (kind === "stroke" || kind === "pen" || kind === "highlighter") {
+        if (!o.points || o.points.length < 2) continue;
+        el("polyline", {
+          points: ptsAttr(o.points), fill: "none",
+          stroke: s.stroke, "stroke-width": s.w,
+          "stroke-linecap": "round", "stroke-linejoin": "round",
+          opacity: s.opacity,
+        }, g);
+      } else if (kind === "line" || kind === "segment" || kind === "ray") {
+        el("line", {
+          x1: o.start ? o.start[0] : 0, y1: o.start ? o.start[1] : 0,
+          x2: o.end ? o.end[0] : 0, y2: o.end ? o.end[1] : 0,
+          stroke: s.stroke, "stroke-width": s.w,
+          opacity: s.opacity,
+        }, g);
+        arrow(g, o.start, o.end, s, !!o.arrow_end, !!o.arrow_start);
+      } else if (kind === "rectangle" || kind === "rect") {
+        el("rect", {
+          x: o.x, y: o.y, width: o.width, height: o.height,
+          rx: o.corner_radius || 0, fill: s.fill === "transparent" ? "none" : s.fill,
+          stroke: s.stroke, "stroke-width": s.w, opacity: s.opacity,
+        }, g);
+      } else if (kind === "ellipse" || kind === "circle") {
+        el("ellipse", {
+          cx: o.cx, cy: o.cy, rx: o.rx, ry: o.ry,
+          fill: s.fill === "transparent" ? "none" : s.fill,
+          stroke: s.stroke, "stroke-width": s.w, opacity: s.opacity,
+        }, g);
+      } else if (kind === "polygon" || kind === "triangle") {
+        el("polygon", {
+          points: ptsAttr(o.points),
+          fill: s.fill === "transparent" ? "none" : s.fill,
+          stroke: s.stroke, "stroke-width": s.w, opacity: s.opacity,
+        }, g);
+      } else if (kind === "point") {
+        el("circle", {
+          cx: o.x, cy: o.y, r: Math.max(3, s.w),
+          fill: s.stroke, opacity: s.opacity,
+        }, g);
+      } else if (kind === "text") {
+        const t = el("text", {
+          x: o.x, y: o.y, fill: s.stroke,
+          "font-size": o.font_size || 16,
+          "font-family": o.font_family || "Segoe UI",
+          "font-weight": o.bold ? "bold" : "normal",
+          "font-style": o.italic ? "italic" : "normal",
+          opacity: s.opacity, "text-decoration":
+            o.underline ? "underline" : "none",
+        }, g);
+        t.textContent = o.text || "";
+      } else if (kind === "math_formula" || kind === "formula" || kind === "latex") {
+        const t = el("text", {
+          x: o.x, y: o.y, fill: s.stroke,
+          "font-size": (o.font_size || 18) * 1.2,
+          "font-family": "Cambria Math, Georgia, serif",
+          opacity: s.opacity, "font-style": "italic",
+        }, g);
+        t.textContent = o.rendered_text || o.latex || "ƒ(x)";
+      } else if (kind === "geometry" || kind === "geo_segment" ||
+                 kind === "geo_midpoint" || kind === "geo_circle") {
+        // geometry objects carry resolved coords — render as light
+        // construction overlay
+        if (Array.isArray(o.coords) && o.coords.length >= 4) {
+          el("line", {
+            x1: o.coords[0], y1: o.coords[1],
+            x2: o.coords[2], y2: o.coords[3],
+            stroke: s.stroke, "stroke-width": s.w,
+            "stroke-dasharray": "6 4", opacity: s.opacity * 0.8,
+          }, g);
+        }
+        if (o.label) {
+          const t = el("text", {
+            x: (o.coords ? o.coords[0] : 0) + 6,
+            y: (o.coords ? o.coords[1] : 0) - 6,
+            fill: s.stroke, "font-size": 13, opacity: s.opacity,
+          }, g);
+          t.textContent = o.label;
+        }
+      } else if (kind === "function_plot" || kind === "function" || kind === "plot") {
+        const t = el("text", {
+          x: 20, y: 30, fill: s.stroke, "font-size": 14,
+          "font-family": "Consolas, monospace", opacity: s.opacity,
+        }, g);
+        t.textContent = `ƒ ${o.name || "f"}(x) = ${o.expression || ""}`;
+      } else if (kind === "algebra_block" || kind === "algebra") {
+        const lines = [o.title, o.original_expression,
+                       ...(o.steps || []).slice(0, 6)];
+        lines.forEach((ln, i) => {
+          if (!ln) return;
+          const t = el("text", {
+            x: (o.x || 0) + 12, y: (o.y || 0) + 24 + i * 18,
+            fill: o.accent_color || s.stroke, "font-size": 13,
+            "font-family": "Consolas, monospace", opacity: s.opacity,
+          }, g);
+          t.textContent = String(ln).slice(0, 80);
+        });
+      } else {
+        // Unknown/future object kinds degrade to a labeled marker —
+        // never crash the viewer.
+        const t = el("text", {
+          x: o.x || o.cx || 0, y: (o.y || o.cy || 0) + 4,
+          fill: "#8FA9BB", "font-size": 11, opacity: 0.8,
+        }, g);
+        t.textContent = `[${kind}]`;
+      }
+    } catch (e) { /* skip malformed object */ }
+  }
+}
+function arrow(g, a, b, s, atEnd, atStart) {
+  if (!a || !b || (!atEnd && !atStart)) return;
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  const len = Math.hypot(dx, dy) || 1;
+  const ux = dx / len, uy = dy / len;
+  const size = Math.max(6, s.w * 3);
+  const pts = (px, py, dir) => {
+    const bx = px - dir * ux * size, by = py - dir * uy * size;
+    const pxn = -uy * size * 0.5, pyn = ux * size * 0.5;
+    return `${px},${py} ${bx + pxn},${by + pyn} ${bx - pxn},${by - pyn}`;
+  };
+  if (atEnd) el("polygon", { points: pts(b[0], b[1], 1),
+    fill: s.stroke, opacity: s.opacity }, g);
+  if (atStart) el("polygon", { points: pts(a[0], a[1], -1),
+    fill: s.stroke, opacity: s.opacity }, g);
+}
+
+/* ---------------- view transform ---------------- */
+function toWorld(cx, cy) {
+  const r = svg.getBoundingClientRect();
+  return [(cx - r.left - view.x) / view.scale,
+          (cy - r.top - view.y) / view.scale];
+}
+function fitView() {
+  // center first page
+  view.x = stage.clientWidth / 2 - 800 * view.scale;
+  view.y = stage.clientHeight / 2 - 500 * view.scale;
+  render();
+}
+
+/* ---------------- pointer: pan / draw ---------------- */
+let drag = null;
+stage.addEventListener("pointerdown", e => {
+  stage.setPointerCapture(e.pointerId);
+  if (drawing && editable) {
+    const [wx, wy] = toWorld(e.clientX, e.clientY);
+    currentStroke = { kind: "stroke", id: "web_" + Date.now().toString(36),
+      points: [[wx, wy]], stroke: "#1D3145", stroke_width: 3,
+      opacity: 1, visible: true, fill: "transparent",
+      stroke_style: "solid", rotation: 0, z_index: 9999,
+      locked: false };
+    drawTemp();
+  } else {
+    drag = { sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y };
+    stage.classList.add("dragging");
+  }
+});
+stage.addEventListener("pointermove", e => {
+  if (currentStroke) {
+    const [wx, wy] = toWorld(e.clientX, e.clientY);
+    currentStroke.points.push([wx, wy]);
+    drawTemp();
+  } else if (drag) {
+    view.x = drag.vx + (e.clientX - drag.sx);
+    view.y = drag.vy + (e.clientY - drag.sy);
+    render();
+  }
+});
+stage.addEventListener("pointerup", () => {
+  stage.classList.remove("dragging");
+  drag = null;
+  if (currentStroke) {
+    // commit stroke onto page 0 of the in-memory doc
+    const page = doc.pages[0];
+    page.objects = page.objects || [];
+    page.objects.push(currentStroke);
+    currentStroke = null;
+    render();
+    toast("Stroke added — Save to publish.");
+  }
+});
+function drawTemp() {
+  // lightweight preview: draw pending stroke directly on svg
+  const existing = svg.querySelector("#tempStroke");
+  if (existing) existing.remove();
+  if (!currentStroke || currentStroke.points.length < 2) return;
+  el("polyline", {
+    id: "tempStroke",
+    points: ptsAttr(currentStroke.points.map(p =>
+      [p[0] * view.scale + view.x, p[1] * view.scale + view.y])),
+    fill: "none", stroke: currentStroke.stroke,
+    "stroke-width": currentStroke.stroke_width * view.scale,
+    "stroke-linecap": "round", "stroke-linejoin": "round",
+  }, svg);
+}
+stage.addEventListener("wheel", e => {
+  e.preventDefault();
+  const f = e.deltaY < 0 ? 1.12 : 0.89;
+  const r = svg.getBoundingClientRect();
+  const cx = e.clientX - r.left, cy = e.clientY - r.top;
+  const ns = Math.min(8, Math.max(0.05, view.scale * f));
+  view.x = cx - (cx - view.x) * (ns / view.scale);
+  view.y = cy - (cy - view.y) * (ns / view.scale);
+  view.scale = ns;
+  render();
+}, { passive: false });
+document.getElementById("zin").onclick = () => zoomBy(1.25);
+document.getElementById("zout").onclick = () => zoomBy(0.8);
+document.getElementById("zreset").onclick = fitView;
+function zoomBy(f) {
+  const cx = stage.clientWidth / 2, cy = stage.clientHeight / 2;
+  const ns = Math.min(8, Math.max(0.05, view.scale * f));
+  view.x = cx - (cx - view.x) * (ns / view.scale);
+  view.y = cy - (cy - view.y) * (ns / view.scale);
+  view.scale = ns; render();
+}
+
+/* ---------------- editing ---------------- */
+document.getElementById("btnDraw").onclick = () => {
+  drawing = !drawing;
+  stage.classList.toggle("drawing", drawing);
+  document.getElementById("btnDraw").textContent =
+    drawing ? "✎ Drawing…" : "✎ Draw";
+};
+document.getElementById("btnSave").onclick = async () => {
+  const btn = document.getElementById("btnSave");
+  btn.disabled = true; btn.textContent = "Saving…";
+  try {
+    const content = btoa(unescape(encodeURIComponent(
+      JSON.stringify(doc))));
+    const r = await api("/content", {
+      method: "PUT",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({content_base64: content,
+                            base_version: version}),
+    });
+    version = r.version;
+    toast("Saved (v" + version + ")");
+  } catch (e) {
+    if (e.status === 409) {
+      document.getElementById("conflictGate").classList.remove("hidden");
+    } else {
+      toast("Save failed: " + e.message, true);
+    }
+  }
+  btn.disabled = false; btn.textContent = "Save";
+};
+document.getElementById("btnConflictReload").onclick = () => {
+  document.getElementById("conflictGate").classList.add("hidden");
+  load();
+};
+document.getElementById("btnReload").onclick = load;
+
+/* ---------------- boot ---------------- */
+async function load() {
+  try {
+    const m = await api("");
+    if (m.needPw) { document.getElementById("pwGate").classList.remove("hidden"); return; }
+    meta = m;
+    const c = await api("/content");
+    if (c.needPw) { document.getElementById("pwGate").classList.remove("hidden"); return; }
+    doc = JSON.parse(decodeURIComponent(escape(atob(c.content_base64))));
+    version = c.version;
+    editable = c.permission === "editor";
+    document.getElementById("title").textContent = meta.title || "Shared document";
+    const pb = document.getElementById("permBadge");
+    pb.textContent = editable ? "Editor access" : "View only";
+    pb.className = "badge " + (editable ? "edit" : "view");
+    document.getElementById("pwBadge").classList.toggle("hidden", !meta.has_password);
+    if (editable) {
+      document.getElementById("btnDraw").classList.remove("hidden");
+      document.getElementById("btnSave").classList.remove("hidden");
+    }
+    fitView();
+  } catch (e) {
+    if (e.message !== "unavailable") toast("Failed to load: " + e.message, true);
+  }
+}
+document.getElementById("pwGo").onclick = async () => {
+  password = document.getElementById("pwInput").value;
+  document.getElementById("pwErr").textContent = "";
+  try {
+    const m = await api("");
+    if (m.needPw) {
+      document.getElementById("pwErr").textContent = "Incorrect password.";
+      password = null; return;
+    }
+    document.getElementById("pwGate").classList.add("hidden");
+    meta = m; await afterMeta();
+  } catch (e) {
+    document.getElementById("pwErr").textContent = "Incorrect password.";
+    password = null;
+  }
+};
+document.getElementById("pwInput").addEventListener("keydown", e => {
+  if (e.key === "Enter") document.getElementById("pwGo").click();
+});
+async function afterMeta() {
+  const c = await api("/content");
+  doc = JSON.parse(decodeURIComponent(escape(atob(c.content_base64))));
+  version = c.version;
+  editable = c.permission === "editor";
+  document.getElementById("title").textContent = meta.title || "Shared document";
+  const pb = document.getElementById("permBadge");
+  pb.textContent = editable ? "Editor access" : "View only";
+  pb.className = "badge " + (editable ? "edit" : "view");
+  document.getElementById("pwBadge").classList.toggle("hidden", !meta.has_password);
+  if (editable) {
+    document.getElementById("btnDraw").classList.remove("hidden");
+    document.getElementById("btnSave").classList.remove("hidden");
+  }
+  fitView();
+}
+load();
+</script>
+</body>
+</html>

@@ -1,0 +1,198 @@
+"""In-process realtime pub/sub + ephemeral presence for collaboration.
+
+Same single-process architecture as ``chat_events`` /
+``notification_events``: each SSE connection registers a bounded
+``queue.Queue`` under its user id; document events are published
+**after commit** by the API layer, addressed per-user. Recipients are
+recomputed from *current* authorization at publish time, so a revoked
+share or removed workspace member simply stops receiving future
+events — already-delivered events are harmless hints (clients always
+re-authorize on every REST call).
+
+Event types:
+- ``collab.ops``        {document_id, revision, ops:[...]}  live ops
+- ``collab.presence``   {document_id, participants:[...]}   roster
+- ``collab.document``   {document_id, revision, kind}       meta (restore/archive)
+
+Presence is ephemeral in-memory state scoped per document session —
+never persisted, never an audit record, and it never grants access.
+Sessions expire after ``PRESENCE_TTL_SECONDS`` without a heartbeat.
+
+Limitation (documented): the registry is per-process. Multi-worker
+deployments need a shared broker; clients recover via the persisted
+operation log + REST catch-up, so a missed event degrades to normal
+reconnect behaviour.
+"""
+
+from __future__ import annotations
+
+import queue
+import threading
+import time
+import uuid
+from typing import Any
+
+_lock = threading.Lock()
+_subscribers: dict[str, set[queue.Queue]] = {}
+
+_MAX_EVENTS = 200  # drop-oldest bound; clients resync via REST
+
+# --- document presence -------------------------------------------------------
+# doc_id -> { session_id -> {user_id, name, username, state, last_seen} }
+
+PRESENCE_TTL_SECONDS = 60.0
+_presence: dict[str, dict[str, dict[str, Any]]] = {}
+_presence_lock = threading.Lock()
+
+# Throttle presence-change broadcasts per document.
+_presence_emit_at: dict[str, float] = {}
+PRESENCE_EMIT_MIN_INTERVAL = 2.0
+
+
+def subscribe(user_id: str) -> queue.Queue:
+    q: queue.Queue = queue.Queue(maxsize=_MAX_EVENTS)
+    with _lock:
+        _subscribers.setdefault(user_id, set()).add(q)
+    return q
+
+
+def unsubscribe(user_id: str, q: queue.Queue) -> None:
+    with _lock:
+        subs = _subscribers.get(user_id)
+        if subs:
+            subs.discard(q)
+            if not subs:
+                _subscribers.pop(user_id, None)
+
+
+def _deliver(user_ids: list[str], event: dict[str, Any]) -> None:
+    with _lock:
+        targets = []
+        for uid in user_ids:
+            targets.extend(_subscribers.get(uid, ()))
+    for q in targets:
+        try:
+            q.put_nowait(event)
+        except queue.Full:
+            pass
+
+
+def emit_to_users(user_ids: list[str], event: dict[str, Any]) -> None:
+    """Publish one event dict to each user's SSE queues (non-blocking)."""
+    if user_ids:
+        _deliver(list(dict.fromkeys(user_ids)), event)
+
+
+def subscriber_count() -> int:
+    with _lock:
+        return sum(len(s) for s in _subscribers.values())
+
+
+def active_session_count() -> int:
+    now = time.time()
+    with _presence_lock:
+        return sum(
+            1 for sessions in _presence.values()
+            for s in sessions.values()
+            if s["last_seen"] > now - PRESENCE_TTL_SECONDS)
+
+
+# ---------------------------------------------------------------------------
+# Document presence — bounded, ephemeral, TTL-swept.
+# ---------------------------------------------------------------------------
+
+def join(doc_id: str, user_id: str, *, name: str, username: str,
+         state: str = "viewing") -> str:
+    """Register a session; returns the session id."""
+    sid = uuid.uuid4().hex[:16]
+    now = time.time()
+    with _presence_lock:
+        sessions = _presence.setdefault(doc_id, {})
+        # Bound: at most 64 live sessions per document.
+        if len(sessions) >= 64:
+            for k in [k for k, v in sessions.items()
+                      if v["last_seen"] < now - PRESENCE_TTL_SECONDS]:
+                sessions.pop(k, None)
+        sessions[sid] = {
+            "session_id": sid, "user_id": user_id, "name": name,
+            "username": username, "state": state, "last_seen": now,
+        }
+    return sid
+
+
+def leave(doc_id: str, session_id: str) -> bool:
+    with _presence_lock:
+        sessions = _presence.get(doc_id)
+        if not sessions:
+            return False
+        removed = sessions.pop(session_id, None) is not None
+        if not sessions:
+            _presence.pop(doc_id, None)
+        return removed
+
+
+def heartbeat(doc_id: str, session_id: str, *,
+              state: str | None = None) -> dict[str, Any] | None:
+    """Touch a session; returns its record or None if expired/gone."""
+    now = time.time()
+    with _presence_lock:
+        sessions = _presence.get(doc_id)
+        rec = sessions.get(session_id) if sessions else None
+        if rec is None or rec["last_seen"] < now - PRESENCE_TTL_SECONDS * 4:
+            if sessions and session_id in sessions:
+                sessions.pop(session_id, None)
+            return None
+        rec["last_seen"] = now
+        if state in ("viewing", "editing"):
+            rec["state"] = state
+        return dict(rec)
+
+
+def participants(doc_id: str) -> list[dict[str, Any]]:
+    """Live participant list (unexpired sessions), oldest first."""
+    now = time.time()
+    with _presence_lock:
+        sessions = _presence.get(doc_id, {})
+        out = [
+            {"session_id": s["session_id"], "user_id": s["user_id"],
+             "name": s["name"], "username": s["username"],
+             "state": s["state"], "last_seen": s["last_seen"]}
+            for s in sessions.values()
+            if s["last_seen"] > now - PRESENCE_TTL_SECONDS
+        ]
+        out.sort(key=lambda p: p["last_seen"])
+        return out
+
+
+def drop_user_everywhere(user_id: str) -> list[str]:
+    """Remove all sessions for a user; returns affected doc ids."""
+    affected: list[str] = []
+    with _presence_lock:
+        for doc_id, sessions in list(_presence.items()):
+            for sid in [s for s, v in sessions.items()
+                        if v["user_id"] == user_id]:
+                sessions.pop(sid, None)
+                affected.append(doc_id)
+            if not sessions:
+                _presence.pop(doc_id, None)
+    return affected
+
+
+def maybe_emit_presence(doc_id: str) -> bool:
+    """Rate-limited presence broadcast; returns True if emitted."""
+    now = time.time()
+    with _presence_lock:
+        last = _presence_emit_at.get(doc_id, 0.0)
+        if now - last < PRESENCE_EMIT_MIN_INTERVAL:
+            return False
+        _presence_emit_at[doc_id] = now
+    return True
+
+
+def test_reset() -> None:
+    """Clear all in-memory state (tests only)."""
+    with _lock:
+        _subscribers.clear()
+    with _presence_lock:
+        _presence.clear()
+        _presence_emit_at.clear()

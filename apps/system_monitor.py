@@ -4,8 +4,8 @@ import customtkinter as ctk
 from core.system import get_system_stats, format_uptime, get_processes
 from core.window_manager import register_window
 from ui.design import (
-    ACCENT, BG, BG_ALT, BORDER, DANGER, MUTED, PANEL, PANEL_HOVER, SUCCESS,
-    TEXT, WARNING, font, primary, section_label, style_scroll,
+    ACCENT, BG, BG_ALT, BORDER, DANGER, MUTED, PANEL, PANEL_HOVER, TEXT,
+    WARNING, font, primary, section_label, style_scroll,
 )
 
 GAUGE_COLORS = {"cpu": ACCENT, "ram": "#7AA2FF", "disk": WARNING}
@@ -53,7 +53,7 @@ def open_system_monitor(app):
                              text_color=TEXT, anchor="w", width=180)
         value.pack(side="left")
         bar = ctk.CTkProgressBar(row, height=8, corner_radius=4,
-                                 progress_color=GAUGE_COLORS[key], fg_color="#16222F")
+                                 progress_color=GAUGE_COLORS[key], fg_color=PANEL_HOVER)
         bar.pack(side="left", fill="x", expand=True, padx=(10, 0))
         bar.set(0)
         gauges[key] = (value, bar)

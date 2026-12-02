@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MarwanaOS Workspaces</title>
+<style>
+  :root { --bg:#0B131E; --card:#111E2E; --panel:#0D1724; --border:#1B2E46;
+          --text:#EAF3F8; --muted:#8FA9BB; --ok:#4CC38A; --warn:#FFB454;
+          --bad:#FF6B6B; --accent:#1D3145; --accent-h:#234668; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+         font-family:"Segoe UI",system-ui,sans-serif; min-height:100vh; }
+  .hidden { display:none !important; }
+  /* sign-in */
+  #loginView { display:flex; align-items:center; justify-content:center;
+               min-height:100vh; padding:20px; }
+  .card { background:var(--card); border:1px solid var(--border);
+          border-radius:14px; padding:32px 28px; width:min(420px,94vw); }
+  h1 { margin:0 0 4px; font-size:19px; }
+  .sub { color:var(--muted); font-size:13px; margin:0 0 20px;
+         line-height:1.5; }
+  label { display:block; font-size:11px; color:var(--muted);
+          margin:12px 0 4px; text-transform:uppercase;
+          letter-spacing:.04em; }
+  input, select { width:100%; padding:11px 13px; border-radius:9px;
+                  border:1px solid var(--border); background:var(--panel);
+                  color:var(--text); font-size:14px; }
+  button { padding:11px 18px; border-radius:9px; border:0;
+           background:var(--accent); color:var(--text); font-size:14px;
+           font-weight:600; cursor:pointer; }
+  button:hover { background:var(--accent-h); }
+  button.small { padding:6px 12px; font-size:12px; }
+  button.danger { background:#3A1D22; color:#FF9B9B; }
+  .err { color:var(--bad); font-size:12px; min-height:16px;
+         margin-top:10px; }
+  /* app layout */
+  #appView { display:flex; min-height:100vh; }
+  #side { width:250px; border-right:1px solid var(--border);
+          background:var(--panel); padding:16px 12px; flex-shrink:0; }
+  #side h2 { font-size:14px; margin:0 0 10px; color:var(--muted);
+             text-transform:uppercase; letter-spacing:.05em; }
+  .wsitem { display:block; width:100%; text-align:left; background:none;
+            border:1px solid transparent; color:var(--text);
+            padding:10px 12px; border-radius:8px; margin-bottom:4px;
+            cursor:pointer; font-size:14px; }
+  .wsitem:hover { background:var(--accent); }
+  .wsitem.active { background:var(--accent); border-color:var(--border); }
+  .wsitem small { display:block; color:var(--muted); font-size:11px;
+                  margin-top:2px; }
+  #main { flex:1; padding:22px 26px; overflow-y:auto; }
+  .row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .badge { display:inline-block; font-size:11px; padding:3px 10px;
+           border-radius:99px; border:1px solid var(--border);
+           color:var(--muted); }
+  .badge.active { color:var(--ok); border-color:var(--ok); }
+  .badge.archived { color:var(--warn); border-color:var(--warn); }
+  .badge.suspended, .badge.deleted { color:var(--bad);
+           border-color:var(--bad); }
+  .card { background:var(--card); border:1px solid var(--border);
+          border-radius:10px; padding:16px 18px; margin-bottom:12px; }
+  .card h3 { margin:0 0 6px; font-size:15px; }
+  .muted { color:var(--muted); font-size:12px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:8px 6px;
+           border-bottom:1px solid var(--border); }
+  th { color:var(--muted); font-size:11px; text-transform:uppercase; }
+  .tabs { display:flex; gap:6px; margin-bottom:16px; flex-wrap:wrap; }
+  .tabs button { background:none; border:1px solid var(--border);
+                 color:var(--muted); padding:8px 14px; border-radius:8px;
+                 font-size:13px; }
+  .tabs button.on { background:var(--accent); color:var(--text);
+                    border-color:var(--border); }
+  .topbar { display:flex; justify-content:space-between;
+            align-items:center; margin-bottom:18px; }
+  #whoami { color:var(--muted); font-size:12px; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  @media (max-width:760px){ .grid2{grid-template-columns:1fr;} #side{width:180px;} }
+</style>
+</head>
+<body>
+
+<div id="loginView">
+  <div class="card">
+    <h1>MarwanaOS Workspaces</h1>
+    <p class="sub">Sign in with your MarwanaOS account to manage
+      shared workspaces, projects and resources.</p>
+    <label>Email</label>
+    <input id="email" type="email" autocomplete="username">
+    <label>Password</label>
+    <input id="password" type="password" autocomplete="current-password">
+    <button id="loginBtn" style="width:100%;margin-top:18px">Sign in</button>
+    <div class="err" id="loginErr"></div>
+  </div>
+</div>
+
+<div id="appView" class="hidden">
+  <div id="side">
+    <h2>Workspaces</h2>
+    <div id="wsList"></div>
+    <button id="newWsBtn" class="small" style="width:100%;margin-top:8px">
+      + New workspace</button>
+    <div style="margin-top:18px">
+      <button id="logoutBtn" class="small danger" style="width:100%">
+        Sign out</button>
+    </div>
+  </div>
+  <div id="main">
+    <div class="topbar">
+      <div>
+        <h1 id="wsTitle" style="font-size:20px;margin:0">Workspaces</h1>
+        <div class="muted" id="wsMeta"></div>
+        <div class="muted" id="whoami" style="margin-top:4px"></div>
+      </div>
+      <div class="row" id="wsActions"></div>
+    </div>
+    <div class="tabs" id="tabs">
+      <button data-tab="overview" class="on">Overview</button>
+      <button data-tab="members">Members</button>
+      <button data-tab="projects">Projects</button>
+      <button data-tab="resources">Resources</button>
+      <button data-tab="activity">Activity</button>
+    </div>
+    <div id="tabBody"></div>
+    <div class="err" id="mainErr"></div>
+  </div>
+</div>
+
+<script>
+const API = "/api/v1";
+let token = localStorage.getItem("mws_token") ||
+            sessionStorage.getItem("mws_token") || "";
+// Central sign-in: unauthenticated visitors go to /login.
+if (!token) { location.replace("/login?next=/w"); }
+let me = null;
+let workspaces = [];
+let current = null;         // workspace detail dict
+let members = [], projects = [], resources = [], activity = [], invites = [];
+let tab = "overview";
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g,
+  c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+async function api(path, opts={}) {
+  const headers = Object.assign({"Content-Type":"application/json"},
+    opts.headers || {});
+  if (token) headers["Authorization"] = "Bearer " + token;
+  const r = await fetch(API + path, Object.assign({}, opts, {headers}));
+  let data = null;
+  try { data = await r.json(); } catch(e) {}
+  if (!r.ok) {
+    const d = data && data.detail;
+    const msg = (d && d.message) || (d && d.msg) || r.statusText;
+    const err = new Error(msg); err.status = r.status;
+    err.code = d && d.code; throw err;
+  }
+  return data;
+}
+
+async function login() {
+  $("loginErr").textContent = "";
+  try {
+    const r = await api("/auth/login", {method:"POST",
+      body: JSON.stringify({email:$("email").value.trim(),
+                            password:$("password").value})});
+    token = r.access_token;
+    localStorage.setItem("mws_token", token);
+    sessionStorage.setItem("mws_token", token);
+    await boot();
+  } catch(e) { $("loginErr").textContent = e.message; }
+}
+
+async function boot() {
+  try {
+    me = await api("/auth/me");
+  } catch(e) {
+    token = "";
+    localStorage.removeItem("mws_token");
+    sessionStorage.removeItem("mws_token");
+    if (e.status === 401 || e.status === 403) {
+      location.replace("/login?next=/w");
+      return;
+    }
+    $("loginErr").textContent = e.message;
+    return;
+  }
+  $("loginView").classList.add("hidden");
+  $("appView").classList.remove("hidden");
+  $("whoami").textContent = (me.display_name || me.username || "") +
+    " · " + (me.email || "");
+  await refreshList();
+}
+
+async function refreshList() {
+  const r = await api("/workspaces");
+  workspaces = r.items || [];
+  renderSidebar();
+  if (!current && workspaces.length) select(workspaces[0].id);
+  else if (current) select(current.id, true);
+}
+
+function renderSidebar() {
+  const el = $("wsList"); el.innerHTML = "";
+  if (!workspaces.length) {
+    el.innerHTML = '<div class="muted" style="padding:8px">No ' +
+      'workspaces yet.</div>'; return;
+  }
+  for (const w of workspaces) {
+    const b = document.createElement("button");
+    b.className = "wsitem" + (current && current.id===w.id ? " active":"");
+    b.innerHTML = esc(w.name) +
+      `<small>${esc(w.role||"")} · ${esc(w.status||"")} · ` +
+      `${w.member_count||0} members</small>`;
+    b.onclick = () => select(w.id);
+    el.appendChild(b);
+  }
+}
+
+async function select(id, quiet) {
+  try {
+    current = await api("/workspaces/" + id);
+  } catch(e) { $("mainErr").textContent = e.message; return; }
+  $("mainErr").textContent = "";
+  $("wsTitle").textContent = current.name;
+  $("wsMeta").innerHTML =
+    `<span class="badge ${esc(current.status)}">${esc(current.status)}` +
+    `</span> <span class="badge">${esc(current.role||"")}</span> ` +
+    `<span class="muted">${esc(current.slug||"")} · ` +
+    `${current.member_count||0} members · ${current.project_count||0} ` +
+    `projects</span>`;
+  renderActions();
+  renderSidebar();
+  await loadExtras();
+  renderTab();
+}
+
+function renderActions() {
+  const el = $("wsActions"); el.innerHTML = "";
+  const mk = (label, fn, cls="") => {
+    const b = document.createElement("button");
+    b.className = "small " + cls; b.textContent = label;
+    b.onclick = fn; el.appendChild(b);
+  };
+  if (["owner","admin"].includes(current.role) &&
+      current.status === "active") {
+    mk("Invite", () => inviteMember());
+    mk("New project", () => newProject());
+  }
+  if (["owner","admin"].includes(current.role)) {
+    if (current.status === "active") mk("Archive", () => archiveWs());
+    if (current.status === "archived" && current.role === "owner")
+      mk("Restore", () => restoreWs());
+  }
+  if (current.role !== "viewer")
+    mk("Open chat", () => openChat());
+}
+
+async function loadExtras() {
+  const wid = current.id;
+  const safe = p => p.catch(() => null);
+  [members, projects, resources, activity, invites] = await Promise.all([
+    api(`/workspaces/${wid}/members`).then(r=>r.items||[]).catch(()=>[]),
+    api(`/workspaces/${wid}/projects?include_archived=true`)
+      .then(r=>r.items||[]).catch(()=>[]),
+    api(`/workspaces/${wid}/resources`).then(r=>r.items||[])
+      .catch(()=>[]),
+    api(`/workspaces/${wid}/activity`).then(r=>r.items||[])
+      .catch(()=>[]),
+    api(`/workspaces/${wid}/invitations`).then(r=>r.items||[])
+      .catch(()=>[]),
+  ]);
+}
+
+function renderTab() {
+  const body = $("tabBody"); body.innerHTML = "";
+  ({overview:renderOverview, members:renderMembers,
+    projects:renderProjects, resources:renderResources,
+    activity:renderActivity})[tab]();
+}
+
+document.querySelectorAll("#tabs button").forEach(b =>
+  b.onclick = () => {
+    tab = b.dataset.tab;
+    document.querySelectorAll("#tabs button").forEach(x =>
+      x.classList.toggle("on", x === b));
+    renderTab();
+  });
+
+function renderOverview() {
+  const d = $("tabBody");
+  d.innerHTML = `<div class="card"><h3>${esc(current.name)}</h3>
+    <p class="muted">${esc(current.description || "No description.")}</p>
+    <div class="grid2" style="margin-top:10px">
+      <div><b>${current.member_count||0}</b> <span class="muted">members</span></div>
+      <div><b>${current.project_count||0}</b> <span class="muted">projects</span></div>
+      <div><b>${esc((current.owner||{}).display_name || "—")}</b>
+        <span class="muted">owner</span></div>
+      <div><b>${esc(current.visibility||"")}</b>
+        <span class="muted">visibility</span></div>
+    </div></div>
+    <h3 style="margin:14px 0 8px">Recent activity</h3>` +
+    activity.slice(0,10).map(a =>
+      `<div class="card" style="padding:10px 14px">
+        <span class="muted">${esc((a.created_at||"").slice(0,16))}</span>
+        · <b>${esc((a.actor||{}).display_name || "?")}</b>
+        · ${esc(a.action)}</div>`).join("");
+}
+
+function renderMembers() {
+  let h = `<div class="card"><table><tr><th>Member</th><th>Role</th>
+    <th>Joined</th></tr>`;
+  for (const m of members) {
+    const u = m.user || {};
+    h += `<tr><td>${esc(u.display_name||u.username||"?")}
+      <div class="muted">@${esc(u.username||"")}</div></td>
+      <td>${esc(m.role)}</td>
+      <td class="muted">${esc((m.joined_at||"").slice(0,10))}</td></tr>`;
+  }
+  h += "</table></div>";
+  if (["owner","admin"].includes(current.role) && invites.length) {
+    h += `<h3 style="margin:14px 0 8px">Pending invitations</h3>
+      <div class="card"><table><tr><th>Email</th><th>Role</th>
+      <th>Expires</th><th></th></tr>` +
+      invites.map(i => `<tr><td>${esc(i.recipient_email)}</td>
+        <td>${esc(i.role)}</td>
+        <td class="muted">${esc((i.expires_at||"").slice(0,10))}</td>
+        <td><button class="small danger"
+          onclick="revokeInvite('${i.id}')">Revoke</button></td></tr>`
+      ).join("") + "</table></div>";
+  }
+  $("tabBody").innerHTML = h;
+}
+
+function renderProjects() {
+  let h = "";
+  if (!projects.length) h = `<div class="card muted">No projects.</div>`;
+  for (const p of projects) {
+    h += `<div class="card"><div class="row">
+      <h3 style="margin:0">${esc(p.name)}</h3>
+      <span class="badge ${p.status==='active'?'active':'archived'}">
+        ${esc(p.status)}</span>
+      ${["owner","admin"].includes(current.role) &&
+        p.status==="active" ?
+        `<button class="small" onclick="archiveProject('${p.id}')">
+          Archive</button>` : ""}
+      ${["owner","admin"].includes(current.role) &&
+        p.status!=="active" ?
+        `<button class="small" onclick="restoreProject('${p.id}')">
+          Restore</button>` : ""}
+      </div>
+      <div class="muted" style="margin-top:4px">${esc(p.slug||"")}` +
+      ` · ${p.resource_count||0} resources</div>
+      ${p.description ? `<p class="muted">${esc(p.description)}</p>`:""}
+      </div>`;
+  }
+  $("tabBody").innerHTML = h;
+}
+
+function renderResources() {
+  let h = "";
+  if (!resources.length) h = `<div class="card muted">No linked
+    resources.</div>`;
+  for (const r of resources) {
+    h += `<div class="card row">
+      <b>${esc(r.display_name || r.resource_id)}</b>
+      <span class="badge">${esc(r.resource_type)}</span>
+      ${["owner","admin"].includes(current.role) ?
+        `<button class="small danger"
+          onclick="unlinkResource('${r.id}')">Unlink</button>` : ""}
+      </div>`;
+  }
+  $("tabBody").innerHTML = h;
+}
+
+function renderActivity() {
+  $("tabBody").innerHTML = activity.map(a =>
+    `<div class="card" style="padding:10px 14px">
+      <span class="muted">${esc((a.created_at||"").slice(0,16).replace("T"," "))}</span>
+      · <b>${esc((a.actor||{}).display_name || (a.actor||{}).username || "?")}</b>
+      · ${esc(a.action)}</div>`).join("") ||
+    `<div class="card muted">No activity yet.</div>`;
+}
+
+/* ---------------- actions ---------------- */
+
+async function newWorkspace() {
+  const name = prompt("Workspace name:");
+  if (!name) return;
+  const description = prompt("Description (optional):") || "";
+  try {
+    await api("/workspaces", {method:"POST",
+      body: JSON.stringify({name, description,
+                            visibility:"invite_only"})});
+    await refreshList();
+  } catch(e) { $("mainErr").textContent = e.message; }
+}
+
+async function inviteMember() {
+  const email = prompt("Recipient email:");
+  if (!email) return;
+  const role = prompt("Role (admin/member/viewer):", "member");
+  try {
+    const r = await api(`/workspaces/${current.id}/invitations`,
+      {method:"POST", body: JSON.stringify({email, role})});
+    alert("Invitation created.\n" + (r.invite_url || ""));
+    await loadExtras(); renderTab();
+  } catch(e) { $("mainErr").textContent = e.message; }
+}
+
+async function revokeInvite(id) {
+  try {
+    await api(`/workspaces/${current.id}/invitations/${id}`,
+      {method:"DELETE"});
+    await loadExtras(); renderTab();
+  } catch(e) { $("mainErr").textContent = e.message; }
+}
+
+async function newProject() {
+  const name = prompt("Project name:");
+  if (!name) return;
+  try {
+    await api(`/workspaces/${current.id}/projects`, {method:"POST",
+      body: JSON.stringify({name})});
+    await loadExtras(); renderTab();
+  } catch(e) { $("mainErr").textContent = e.message; }
+}
+
+async function archiveProject(id) {
+  try {
+    await api(`/workspaces/${current.id}/projects/${id}/archive`,
+      {method:"POST"});
+    await loadExtras(); renderTab();
+  } catch(e) { $("mainErr").textContent = e.message; }
+}
+
+async function restoreProject(id) {
+  try {
+    await api(`/workspaces/${current.id}/projects/${id}/restore`,
+      {method:"POST"});
+    await loadExtras(); renderTab();
+  } catch(e) { $("mainErr").textContent = e.message; }
+}
+
+async function unlinkResource(id) {
+  try {
+    await api(`/workspaces/${current.id}/resources/${id}`,
+      {method:"DELETE"});
+    await loadExtras(); renderTab();
+  } catch(e) { $("mainErr").textContent = e.message; }
+}
+
+async function archiveWs() {
+  if (!confirm("Archive this workspace? It becomes read-only.")) return;
+  try {
+    await api(`/workspaces/${current.id}/archive`, {method:"POST"});
+    await select(current.id);
+  } catch(e) { $("mainErr").textContent = e.message; }
+}
+
+async function restoreWs() {
+  try {
+    await api(`/workspaces/${current.id}/restore`, {method:"POST"});
+    await select(current.id);
+  } catch(e) { $("mainErr").textContent = e.message; }
+}
+
+async function openChat() {
+  try {
+    await api(`/workspaces/${current.id}/chat`, {method:"POST"});
+    alert("Workspace chat is ready — open the Chat app in MarwanaOS.");
+  } catch(e) { $("mainErr").textContent = e.message; }
+}
+
+$("loginBtn").onclick = login;
+$("password").addEventListener("keydown", e => {
+  if (e.key === "Enter") login(); });
+$("newWsBtn").onclick = newWorkspace;
+$("logoutBtn").onclick = () => {
+  token = ""; localStorage.removeItem("mws_token");
+  sessionStorage.removeItem("mws_token");
+  location.reload(); };
+
+boot();
+</script>
+</body>
+</html>

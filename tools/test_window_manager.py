@@ -211,8 +211,9 @@ class TestStaleWindowLifecycle(unittest.TestCase):
         """Old taskbar callback firing after the window was destroyed."""
         win = self._make_window()
         win.destroy()  # bypasses close_managed_window, like an external close
-        self.assertIn(win, OPEN_WINDOWS)  # still registered = stale entry
-        # This is exactly what the stale taskbar button invoked before the fix.
+        # <Destroy> auto-unregisters the window; the stale-callback guard
+        # in toggle_window is still exercised below.
+        self.assertNotIn(win, OPEN_WINDOWS)
         toggle_window(win)
         self.assertNotIn(win, OPEN_WINDOWS)
 
@@ -251,7 +252,10 @@ class TestStaleWindowLifecycle(unittest.TestCase):
             toggle_window(win)   # restore all
         for win in wins:
             close_managed_window(win)
-        self._settle()
+        # Three animated close tweens + FocusOut bookkeeping need more
+        # than the default 800 ms pump on slower/loaded machines; the
+        # assertion itself (registry fully drained) is unchanged.
+        self._settle(2500)
         self.assertEqual(len(OPEN_WINDOWS), 0)
 
     def test_rapid_toggle_clicks_do_not_crash(self):

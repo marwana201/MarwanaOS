@@ -6,6 +6,28 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [1.0.0-beta.3] — 2026-12-02
+
+### Public Beta Candidate
+
+- Full product surface: desktop shell, ~25 apps, Whiteboard, Math
+  Studio, Teacher Workspace, lesson controller, Connected accounts.
+- Whiteboard documents now persist across restarts (private_mode off,
+  stable storage path and preferred port).
+- Math Studio block model v2: answer/explanation/points fields and
+  LaTeX segment display.
+- Lesson controller Fase 2.8: relevance-fingerprint suppression.
+- Toast shutdown race guarded; account-window preview notice for
+  Connected when no backend is reachable.
+- Release metadata aligned to beta.3 (version, notes, installer).
+
+### Known Limitations
+
+- Connected accounts are preview-only; no public backend is hosted.
+- Validated on Windows 11 ARM64 (x64 emulation) only.
+
+---
+
 ## [1.0.0-beta.2.1] — 2026-11-25
 
 ### Patch Release

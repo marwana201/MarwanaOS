@@ -1,11 +1,27 @@
 """Universal search across MarwanaOS apps and local teaching content."""
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from core.data_store import read_json
+
+# Providers hit disk on every call; search runs per keystroke, so raw
+# candidates are cached briefly. Scoring still happens fresh each query.
+_CACHE_TTL = 2.0
+_provider_cache: dict[str, tuple[float, Any]] = {}
+
+
+def _cached(key: str, loader: Callable[[], Any]) -> Any:
+    now = time.monotonic()
+    entry = _provider_cache.get(key)
+    if entry is not None and now - entry[0] < _CACHE_TTL:
+        return entry[1]
+    value = loader()
+    _provider_cache[key] = (now, value)
+    return value
 
 
 @dataclass(frozen=True)
@@ -23,7 +39,6 @@ _KIND_ORDER = {
     "note": 0,
     "lesson": 1,
     "math_document": 2,
-    "whiteboard": 3,
     "material": 4,
     "question": 4,
     "event": 5,
@@ -49,7 +64,7 @@ def _score(query: str, *fields: Any) -> int:
 
 
 def _json_list(name: str) -> list[dict[str, Any]]:
-    data = read_json(name, [])
+    data = _cached(f"json:{name}", lambda: read_json(name, []))
     return data if isinstance(data, list) else []
 
 
@@ -124,7 +139,7 @@ def _lesson_results(query: str, limit: int) -> list[SearchResult]:
 def _math_document_results(query: str, limit: int) -> list[SearchResult]:
     try:
         from core.math_studio import load_documents
-        documents = load_documents()
+        documents = _cached("math_documents", load_documents)
     except Exception:
         return []
     results = []
@@ -132,11 +147,15 @@ def _math_document_results(query: str, limit: int) -> list[SearchResult]:
         if not isinstance(document, dict):
             continue
         blocks = document.get("blocks", [])
-        prompts = " ".join(
-            str(block.get("prompt", ""))
-            for block in blocks
-            if isinstance(block, dict)
-        )[:800]
+        try:
+            from core.math_content import model as _mc
+            prompts = " ".join(
+                _mc.block_prompt_text(block)
+                for block in blocks
+                if isinstance(block, dict)
+            )[:800]
+        except Exception:
+            prompts = ""
         score = _score(query, document.get("title"), document.get("subtitle"), prompts)
         if score <= 0:
             continue
@@ -179,14 +198,18 @@ def _material_results(query: str, limit: int) -> list[SearchResult]:
 def _question_results(query: str, limit: int) -> list[SearchResult]:
     try:
         from core.math_studio import load_question_bank
-        bank = load_question_bank()
+        bank = _cached("question_bank", load_question_bank)
     except Exception:
         return []
     results = []
+    try:
+        from core.math_content import model as _mc
+    except Exception:
+        _mc = None
     for item in bank if isinstance(bank, list) else []:
         if not isinstance(item, dict):
             continue
-        prompt = str(item.get("prompt", ""))
+        prompt = _mc.block_prompt_text(item) if _mc else str(item.get("prompt", ""))
         score = _score(query, prompt, item.get("topic", ""), item.get("level", ""))
         if score <= 0:
             continue
@@ -216,34 +239,6 @@ def _calendar_results(query: str, limit: int) -> list[SearchResult]:
             icon="▦",
             category="Productivity",
             payload={"app": "Calendar"},
-            score=score,
-        ))
-    return results[:limit]
-
-
-def _whiteboard_results(query: str, limit: int) -> list[SearchResult]:
-    try:
-        from core.whiteboard.persistence import WhiteboardPersistence
-        directory = WhiteboardPersistence.get_whiteboards_dir()
-    except Exception:
-        return []
-    if not directory.exists():
-        return []
-    files = sorted(directory.glob("*.mwb"), key=lambda p: p.stat().st_mtime, reverse=True)[:200]
-    results = []
-    for path in files:
-        metadata = WhiteboardPersistence.get_document_metadata(path) or {}
-        title = str(metadata.get("title") or path.stem)
-        score = _score(query, title, path.name)
-        if score <= 0:
-            continue
-        results.append(SearchResult(
-            kind="whiteboard",
-            title=title,
-            subtitle=f"Whiteboard • {metadata.get('page_count', '?')} pagina('s)",
-            icon="✎",
-            category="Classroom",
-            payload={"type": "open_whiteboard", "path": str(path)},
             score=score,
         ))
     return results[:limit]
@@ -289,7 +284,6 @@ def search(query: str = "", registry: Any = None, limit: int = 80, per_provider:
     results.extend(_material_results(query, per_provider))
     results.extend(_question_results(query, per_provider))
     results.extend(_calendar_results(query, per_provider))
-    results.extend(_whiteboard_results(query, per_provider))
 
     results = _dedupe(results)
     results.sort(key=lambda item: (-item.score, _KIND_ORDER.get(item.kind, 9), item.title.casefold()))

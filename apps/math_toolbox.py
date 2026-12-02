@@ -5,10 +5,20 @@ from fractions import Fraction
 import customtkinter as ctk
 
 from core.window_manager import register_window
-from ui.design import (
-    ACCENT, ACCENT_SOFT, BG, BORDER, DANGER, MUTED, PANEL, PANEL_HOVER, TEXT,
-    card, font, primary, section_label, style_entry,
-)
+from ui.design import (ACCENT,
+    BG,
+    BG_DEEPEST,
+    BORDER,
+    DANGER,
+    MUTED,
+    PANEL,
+    PANEL_HOVER,
+    TEXT,
+    card,
+    font,
+    primary,
+    section_label,
+    style_entry)
 
 SAFE = {name: getattr(math, name) for name in ("sin", "cos", "tan", "sqrt", "pi", "log", "radians")}
 
@@ -17,6 +27,7 @@ def open_math_toolbox(app):
     window = ctk.CTkToplevel(app)
     window.title("MarwanaOS // WISKUNDE-TOOLS")
     window.geometry("820x640")
+    window.minsize(680, 560)
     window.configure(fg_color=BG)
     register_window(window, "WISKUNDE-TOOLS")
 
@@ -26,12 +37,14 @@ def open_math_toolbox(app):
     ctk.CTkLabel(header, text="Wiskunde-tools", font=font("heading", "bold"), text_color=TEXT).pack(side="left")
     section_label(header, "Scientific", text_color=MUTED).pack(side="right", pady=8)
 
-    entry_card = card(window, fg_color="#0B1420")
+    entry_card = card(window, fg_color=BG_DEEPEST)
     entry_card.pack(fill="x", padx=24, pady=(4, 0))
     entry = ctk.CTkEntry(entry_card, placeholder_text="Wetenschappelijke uitdrukking, bijv. sqrt(144) + sin(radians(30))",
                          height=44, border_width=0, fg_color="transparent", text_color=TEXT,
                          font=font("body", mono=True))
     entry.pack(fill="x", padx=16, pady=8)
+    from core import text_limits
+    text_limits.guard_paste(entry, "formula")
     result = ctk.CTkLabel(entry_card, text="Gereed", font=font("body", mono=True),
                           text_color=ACCENT, anchor="w")
     result.pack(fill="x", padx=16, pady=(0, 10))
@@ -46,6 +59,7 @@ def open_math_toolbox(app):
         except Exception as error:
             result.configure(text=f"Controleer invoer: {error}", text_color=DANGER)
 
+    entry.bind("<Return>", lambda _e: (calculate(), "break"))
     primary(window, "BEREKENEN", calculate, kind="accent", height=38, width=140,
             font=font("small", "bold")).pack(anchor="w", padx=24, pady=(8, 0))
 
@@ -58,6 +72,7 @@ def open_math_toolbox(app):
     quick = ctk.CTkEntry(tools, placeholder_text="Bijv. 12/18 · 25,200 · 3,4,5 · 10,20,30", height=40)
     style_entry(quick)
     quick.pack(fill="x", padx=16, pady=(8, 4))
+    text_limits.guard_paste(quick, "formula")
     quick_result = ctk.CTkLabel(tools, text="", justify="left", font=font("body", mono=True),
                                 text_color=TEXT, anchor="w")
     quick_result.pack(anchor="w", padx=16, pady=8)

@@ -5,22 +5,34 @@ import customtkinter as ctk
 
 from core.data_store import read_json, write_json
 from core.window_manager import register_window
-from ui.design import (
-    ACCENT, BG, BORDER, MUTED, PANEL, PANEL_HOVER, TEXT,
-    empty_state, font, primary, section_label, style_entry, style_scroll,
-)
+from ui.design import (ACCENT,
+    BG,
+    BG_DEEPEST,
+    BORDER,
+    MUTED,
+    PANEL,
+    PANEL_ACTIVE,
+    PANEL_HOVER,
+    TEXT,
+    empty_state,
+    font,
+    primary,
+    section_label,
+    style_entry,
+    style_scroll)
 
 
 def open_lesson_planner(app, lesson_index=None):
     window = ctk.CTkToplevel(app)
     window.title("MarwanaOS // LESPLANNER")
     window.geometry("960x660")
+    window.minsize(760, 560)
     window.configure(fg_color=BG)
     register_window(window, "LESPLANNER")
     lessons = read_json("lessons.json", [])
     selected = {"index": None}
 
-    left = ctk.CTkScrollableFrame(window, width=250, fg_color="#0B1420", corner_radius=0)
+    left = ctk.CTkScrollableFrame(window, width=250, fg_color=BG_DEEPEST, corner_radius=0)
     left.pack(side="left", fill="y")
     style_scroll(left)
     main = ctk.CTkFrame(window, fg_color="transparent")
@@ -30,6 +42,7 @@ def open_lesson_planner(app, lesson_index=None):
                  text_color=TEXT).pack(anchor="w")
     section_label(main, "Les-overzicht", text_color=MUTED).pack(anchor="w", pady=(2, 10))
 
+    section_label(main, "Wat", text_color=MUTED).pack(anchor="w", pady=(10, 0))
     title = ctk.CTkEntry(main, placeholder_text="Titel van de les", height=40)
     style_entry(title)
     title.pack(fill="x", pady=(0, 8))
@@ -38,18 +51,27 @@ def open_lesson_planner(app, lesson_index=None):
     lesson_date.insert(0, str(date.today()))
     lesson_date.pack(fill="x", pady=6)
 
+    section_label(main, "Lesdoelen", text_color=MUTED).pack(anchor="w", pady=(8, 0))
     goals = ctk.CTkTextbox(main, height=75, font=font("small"), corner_radius=10,
-                           border_width=1, border_color=BORDER, fg_color="#0B1420", text_color=TEXT)
+                           border_width=1, border_color=BORDER, fg_color=BG_DEEPEST, text_color=TEXT)
     goals.pack(fill="x", pady=6)
     goals.insert("1.0", "Lesdoelen (één per regel)")
+    section_label(main, "Lesfasen", text_color=MUTED).pack(anchor="w")
     phases = ctk.CTkTextbox(main, height=115, font=font("small"), corner_radius=10,
-                            border_width=1, border_color=BORDER, fg_color="#0B1420", text_color=TEXT)
+                            border_width=1, border_color=BORDER, fg_color=BG_DEEPEST, text_color=TEXT)
     phases.pack(fill="x", pady=6)
     phases.insert("1.0", "Lesfasen: fase | minuten (één per regel)")
+    section_label(main, "Notities", text_color=MUTED).pack(anchor="w")
     notes = ctk.CTkTextbox(main, height=130, font=font("small"), corner_radius=10,
-                           border_width=1, border_color=BORDER, fg_color="#0B1420", text_color=TEXT)
+                           border_width=1, border_color=BORDER, fg_color=BG_DEEPEST, text_color=TEXT)
     notes.pack(fill="both", expand=True, pady=6)
     notes.insert("1.0", "Notities")
+
+    from core import text_limits
+    text_limits.guard_paste(title, "title")
+    text_limits.guard_paste(goals, "lesson_text")
+    text_limits.guard_paste(phases, "lesson_text")
+    text_limits.guard_paste(notes, "lesson_text")
 
     def clear():
         selected["index"] = None
@@ -79,7 +101,7 @@ def open_lesson_planner(app, lesson_index=None):
         pad = ctk.CTkFrame(left, fg_color="transparent")
         pad.pack(fill="x", padx=14, pady=(14, 8))
         primary(pad, "+  Nieuwe les", clear, kind="primary", height=36,
-                fg_color="#1D3145", hover_color="#28536F").pack(fill="x")
+                fg_color=PANEL_ACTIVE, hover_color="#28536F").pack(fill="x")
         section_label(pad, "Bewaarde lessen", text_color=MUTED).pack(anchor="w", pady=(12, 6))
         if not lessons:
             empty_state(left, icon="▤", title="Nog geen lessen",
@@ -87,17 +109,27 @@ def open_lesson_planner(app, lesson_index=None):
         for index, item in enumerate(lessons):
             btn = primary(left, f"{item['date']}\n{item['title']}",
                           lambda i=index: load(i), height=54, anchor="w")
-            btn.configure(fg_color="#152A3D" if selected["index"] == index else PANEL,
+            btn.configure(fg_color=PANEL_ACTIVE if selected["index"] == index else PANEL,
                           hover_color=PANEL_HOVER,
                           border_width=1,
                           border_color=ACCENT if selected["index"] == index else BORDER,
                           text_color=TEXT)
             btn.pack(fill="x", padx=14, pady=3)
 
+    _HINTS = {"goals": "Lesdoelen (één per regel)",
+              "phases": "Lesfasen: fase | minuten (één per regel)",
+              "notes": "Notities"}
+
+    def _field_text(field, key):
+        """Textbox content with the placeholder hint treated as empty."""
+        text = field.get("1.0", "end-1c").strip()
+        return "" if text == _HINTS[key] else text
+
     def save():
         item = {"title": title.get().strip() or "Naamloze les", "date": lesson_date.get().strip(),
-                "goals": goals.get("1.0", "end-1c"), "phases": phases.get("1.0", "end-1c"),
-                "notes": notes.get("1.0", "end-1c")}
+                "goals": _field_text(goals, "goals"),
+                "phases": _field_text(phases, "phases"),
+                "notes": _field_text(notes, "notes")}
         if selected["index"] is None:
             lessons.append(item)
             selected["index"] = len(lessons) - 1
@@ -126,8 +158,9 @@ def open_lesson_planner(app, lesson_index=None):
     def export_txt():
         from tkinter import filedialog
         item = {"title": title.get().strip() or "Naamloze les", "date": lesson_date.get().strip(),
-                "goals": goals.get("1.0", "end-1c"), "phases": phases.get("1.0", "end-1c"),
-                "notes": notes.get("1.0", "end-1c")}
+                "goals": _field_text(goals, "goals"),
+                "phases": _field_text(phases, "phases"),
+                "notes": _field_text(notes, "notes")}
         path = filedialog.asksaveasfilename(parent=window, defaultextension=".txt",
                                             filetypes=[("Tekstbestand", "*.txt")],
                                             initialfile=(item["title"] or "lesplan") + ".txt")

@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MarwanaOS — Sign in</title>
+<style>
+  :root { --bg:#0B131E; --card:#111E2E; --border:#1B2E46;
+          --text:#EAF3F8; --muted:#8FA9BB; --accent:#2E6DA4;
+          --danger:#FF6B6B; }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; display:flex; align-items:center;
+         justify-content:center; background:var(--bg); color:var(--text);
+         font-family:"Segoe UI",system-ui,sans-serif; }
+  .card { background:var(--card); border:1px solid var(--border);
+          border-radius:14px; padding:34px 30px; width:380px;
+          max-width:92vw; }
+  h1 { font-size:20px; margin:0 0 6px; }
+  .sub { color:var(--muted); font-size:13px; margin:0 0 20px; }
+  label { display:block; font-size:12px; color:var(--muted);
+          margin:12px 0 4px; }
+  input { width:100%; padding:10px 12px; border-radius:8px;
+          border:1px solid var(--border); background:#0D1724;
+          color:var(--text); font-size:14px; }
+  input:focus { outline:none; border-color:var(--accent); }
+  button { width:100%; margin-top:18px; padding:11px; border:0;
+           border-radius:8px; background:var(--accent); color:#fff;
+           font-size:14px; font-weight:600; cursor:pointer; }
+  button:hover { filter:brightness(1.1); }
+  button:disabled { opacity:.6; cursor:default; }
+  .err { color:var(--danger); font-size:12px; margin-top:10px;
+         min-height:16px; }
+  .hint { color:var(--muted); font-size:11px; margin-top:14px;
+          text-align:center; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>MarwanaOS</h1>
+  <p class="sub">Sign in with your MarwanaOS account to continue.</p>
+  <form id="loginForm" autocomplete="on">
+    <label for="email">Email</label>
+    <input id="email" type="email" autocomplete="username" required>
+    <label for="password">Password</label>
+    <input id="password" type="password"
+           autocomplete="current-password" required>
+    <button id="loginBtn" type="submit">Sign in</button>
+    <div class="err" id="loginErr"></div>
+  </form>
+  <div class="hint">Connected pages share this session.</div>
+</div>
+<script>
+// Central browser sign-in for all Connected pages. The token is stored
+// in localStorage so every connected page shares the session; `next`
+// is validated as an internal path only — external URLs are rejected.
+const TOKEN_KEY = "mws_token";
+const params = new URLSearchParams(location.search);
+
+function safeNext(raw) {
+  if (typeof raw !== "string" || !raw) return "/w";
+  // Internal absolute path only: single leading '/', no scheme,
+  // no protocol-relative '//', no backslash tricks.
+  if (!raw.startsWith("/") || raw.startsWith("//") ||
+      raw.includes("\\") || raw.includes(":")) return "/w";
+  return raw;
+}
+const next = safeNext(params.get("next"));
+
+// Already signed in? Validate the token once, then go back. An expired
+// token is cleared so we never bounce between /login and the app.
+(async () => {
+  const existing = localStorage.getItem(TOKEN_KEY) ||
+                   sessionStorage.getItem(TOKEN_KEY);
+  if (!existing) return;
+  try {
+    const r = await fetch("/api/v1/auth/me", {
+      headers: {"Authorization": "Bearer " + existing}});
+    if (r.ok) { location.replace(next); return; }
+    if (r.status === 401 || r.status === 403) {
+      localStorage.removeItem(TOKEN_KEY);
+      sessionStorage.removeItem(TOKEN_KEY);
+    }
+    // Network/other errors: keep the token, show the form.
+  } catch (e) { /* offline — fall through to the form */ }
+})();
+
+document.getElementById("loginForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const btn = document.getElementById("loginBtn");
+  const err = document.getElementById("loginErr");
+  err.textContent = "";
+  btn.disabled = true;
+  btn.textContent = "Signing in…";
+  try {
+    const r = await fetch("/api/v1/auth/login", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        email: document.getElementById("email").value.trim(),
+        password: document.getElementById("password").value,
+      }),
+    });
+    const data = await r.json().catch(() => null);
+    if (!r.ok) {
+      const d = data && data.detail;
+      throw new Error((d && (d.message || d.msg)) ||
+                      (data && data.message) || ("HTTP " + r.status));
+    }
+    const token = data.access_token;
+    localStorage.setItem(TOKEN_KEY, token);
+    sessionStorage.setItem(TOKEN_KEY, token);  // legacy per-tab key
+    location.replace(next);
+  } catch (ex) {
+    err.textContent = ex.message || "Sign-in failed.";
+    btn.disabled = false;
+    btn.textContent = "Sign in";
+  }
+});
+document.getElementById("email").focus();
+</script>
+</body>
+</html>

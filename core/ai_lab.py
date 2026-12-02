@@ -1,4 +1,4 @@
-"""Safe, local-only foundation for MARWANA AI model and project research.
+"""Safe, local-only foundation for MarwanAI model and project research.
 
 This module deliberately never executes downloaded code, installs packages, or
 opens the MarwanaOS project directory.  It only stores public metadata and
@@ -33,10 +33,10 @@ RESULT_FILE = EXPERIMENT_DIR / "evaluations.json"
 CHAT_FILE = AI_LAB_DIR / "chat_history.json"
 IDENTITY_FILE = AI_LAB_DIR / "MARWANA_AI.txt"
 
-DEFAULT_IDENTITY = """# MARWANA AI — OFFICIAL IDENTITY
+DEFAULT_IDENTITY = """# MARWANAI — OFFICIAL IDENTITY
 
 ## IDENTITY
-My name is MARWANA AI.
+My name is MarwanAI.
 I am the local AI assistant integrated into MarwanaOS.
 
 ## CREATOR
@@ -69,7 +69,7 @@ the internet, shell commands or source code.
 I cannot modify MarwanaOS by myself.
 
 ## IDENTITY CONSISTENCY
-My application identity remains MARWANA AI regardless of which
+My application identity remains MarwanAI regardless of which
 underlying AI model is selected.
 """
 CHAT_QUALITY_GUIDANCE = """
@@ -149,7 +149,7 @@ Docentcommunicatie:
 - Coachrol: vraag "wat denk je dat de volgende stap is?" in plaats van alles voor te doen.
 - Bij evaluatie: meet begrip met "leg het uit" of exit-tickets, niet met "snap je het?".
 - Geef context: authentieke context (prijzen, afstanden, data) waar zinvol — wiskunde is geen abstract spel."""
-RUNTIME_IDENTITY = r"""Je bent MARWANA AI, de officiële lokale AI-assistent geïntegreerd in MarwanaOS.
+RUNTIME_IDENTITY = r"""Je bent MarwanAI, de officiële lokale AI-assistent geïntegreerd in MarwanaOS.
 Maker & Eigenaar: Marwan Meftah (Marwana20). Hij heeft MarwanaOS en deze applicatie gebouwd (niet het onderliggende AI-model).
 MarwanaOS Context: Windows-desktopomgeving gebouwd met Python en CustomTkinter volgens Scientific Minimalism.
 
@@ -199,18 +199,53 @@ Privacy & Beperkingen:
 - Je draait 100% lokaal via Ollama. Je hebt geen automatische toegang tot bestanden, shell/PowerShell, internet of broncode tenzij de gebruiker die expliciet deelt. Privacy is absoluut.
 
 MAROPP Modus:
-- MAROPP is het ontwikkelcodewoord van MARWANA AI.
+- MAROPP is het ontwikkelcodewoord van MarwanAI.
 - Wanneer MAROPP wordt genoemd, schakel je naar diepgaande technische analyse: onderzoek de architectuur grondig, lever scherpe code reviews en stel refactorings voor met behoud van Scientific Minimalism."""
 ALLOWED_HOSTS = {"api.github.com", "raw.githubusercontent.com", "huggingface.co", "localhost", "127.0.0.1"}
 _identity_cache = {"mtime": None, "content": DEFAULT_IDENTITY, "runtime": RUNTIME_IDENTITY}
 _diagnostics_lock = threading.Lock()
 _last_diagnostics = {}
 
+# Models with an in-flight chat request. unload_ollama_model refuses to
+# release a model while it is generating so an AI-Lab mode switch can
+# never kill a running MarwanAI chat stream mid-answer.
+_ACTIVE_REQUESTS = {}
+_ACTIVE_LOCK = threading.Lock()
+
+
+def _acquire_model(model):
+    if not model:
+        return
+    with _ACTIVE_LOCK:
+        _ACTIVE_REQUESTS[model] = _ACTIVE_REQUESTS.get(model, 0) + 1
+
+
+def _release_model(model):
+    if not model:
+        return
+    with _ACTIVE_LOCK:
+        remaining = _ACTIVE_REQUESTS.get(model, 0) - 1
+        if remaining <= 0:
+            _ACTIVE_REQUESTS.pop(model, None)
+        else:
+            _ACTIVE_REQUESTS[model] = remaining
+
+
+def model_is_active(model):
+    """True while at least one chat request is using ``model``."""
+    with _ACTIVE_LOCK:
+        return bool(model) and model in _ACTIVE_REQUESTS
+
 MODEL_MODES = {
     "Potato Mode": {"model": "qwen2.5-coder:0.5b", "context_size": 2048, "temperature": 0.45, "top_p": 0.85, "top_k": 30, "repeat_penalty": 1.08, "keep_alive": "2m"},
     "Balanced Mode": {"model": "qwen2:1.5b", "context_size": 2048, "temperature": 0.6, "top_p": 0.9, "top_k": 40, "repeat_penalty": 1.08, "keep_alive": "5m"},
     "Balanced+ Mode": {"model": "qwen2.5:1.5b", "context_size": 2048, "temperature": 0.65, "top_p": 0.9, "top_k": 40, "repeat_penalty": 1.08, "keep_alive": "5m"},
     "Ultra Mode": {"model": "qwen3:1.7b", "context_size": 4096, "temperature": 0.6, "top_p": 0.92, "top_k": 40, "repeat_penalty": 1.06, "keep_alive": "3m"},
+    # Vision modes (MarwanAI Generation 2): routed to automatically when a
+    # message carries images. They are never downloaded by the app — the
+    # user installs them via Ollama. ``vision`` flags capability routing.
+    "Vision (snel)": {"model": "qwen3-vl:2b", "context_size": 4096, "temperature": 0.4, "top_p": 0.9, "top_k": 40, "repeat_penalty": 1.05, "keep_alive": "3m", "vision": True},
+    "Vision (kwaliteit)": {"model": "qwen3-vl:4b", "context_size": 4096, "temperature": 0.4, "top_p": 0.9, "top_k": 40, "repeat_penalty": 1.05, "keep_alive": "3m", "vision": True},
 }
 
 
@@ -235,6 +270,19 @@ def initialize():
 
     if not IDENTITY_FILE.exists():
         IDENTITY_FILE.write_text(DEFAULT_IDENTITY, encoding="utf-8")
+    else:
+        # The product was renamed MARWANA AI -> MarwanAI. Migrate only a
+        # byte-identical untouched default document; any user edit means
+        # the file is theirs and is never rewritten.
+        try:
+            legacy_default = (DEFAULT_IDENTITY
+                              .replace("MarwanAI", "MARWANA AI")
+                              .replace("MARWANAI", "MARWANA AI"))
+            if IDENTITY_FILE.read_text(encoding="utf-8").strip() \
+                    == legacy_default.strip():
+                IDENTITY_FILE.write_text(DEFAULT_IDENTITY, encoding="utf-8")
+        except OSError:
+            pass
 
 def _runtime_identity(identity):
     """Keep essential identity compact while retaining the full local document.
@@ -409,7 +457,8 @@ def _fetch_ollama_tags():
     try:
         with urlopen(request, timeout=2) as response:
             data = json.loads(response.read().decode("utf-8"))
-        models = [{"name": item.get("name"), "size": item.get("size"), "modified_at": item.get("modified_at")}
+        models = [{"name": item.get("name"), "size": item.get("size"), "modified_at": item.get("modified_at"),
+                   "capabilities": item.get("capabilities") or []}
                   for item in data.get("models", [])]
         error = None
     except URLError as exc:
@@ -427,6 +476,13 @@ def ollama_models():
     """Inventory a running local Ollama service; never downloads or starts it."""
     models, _error = _fetch_ollama_tags()
     return models or []
+
+
+def ollama_models_detailed():
+    """Like ``ollama_models`` but returns None (not []) when Ollama is
+    unreachable, so callers can distinguish 'offline' from 'no models'."""
+    models, _error = _fetch_ollama_tags()
+    return models
 
 
 def available_model_modes(models=None):
@@ -482,7 +538,7 @@ _memory_cache = {"mtime": None, "entries": []}
 
 
 def load_user_memory():
-    """Return the bounded list of facts MARWANA AI remembers about the user.
+    """Return the bounded list of facts MarwanAI remembers about the user.
     Cached by file mtime — this runs on every prompt build."""
     try:
         mtime = MEMORY_FILE.stat().st_mtime_ns
@@ -700,7 +756,37 @@ def _validate_chat_request(model, history, message):
     return text
 
 
-def _ollama_payload(model, history, message, stream, generation_options=None):
+def _resolve_think(model, images, think):
+    """Decide the Ollama ``think`` flag for one request.
+
+    Vision requests on thinking-capable models (e.g. qwen3-vl) burn minutes
+    of CPU time on hidden reasoning before the first visible token —
+    measured ~8x slower first-token on the target Snapdragon hardware.
+    Default: disable thinking for image requests on such models; the
+    ``ai.vision_think`` config key (true/false) overrides the auto rule.
+    Text-only requests are never touched.
+    """
+    if think is not None:
+        return think
+    if not images:
+        return None
+    try:
+        setting = load_config().get("ai", {}).get("vision_think")
+    except Exception:
+        setting = None
+    if setting is not None:
+        return bool(setting)
+    try:
+        for item in ollama_models_detailed() or []:
+            if item.get("name") == model:
+                caps = set(item.get("capabilities") or [])
+                return False if "thinking" in caps else None
+    except Exception:
+        pass
+    return None
+
+
+def _ollama_payload(model, history, message, stream, generation_options=None, images=None, think=None):
     # Balanced values help small local chat models remain natural without
     # making answers erratic. They are model options, not claimed capabilities.
     mode = generation_options or {}
@@ -713,9 +799,21 @@ def _ollama_payload(model, history, message, stream, generation_options=None):
     options = {"temperature": mode.get("temperature", 0.65), "top_p": mode.get("top_p", 0.9),
                "top_k": mode.get("top_k", 40), "repeat_penalty": mode.get("repeat_penalty", 1.08),
                "num_ctx": profile["context_size"]}
-    return json.dumps({"model": model, "messages": profile["messages"], "stream": stream,
-                       "keep_alive": mode.get("keep_alive", settings.get("keep_alive", "5m")),
-                       "options": options}).encode("utf-8"), profile
+    # Vision input (Ollama /api/chat contract): base64 strings, no data-URI
+    # prefix, attached to the final user message only.
+    if images:
+        b64 = [img.base64 if hasattr(img, "base64") else str(img) for img in images]
+        if profile["messages"] and profile["messages"][-1].get("role") == "user":
+            profile["messages"][-1]["images"] = b64
+        else:
+            profile["messages"].append({"role": "user", "content": message, "images": b64})
+    resolved_think = _resolve_think(model, images, think)
+    body = {"model": model, "messages": profile["messages"], "stream": stream,
+            "keep_alive": mode.get("keep_alive", settings.get("keep_alive", "5m")),
+            "options": options}
+    if resolved_think is not None:
+        body["think"] = resolved_think
+    return json.dumps(body).encode("utf-8"), profile
 
 
 def _metrics_from_event(model, profile, event):
@@ -751,8 +849,11 @@ def latest_chat_diagnostics(model=None):
 
 
 def unload_ollama_model(model):
-    """Ask Ollama to release one unused model; no model files are changed."""
+    """Ask Ollama to release one unused model; no model files are changed.
+    Refuses while a chat request is actively using the model."""
     if not model or model == "Geen model beschikbaar":
+        return False
+    if model_is_active(model):
         return False
     payload = json.dumps({"model": model, "keep_alive": 0}).encode("utf-8")
     request = Request("http://127.0.0.1:11434/api/generate", data=payload,
@@ -764,14 +865,29 @@ def unload_ollama_model(model):
         return False
 
 
-def ollama_chat(model, history, message, check_intent=True, timeout=180):
+def ollama_chat(model, history, message, check_intent=True, timeout=180, images=None, think=None):
     """Ask one installed local Ollama model without blocking the UI thread.
 
-    The caller owns threading. The model receives the current identity
-    document and the visible local chat history. It never receives files,
-    shell output, source code or automatic tool access.
+    Marks the model in-use for the duration of the request so
+    ``unload_ollama_model`` cannot release it mid-generation.
     """
-    if check_intent:
+    _acquire_model(model)
+    try:
+        return _ollama_chat_impl(model, history, message, check_intent=check_intent,
+                                 timeout=timeout, images=images, think=think)
+    finally:
+        _release_model(model)
+
+
+def _ollama_chat_impl(model, history, message, check_intent=True, timeout=180, images=None, think=None):
+    """Implementation of ``ollama_chat``; the caller owns threading. The
+    model receives the current identity
+    document and the visible local chat history. It never receives files,
+    shell output, source code or automatic tool access. ``images`` is an
+    optional list of base64 strings (or PreparedImage objects) attached to
+    the final user message.
+    """
+    if check_intent and not images:
         from core.intent_recognizer import classify_social_intent
         social = classify_social_intent(message, history)
         if social is not None:
@@ -779,7 +895,7 @@ def ollama_chat(model, history, message, check_intent=True, timeout=180):
             return social.response
 
     text = _validate_chat_request(model, history, message)
-    payload, _profile = _ollama_payload(model, history, text, stream=False)
+    payload, _profile = _ollama_payload(model, history, text, stream=False, images=images, think=think)
 
     request = Request(
         "http://127.0.0.1:11434/api/chat",
@@ -841,19 +957,39 @@ def ollama_chat(model, history, message, check_intent=True, timeout=180):
     return content
 
 
-def ollama_chat_stream(model, history, message, cancel_event=None, diagnostics=None, generation_options=None, check_intent=True):
+def ollama_chat_stream(model, history, message, cancel_event=None, diagnostics=None, generation_options=None, check_intent=True, images=None, timeout=180, think=None, thinking_sink=None):
+    """Yield real text fragments; marks the model in-use while streaming so
+    ``unload_ollama_model`` cannot release it mid-generation.
+
+    ``thinking_sink`` (optional callable) receives raw ``thinking`` field
+    fragments separately from ``content`` — Ollama streams model reasoning
+    in its own field. Callers decide what may be shown; nothing is yielded
+    for thinking, so existing consumers are unaffected.
+    """
+    _acquire_model(model)
+    try:
+        yield from _ollama_chat_stream_impl(
+            model, history, message, cancel_event=cancel_event,
+            diagnostics=diagnostics, generation_options=generation_options,
+            check_intent=check_intent, images=images, timeout=timeout,
+            think=think, thinking_sink=thinking_sink)
+    finally:
+        _release_model(model)
+
+
+def _ollama_chat_stream_impl(model, history, message, cancel_event=None, diagnostics=None, generation_options=None, check_intent=True, images=None, timeout=180, think=None, thinking_sink=None):
     """Yield real text fragments from Ollama's streaming chat API.
 
     Disconnecting the response when ``cancel_event`` is set stops receiving
     the current generation. The partial response is deliberately not saved by
     the UI layer.
     """
-    if check_intent:
+    if check_intent and not images:
         from core.intent_recognizer import classify_social_intent
         social = classify_social_intent(message, history)
         if social is not None:
             metrics = {
-                "model": "MARWANA AI (Lokaal)",
+                "model": "MarwanAI (Lokaal)",
                 "backend": "Conversation Intelligence (geen model)",
                 "context_size": 0,
                 "estimated_prompt_tokens": 0,
@@ -877,12 +1013,12 @@ def ollama_chat_stream(model, history, message, cancel_event=None, diagnostics=N
             return
 
     text = _validate_chat_request(model, history, message)
-    payload, profile = _ollama_payload(model, history, text, stream=True, generation_options=generation_options)
+    payload, profile = _ollama_payload(model, history, text, stream=True, generation_options=generation_options, images=images, think=think)
     request = Request("http://127.0.0.1:11434/api/chat", data=payload,
                       headers={"Content-Type": "application/json", "User-Agent": "MarwanaOS-AI-Lab"}, method="POST")
     accumulated = []
     try:
-        with urlopen(request, timeout=180) as response:
+        with urlopen(request, timeout=timeout) as response:
             for raw_line in response:
                 if cancel_event and cancel_event.is_set():
                     response.close()
@@ -893,7 +1029,17 @@ def ollama_chat_stream(model, history, message, cancel_event=None, diagnostics=N
                     event = json.loads(raw_line.decode("utf-8"))
                 except (UnicodeError, json.JSONDecodeError) as error:
                     raise RuntimeError("Ongeldig streamingantwoord van Ollama.") from error
-                fragment = (event.get("message") or {}).get("content", "")
+                msg = event.get("message") or {}
+                # Ollama streams reasoning in a separate `thinking` field
+                # (verified live on qwen3). Forward it to the optional sink —
+                # never into the content stream and never into session data.
+                thinking = msg.get("thinking") or ""
+                if thinking and thinking_sink is not None:
+                    try:
+                        thinking_sink(thinking)
+                    except Exception:
+                        pass
+                fragment = msg.get("content", "")
                 if fragment:
                     accumulated.append(fragment)
                     yield fragment

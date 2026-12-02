@@ -1,0 +1,42 @@
+# MarwanaOS Connected — local development stack.
+# Provides PostgreSQL 16 + the API. For a zero-dependency run, skip this
+# file and use the SQLite default (see BACKEND_SETUP.md).
+#
+#   docker compose -f backend/docker-compose.yml up --build
+#
+# NEVER use these credentials outside local development.
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: marwana
+      POSTGRES_PASSWORD: marwana
+      POSTGRES_DB: marwanaos
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U marwana -d marwanaos"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      MARWANA_DATABASE_URL: postgresql+psycopg://marwana:marwana@db:5432/marwanaos
+      MARWANA_JWT_SECRET: ${MARWANA_JWT_SECRET:-dev-only-insecure-secret-change-me}
+      MARWANA_REGISTRATION_ENABLED: ${MARWANA_REGISTRATION_ENABLED:-true}
+      MARWANA_DEV_MODE: "true"
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/data
+
+volumes:
+  pgdata:

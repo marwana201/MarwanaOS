@@ -1,4 +1,4 @@
-"""Local-only Ollama benchmark for Marwana AI context and thread settings.
+"""Local-only Ollama benchmark for MarwanAI context and thread settings.
 
 Usage: python tools/benchmark_ai_performance.py [model]
 It sends a fixed short prompt to the already-installed local model and prints

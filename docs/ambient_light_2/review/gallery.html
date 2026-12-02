@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Ambient Light 2.x — Comparativa visual</title>
+<style>
+  body { background:#0b0e14; color:#dfe6f0; font-family:system-ui,sans-serif;
+         margin:0; padding:32px; }
+  h1 { font-size:20px; font-weight:600; margin:0 0 4px; }
+  .sub { color:#8b98ad; font-size:13px; margin-bottom:28px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(640px,1fr));
+          gap:28px; }
+  figure { margin:0; background:#12161f; border:1px solid #232a38;
+           border-radius:12px; overflow:hidden; }
+  img { display:block; width:100%; height:auto; }
+  figcaption { padding:12px 16px; }
+  .state { font-size:15px; font-weight:600; }
+  .meta { font-size:12px; color:#8b98ad; margin-top:4px;
+          font-family:ui-monospace,Consolas,monospace; }
+  .badge { display:inline-block; font-size:11px; padding:2px 8px;
+           border-radius:99px; margin-left:8px; vertical-align:middle; }
+  .off { background:#2a3242; color:#aeb9cc; }
+  .on  { background:#1d3a2a; color:#7fd6a4; }
+</style>
+</head>
+<body>
+<h1>Ambient Light — Comparativa de estados</h1>
+<div class="sub">
+  Capturas reales del EXE frozen (dist/MarwanaOS), 1920×1080 @125% DPI,
+  mismo wallpaper y layout. Generadas por <code>tools/ambient_review_capture.py</code>
+  el 2026-12-01 tras el fix de display-path (2.2).
+</div>
+<div class="grid">
+
+<figure>
+  <img src="01_off.png" alt="Ambient Light OFF">
+  <figcaption>
+    <div class="state">Ambient Light OFF <span class="badge off">baseline</span></div>
+    <div class="meta">enabled=false · wallpaper sin modificación · 2026-12-01 10:44</div>
+  </figcaption>
+</figure>
+
+<figure>
+  <img src="02_horizon_25.png" alt="Soft Horizon 25%">
+  <figcaption>
+    <div class="state">Soft Horizon — 25% <span class="badge on">horizon</span></div>
+    <div class="meta">style=horizon · intensity=0.25 · fuente direccional superior</div>
+  </figcaption>
+</figure>
+
+<figure>
+  <img src="03_horizon_35.png" alt="Soft Horizon 35%">
+  <figcaption>
+    <div class="state">Soft Horizon — 35% <span class="badge on">horizon</span></div>
+    <div class="meta">style=horizon · intensity=0.35 · mismo campo, más intensidad</div>
+  </figcaption>
+</figure>
+
+<figure>
+  <img src="04_architectural_25.png" alt="Architectural 25%">
+  <figcaption>
+    <div class="state">Architectural — 25% <span class="badge on">architectural</span></div>
+    <div class="meta">style=architectural · intensity=0.25 · grazing light bordes top/left
+      <br><em>Nota: esta captura contiene una ventana abierta en la zona inferior
+      (contaminación externa, no es el campo de luz).</em></div>
+  </figcaption>
+</figure>
+
+<figure>
+  <img src="05_diffused_25.png" alt="Diffused 25%">
+  <figcaption>
+    <div class="state">Diffused — 25% <span class="badge on">diffused</span></div>
+    <div class="meta">style=diffused · intensity=0.25 · iluminación amplia sin hotspot</div>
+  </figcaption>
+</figure>
+
+</div>
+</body>
+</html>

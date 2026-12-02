@@ -63,6 +63,21 @@ jobs:
       - name: Build MarwanaOS-Updater.exe
         run: python -m PyInstaller --noconfirm --clean MarwanaOS-Updater.spec
 
+      - name: Build MarwanaOS-Whiteboard.exe
+        # pywebview needs its own process; without this exe the app falls
+        # back to the system browser for Whiteboard 3.0.
+        run: python -m PyInstaller --noconfirm --clean MarwanaOS-Whiteboard.spec
+
+      - name: Merge Whiteboard into release bundle
+        # Mirror tools/build_release.ps1: the companion exe sits next to
+        # MarwanaOS.exe and its _internal merges into the shared one
+        # (per-exe PYZ, identical shared binaries).
+        shell: pwsh
+        run: |
+          Copy-Item dist/MarwanaOS-Whiteboard/MarwanaOS-Whiteboard.exe dist/MarwanaOS/MarwanaOS-Whiteboard.exe -Force
+          robocopy dist/MarwanaOS-Whiteboard/_internal dist/MarwanaOS/_internal /E /NFL /NDL /NJH /NJS | Out-Null
+          if ($LASTEXITCODE -gt 7) { throw "Whiteboard _internal merge failed (robocopy exit $LASTEXITCODE)" }
+
       - name: Assemble release folder
         shell: pwsh
         run: |
@@ -72,6 +87,14 @@ jobs:
           # Inno installer (which packages dist\MarwanaOS) contain them.
           Copy-Item dist/MarwanaOS-Updater/MarwanaOS-Updater.exe dist/MarwanaOS/MarwanaOS-Updater.exe -Force
           Copy-Item LICENSE, INSTALL.md, RELEASE_NOTES.md dist/MarwanaOS/ -Force
+          # Mirror tools/build_release.ps1: exe-level SHA256SUMS.txt inside
+          # the bundle so every shipped executable is verifiable.
+          $sums = @()
+          Get-ChildItem dist/MarwanaOS -Filter *.exe | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            $sums += "$h  $($_.Name)"
+          }
+          $sums | Set-Content dist/MarwanaOS/SHA256SUMS.txt -Encoding ascii
           Copy-Item -Recurse dist/MarwanaOS/* release/MarwanaOS/
           $version = (Get-Content version.json -Raw | ConvertFrom-Json).version
           $zip = "release/MarwanaOS-$version-win-x64.zip"

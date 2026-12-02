@@ -1,4 +1,4 @@
-"""MARWANA AI Lab: reviewed public discovery with no automatic execution."""
+"""MarwanAI Lab: reviewed public discovery with no automatic execution."""
 from __future__ import annotations
 
 import threading
@@ -12,36 +12,48 @@ from core.ai_lab import (approve_candidate, catalog, clear_chat_history, evaluat
                          save_chat_history, search_github, stage_download)
 from core.ai_lab import unload_ollama_model
 from core.window_manager import register_window
-from ui.design import (
-    BG, BORDER, CYAN, MUTED, PANEL, PANEL_ACTIVE, PANEL_HOVER,
-    TEXT, font, primary, section_label, style_entry, style_scroll,
-)
+from ui.design import (BG,
+    BG_DEEPEST,
+    BORDER,
+    CYAN,
+    DANGER,
+    DANGER_SOFT,
+    MUTED,
+    PANEL,
+    PANEL_HOVER,
+    TEXT,
+    font,
+    primary,
+    style_entry,
+    style_scroll)
 from ui.chat_formatting import render_transcript
 
 
 class MarwanaAI:
     def __init__(self, app):
         initialize()
-        self.window = ctk.CTkToplevel(app); self.window.title("MarwanaOS // MARWANA AI LAB")
+        self.window = ctk.CTkToplevel(app); self.window.title("MarwanaOS // MARWANAI LAB")
         self.window.geometry("1120x720"); self.window.minsize(930, 580); self.window.configure(fg_color=BG)
-        register_window(self.window, "MARWANA AI")
+        register_window(self.window, "MarwanAI")
         self.selected = None
         self._build(); self.render_catalog(); self.refresh_local_models()
 
     def _build(self):
-        heading = ctk.CTkFrame(self.window, fg_color="#0B1420", height=60, corner_radius=0); heading.pack(fill="x")
+        heading = ctk.CTkFrame(self.window, fg_color=BG_DEEPEST, height=60, corner_radius=0); heading.pack(fill="x")
         ctk.CTkFrame(heading, height=1, fg_color=BORDER, corner_radius=0).pack(fill="x", side="bottom")
         ctk.CTkLabel(heading, text="◈", font=font("heading", "bold"), text_color=CYAN).pack(side="left", padx=(18, 8), pady=13)
-        ctk.CTkLabel(heading, text="Marwana AI Lab", font=font("title", "bold"), text_color=TEXT).pack(side="left")
+        ctk.CTkLabel(heading, text="MarwanAI Lab", font=font("title", "bold"), text_color=TEXT).pack(side="left")
         ctk.CTkLabel(heading, text="Onderzoek • vergelijk • keur handmatig goed", font=font("small"), text_color=MUTED).pack(side="left", padx=14)
         primary(heading, "Open lokale chat", self.open_chat, width=145).pack(side="right", padx=18, pady=12)
         body = ctk.CTkFrame(self.window, fg_color="transparent"); body.pack(fill="both", expand=True, padx=14, pady=14)
         left = ctk.CTkFrame(body, width=290, fg_color=PANEL, corner_radius=12); left.pack(side="left", fill="y", padx=(0, 10)); left.pack_propagate(False)
-        center = ctk.CTkFrame(body, fg_color="#0B1420", corner_radius=12); center.pack(side="left", fill="both", expand=True, padx=(0, 10))
+        center = ctk.CTkFrame(body, fg_color=BG_DEEPEST, corner_radius=12); center.pack(side="left", fill="both", expand=True, padx=(0, 10))
         right = ctk.CTkFrame(body, width=255, fg_color=PANEL, corner_radius=12); right.pack(side="left", fill="y"); right.pack_propagate(False)
 
         ctk.CTkLabel(left, text="PUBLIEKE GITHUB-ONDERZOEKEN", font=font("micro", "bold", mono=True), text_color=CYAN).pack(anchor="w", padx=14, pady=(16, 6))
         self.query = ctk.CTkEntry(left, placeholder_text="Zoek publieke repositories", height=38)
+        from core import text_limits
+        text_limits.guard_paste(self.query, "search")
         style_entry(self.query, font=font("small"))
         self.query.pack(fill="x", padx=12, pady=4); self.query.bind("<Return>", lambda _e: self.search())
         primary(left, "GitHub doorzoeken", self.search).pack(fill="x", padx=12, pady=4)
@@ -49,7 +61,7 @@ class MarwanaAI:
 
         self.title = ctk.CTkLabel(center, text="Selecteer een kandidaat", font=font("title", "bold"), text_color=TEXT)
         self.title.pack(anchor="w", padx=22, pady=(20, 6))
-        self.details = ctk.CTkTextbox(center, fg_color="#0B1420", font=font("small", mono=True), corner_radius=10, border_width=1, border_color=BORDER); self.details.pack(fill="both", expand=True, padx=18, pady=(0, 14)); self.details.configure(state="disabled")
+        self.details = ctk.CTkTextbox(center, fg_color=BG_DEEPEST, font=font("small", mono=True), corner_radius=10, border_width=1, border_color=BORDER); self.details.pack(fill="both", expand=True, padx=18, pady=(0, 14)); self.details.configure(state="disabled")
         actions = ctk.CTkFrame(center, fg_color="transparent"); actions.pack(fill="x", padx=18, pady=(0, 16))
         primary(actions, "README beoordelen", self.readme).pack(side="left", padx=(0, 6))
         primary(actions, "Releases bekijken", self.releases).pack(side="left", padx=6)
@@ -67,10 +79,18 @@ class MarwanaAI:
 
     def background(self, task, done):
         self.status.configure(text="Onderzoek loopt…", text_color=CYAN)
+        def _post(callback):
+            # The window may be closed while the worker runs; scheduling on a
+            # destroyed widget raises TclError inside this daemon thread.
+            try:
+                if self.window.winfo_exists():
+                    self.window.after(0, callback)
+            except Exception:
+                pass
         def run():
             try: value = task()
-            except Exception as error: self.window.after(0, lambda: self.status.configure(text=f"Onderzoek mislukt: {error}", text_color="#FF9090"))
-            else: self.window.after(0, lambda: done(value))
+            except Exception as error: _post(lambda: self.status.configure(text=f"Onderzoek mislukt: {error}", text_color=DANGER))
+            else: _post(lambda: done(value))
         threading.Thread(target=run, daemon=True).start()
 
     def refresh_local_models(self):
@@ -95,11 +115,11 @@ class MarwanaAI:
 
     def search(self):
         query = self.query.get().strip()
-        if not query: self.status.configure(text="Voer een zoekterm in.", text_color="#FF9090"); return
+        if not query: self.status.configure(text="Voer een zoekterm in.", text_color=DANGER); return
         self.background(lambda: search_github(query), lambda items: (self.render_catalog(), self.status.configure(text=f"{len(items)} publieke projecten onderzocht.", text_color=CYAN)))
 
     def require_selection(self):
-        if not self.selected: self.status.configure(text="Selecteer eerst een kandidaat.", text_color="#FF9090"); return False
+        if not self.selected: self.status.configure(text="Selecteer eerst een kandidaat.", text_color=DANGER); return False
         return True
 
     def readme(self):
@@ -108,7 +128,7 @@ class MarwanaAI:
         def show(text):
             dialog = ctk.CTkToplevel(self.window); dialog.title(f"README — {identifier}"); dialog.geometry("780x620"); dialog.configure(fg_color=BG)
             from ui.motion import animate_popup; animate_popup(dialog)
-            content = ctk.CTkTextbox(dialog, fg_color="#0B1420", font=font("small", mono=True), corner_radius=10, border_width=1, border_color=BORDER); content.pack(fill="both", expand=True, padx=12, pady=12); content.insert("1.0", text); content.configure(state="disabled")
+            content = ctk.CTkTextbox(dialog, fg_color=BG_DEEPEST, font=font("small", mono=True), corner_radius=10, border_width=1, border_color=BORDER); content.pack(fill="both", expand=True, padx=12, pady=12); content.insert("1.0", text); content.configure(state="disabled")
             self.status.configure(text="README is alleen ter beoordeling geladen.", text_color=CYAN)
         self.background(lambda: github_readme(identifier, self.selected.get("default_branch", "")), show)
 
@@ -118,7 +138,7 @@ class MarwanaAI:
         def show(items):
             dialog = ctk.CTkToplevel(self.window); dialog.title(f"Releases — {identifier}"); dialog.geometry("620x480"); dialog.configure(fg_color=BG)
             from ui.motion import animate_popup; animate_popup(dialog)
-            content = ctk.CTkTextbox(dialog, fg_color="#0B1420", font=font("small", mono=True), corner_radius=10, border_width=1, border_color=BORDER); content.pack(fill="both", expand=True, padx=12, pady=12)
+            content = ctk.CTkTextbox(dialog, fg_color=BG_DEEPEST, font=font("small", mono=True), corner_radius=10, border_width=1, border_color=BORDER); content.pack(fill="both", expand=True, padx=12, pady=12)
             for item in items: content.insert("end", f"{item['tag']} — {item['name']}\n{item['published_at']}\n" + "\n".join(f"  • {a['name']} ({a['size']} bytes)" for a in item['assets']) + "\n\n")
             content.configure(state="disabled"); self.status.configure(text=f"{len(items)} release(s) alleen ter beoordeling geladen.", text_color=CYAN)
         self.background(lambda: github_releases(identifier), show)
@@ -129,9 +149,9 @@ class MarwanaAI:
 
     def stage(self):
         if not self.require_selection(): return
-        if not self.selected.get("approved"): self.status.configure(text="Eerst handmatig goedkeuren; daarna wordt alleen een downloadmanifest klaargezet.", text_color="#FF9090"); return
+        if not self.selected.get("approved"): self.status.configure(text="Eerst handmatig goedkeuren; daarna wordt alleen een downloadmanifest klaargezet.", text_color=DANGER); return
         try: path = stage_download(self.selected["identifier"], self.selected["url"])
-        except (PermissionError, OSError) as error: self.status.configure(text=str(error), text_color="#FF9090"); return
+        except (PermissionError, OSError) as error: self.status.configure(text=str(error), text_color=DANGER); return
         self.status.configure(text=f"Downloadmanifest veilig klaargezet: {path.name}. Er is niets gedownload of uitgevoerd.", text_color=CYAN)
 
 
@@ -142,7 +162,7 @@ class MarwanaAIChat:
     """Responsive chat UI for a pre-existing local Ollama installation."""
     def __init__(self, parent):
         self.window = ctk.CTkToplevel(parent)
-        self.window.title("MARWANA AI // Lokale chat")
+        self.window.title("MarwanAI // Lokale chat")
         self.window.geometry("820x660")
         self.window.minsize(650, 500)
         self.window.configure(fg_color=BG)
@@ -160,11 +180,11 @@ class MarwanaAIChat:
         self.window.protocol("WM_DELETE_WINDOW", self._close)
 
     def _build(self):
-        header = ctk.CTkFrame(self.window, fg_color="#0B1420", height=60, corner_radius=0)
+        header = ctk.CTkFrame(self.window, fg_color=BG_DEEPEST, height=60, corner_radius=0)
         header.pack(fill="x")
         ctk.CTkFrame(header, height=1, fg_color=BORDER, corner_radius=0).pack(fill="x", side="bottom")
         ctk.CTkLabel(header, text="◉", font=font("heading", "bold"), text_color=CYAN).pack(side="left", padx=(16, 8), pady=14)
-        ctk.CTkLabel(header, text="Marwana AI — Lokale Ollama-chat", font=font("heading", "bold"), text_color=TEXT).pack(side="left")
+        ctk.CTkLabel(header, text="MarwanAI — Lokale Ollama-chat", font=font("heading", "bold"), text_color=TEXT).pack(side="left")
         primary(header, "Geschiedenis wissen", self.clear_history, width=135).pack(side="right", padx=16, pady=11)
         top = ctk.CTkFrame(self.window, fg_color="transparent")
         top.pack(fill="x", padx=16, pady=(14, 6))
@@ -179,16 +199,21 @@ class MarwanaAIChat:
                                         anchor="w", justify="left", font=font("micro"))
         self.diagnostics.pack(fill="x", padx=18, pady=(0, 6))
         # Segoe UI provides a reliable Windows fallback chain for common emoji.
-        self.messages = ctk.CTkTextbox(self.window, fg_color="#050A12", text_color=TEXT, font=font("body"), wrap="word", corner_radius=12, border_width=1, border_color=BORDER)
+        self.messages = ctk.CTkTextbox(self.window, fg_color=BG_DEEPEST, text_color=TEXT, font=font("body"), wrap="word", corner_radius=12, border_width=1, border_color=BORDER)
         self.messages.pack(fill="both", expand=True, padx=16, pady=(0, 10)); self.messages.configure(state="disabled")
         compose = ctk.CTkFrame(self.window, fg_color="transparent")
         compose.pack(fill="x", padx=16, pady=(0, 16))
         self.input = ctk.CTkTextbox(compose, height=76, fg_color=PANEL, text_color=TEXT, wrap="word", corner_radius=10, border_width=1, border_color=BORDER)
         self.input.pack(side="left", fill="both", expand=True, padx=(0, 8)); self.input.bind("<Control-Return>", lambda _event: self.send())
+        from core import text_limits
+        text_limits.guard_paste(self.input, "ai_prompt")
+        ai_counter = ctk.CTkLabel(compose, text="", font=font("micro"), text_color=MUTED, anchor="e")
+        ai_counter.pack(side="right", padx=(4, 0))
+        text_limits.attach_counter(self.input, ai_counter, "ai_prompt")
         self.send_button = primary(compose, "Versturen", self.send, width=105)
         self.send_button.pack(side="left", fill="y")
-        self.stop_button = ctk.CTkButton(compose, text="Stop", width=70, fg_color="#3A1E24",
-                                          hover_color="#3A1E24", command=self.stop, state="disabled")
+        self.stop_button = ctk.CTkButton(compose, text="Stop", width=70, fg_color=DANGER_SOFT,
+                                          hover_color=DANGER_SOFT, command=self.stop, state="disabled")
         self.stop_button.pack(side="left", fill="y", padx=(6, 0))
         ctk.CTkLabel(self.window, text="Ctrl+Enter verstuurt. Gesprekken blijven lokaal op deze computer.", text_color=MUTED, font=font("micro")).pack(anchor="w", padx=18, pady=(0, 10))
 
@@ -225,7 +250,12 @@ class MarwanaAIChat:
             return
         text = self.input.get("1.0", "end-1c").strip()
         if not text:
-            self.status.configure(text="Typ eerst een bericht.", text_color="#FF9090")
+            self.status.configure(text="Typ eerst een bericht.", text_color=DANGER)
+            return
+        from core import text_limits
+        _chk = text_limits.validate_text(text, "ai_prompt")
+        if not _chk.ok:
+            self.status.configure(text=_chk.message, text_color=DANGER)
             return
         model = self.model.get()
         if model == "Geen model beschikbaar":
@@ -244,7 +274,7 @@ class MarwanaAIChat:
         self.messages.configure(state="normal")
         raw = self.messages._textbox
         raw.insert("end", f"Jij\n{text}\n\n", "user")
-        raw.insert("end", "MARWANA AI\n", "assistant")
+        raw.insert("end", "MarwanAI\n", "assistant")
         self.messages.see("end")
         self.messages.configure(state="disabled")
 
@@ -351,7 +381,7 @@ class MarwanaAIChat:
         if not metrics:
             return
         if metrics.get("prompt_tokens") == 0 and metrics.get("backend") == "Conversation Intelligence (geen model)":
-            self.diagnostics.configure(text="Diagnostiek · MARWANA AI (Lokaal) · sociaal antwoord · 0 prompttokens · <0.01s (geen model)")
+            self.diagnostics.configure(text="Diagnostiek · MarwanAI (Lokaal) · sociaal antwoord · 0 prompttokens · <0.01s (geen model)")
             return
         prompt = metrics.get("prompt_tokens") or f"~{metrics.get('estimated_prompt_tokens', '?')}"
         speed = metrics.get("generation_tokens_per_second")
@@ -374,4 +404,4 @@ class MarwanaAIChat:
         self.send_button.configure(state="normal" if models else "disabled")
         self.stop_button.configure(state="disabled")
         detail = str(error) or message
-        self.status.configure(text=f"AI niet beschikbaar: {detail}", text_color="#FF9090")
+        self.status.configure(text=f"AI niet beschikbaar: {detail}", text_color=DANGER)

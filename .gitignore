@@ -44,3 +44,21 @@ installer/output/
 
 # Embedded experiment repo (has own .git)
 experiments/quickdraw-prototype/quickdraw/
+
+# Backend local development artifacts (never commit)
+.env
+*.db
+*.sqlite
+*.sqlite3
+backend/data/
+backend/outbox*.jsonl
+
+# Phase/release working directories (generated, never commit)
+dist_phase*/
+build_phase*/
+build_*_work/
+.releasebuild/
+
+# Local test/scratch data
+.test_data/
+nul

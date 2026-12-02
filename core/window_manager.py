@@ -23,12 +23,19 @@ from core.event_catalog import WindowEvents
 from core.logger import get_logger
 from ui.animation_engine import AnimationEngine
 from ui.focus import safe_focus
-from ui.motion import fade_in as _motion_fade_in
 
 logger = get_logger("WindowManager")
 
 OPEN_WINDOWS: dict[Any, dict[str, Any]] = {}
 _taskbar: Any = None
+_focused_window: Any = None
+_pending_fullscreen = False
+
+
+def request_fullscreen(flag: bool) -> None:
+    """Ask the next registered window to start maximized (per-app opt-in)."""
+    global _pending_fullscreen
+    _pending_fullscreen = bool(flag)
 
 
 def _window_alive(window: Any) -> bool:
@@ -46,6 +53,10 @@ def _window_alive(window: Any) -> bool:
 
 def _discard_window(window: Any) -> None:
     """Remove a destroyed window from the registry and release its resources."""
+    global _focused_window
+    was_focused = _focused_window is window
+    if was_focused:
+        _focused_window = None
     info = OPEN_WINDOWS.pop(window, None)
     if info is None:
         return
@@ -60,6 +71,15 @@ def _discard_window(window: Any) -> None:
         try:
             button.destroy()
         except TclError:
+            pass
+    if was_focused:
+        # _discard_window also runs from the toplevel's own <Destroy>
+        # callback — defer the focus move until destruction completes.
+        master = getattr(window, "master", None)
+        try:
+            if master is not None and master.winfo_exists():
+                master.after_idle(lambda: _restore_desktop_focus(master))
+        except Exception:
             pass
     event_bus.publish(
         WindowEvents.CLOSED,
@@ -108,6 +128,428 @@ def get_work_area(window: Any) -> tuple[int, int, int, int]:
     return left, top, max(400, width), max(300, height)
 
 
+# ---------------------------------------------------------------------------
+# Custom window chrome: drag bar with min / max / close + edge resize
+# ---------------------------------------------------------------------------
+
+_CHROME_HEIGHT = 34
+_RESIZE_EDGE = 5
+_MIN_W, _MIN_H = 320, 200
+
+# edges bitmask: 1=left 2=right 4=top 8=bottom
+_CURSOR_MAP = {
+    1: "left_side", 2: "right_side", 4: "top_side", 8: "bottom_side",
+    5: "top_left_corner", 6: "top_right_corner",   # left+top, right+top
+    9: "bottom_left_corner", 10: "bottom_right_corner",
+}
+
+
+def _chrome_edges(window: Any, x: int, y: int) -> int:
+    x0, y0 = window.winfo_rootx(), window.winfo_rooty()
+    x1, y1 = x0 + window.winfo_width(), y0 + window.winfo_height()
+    edges = 0
+    if x - x0 <= _RESIZE_EDGE:
+        edges |= 1
+    if x1 - x <= _RESIZE_EDGE:
+        edges |= 2
+    if y - y0 <= _RESIZE_EDGE:
+        edges |= 4
+    if y1 - y <= _RESIZE_EDGE:
+        edges |= 8
+    return edges
+
+
+def _inside_button(widget: Any, stop: Any) -> bool:
+    """True when ``widget`` lives inside a CTkButton (walk the master chain)."""
+    while widget is not None and widget is not stop:
+        if isinstance(widget, ctk.CTkButton):
+            return True
+        widget = getattr(widget, "master", None)
+    return False
+
+
+def _sync_chrome_max_button(window: Any) -> None:
+    data = OPEN_WINDOWS.get(window)
+    btn = data.get("chrome_max_btn") if data else None
+    if btn is not None:
+        try:
+            btn.configure(text="❐" if data["maximized"] else "□")
+        except Exception:
+            pass
+
+
+def _install_round_region(window: Any) -> None:
+    """Round the real OS window via Win32 ``SetWindowRgn``.
+
+    CTk's ``corner_radius`` only rounds the *drawn* surface — the
+    toplevel itself stays rectangular and its dark background shows in
+    the corners as ugly black wedges. ``SetWindowRgn`` clips the actual
+    window so the corners are truly transparent. Re-applied (debounced
+    via after_idle) on every <Configure> so resize / maximize / snap
+    keep the region in sync with the physical pixel size.
+    """
+    state = {"job": None}
+
+    def _apply():
+        state["job"] = None
+        try:
+            from ui.glass import apply_round_region
+            apply_round_region(window, radius=16)
+        except Exception:
+            pass
+
+    def _schedule(_event=None):
+        if state["job"] is None:
+            try:
+                state["job"] = window.after_idle(_apply)
+            except Exception:
+                pass
+
+    _schedule()
+    try:
+        window.bind("<Configure>", _schedule, add="+")
+    except Exception:
+        pass
+
+
+def _install_window_chrome(window: Any, title: str) -> None:
+    """Replace native decorations with a slim MarwanaOS titlebar.
+
+    Adds drag-to-move, minimize / maximize-restore / close buttons and
+    manual edge resizing (overrideredirect removes native resize borders).
+    """
+    data = OPEN_WINDOWS.get(window)
+    if data is None or data.get("chrome"):
+        return
+    try:
+        from ui.design import (
+            BG_ALT, BORDER, MUTED, PANEL_HOVER, TEXT, WARNING, DANGER,
+            animated_hover, font,
+        )
+    except Exception:
+        return
+    data["chrome"] = True
+
+    try:
+        window.overrideredirect(True)
+    except Exception:
+        return
+
+    # Thin frame around the whole window: side strips first so they span
+    # the full height/width, then top/bottom between them — a clean 2px
+    # border that survives content re-renders (see clear_window_content).
+    # Tinted ACCENT on the active window by _refresh_chrome_states().
+    chrome_frame = []
+    for pack_kw, size_kw in (
+        ({"side": "left", "fill": "y"}, {"width": 2}),
+        ({"side": "right", "fill": "y"}, {"width": 2}),
+        ({"side": "top", "fill": "x"}, {"height": 2}),
+        ({"side": "bottom", "fill": "x"}, {"height": 2}),
+    ):
+        strip = ctk.CTkFrame(window, fg_color=BORDER, corner_radius=0,
+                             **size_kw)
+        try:
+            strip.pack(**pack_kw)
+        except Exception:
+            try:
+                strip.destroy()
+            except Exception:
+                pass
+            continue
+        chrome_frame.append(strip)
+    data["chrome_frame"] = chrome_frame
+
+    bar = ctk.CTkFrame(window, fg_color=BG_ALT, height=_CHROME_HEIGHT,
+                       corner_radius=0)
+    data["chrome_bar"] = bar
+    slaves = window.pack_slaves()
+    if slaves:
+        try:
+            bar.pack(side="top", fill="x", before=slaves[0])
+        except Exception:
+            bar.pack(side="top", fill="x")
+    else:
+        bar.pack(side="top", fill="x")
+
+    drag_zone = {"x": 0, "y": 0, "active": False}
+
+    def _bar_rect():
+        # The window-level <ButtonPress-1> binding can outlive the bar
+        # (window rebuild / close in progress) — a destroyed widget raises
+        # TclError "bad window path name", so treat it as "no bar".
+        try:
+            return (bar.winfo_rootx(), bar.winfo_rooty(),
+                    bar.winfo_rootx() + bar.winfo_width(),
+                    bar.winfo_rooty() + bar.winfo_height())
+        except Exception:
+            return None
+
+    def _in_bar(px, py):
+        rect = _bar_rect()
+        return (rect is not None
+                and rect[0] <= px <= rect[2] and rect[1] <= py <= rect[3])
+
+    def _drag_start(event):
+        try:
+            if data.get("maximized"):
+                return
+            if not _in_bar(event.x_root, event.y_root):
+                return
+            if _inside_button(getattr(event, "widget", None), window):
+                return
+            drag_zone.update(x=event.x_root - window.winfo_x(),
+                             y=event.y_root - window.winfo_y(), active=True)
+        except Exception:
+            drag_zone["active"] = False
+
+    def _drag_move(event):
+        if drag_zone["active"] and not data.get("maximized"):
+            try:
+                window.geometry(
+                    f"+{event.x_root - drag_zone['x']}+{event.y_root - drag_zone['y']}")
+            except Exception:
+                pass
+
+    def _drag_end(_event=None):
+        drag_zone["active"] = False
+
+    window.bind("<ButtonPress-1>", _drag_start, add="+")
+    window.bind("<B1-Motion>", _drag_move, add="+")
+    window.bind("<ButtonRelease-1>", _drag_end, add="+")
+    bar.bind("<Double-Button-1>", lambda _e: _toggle_maximize(window), add="+")
+
+    title_lbl = ctk.CTkLabel(
+        bar, text=f"◈  {title}", font=font("micro", "bold", mono=True),
+        text_color=MUTED,
+    )
+    title_lbl.pack(side="left", padx=(10, 0))
+    data["chrome_title"] = title_lbl
+    # Active-window affordance: a 2px accent rule on the titlebar's bottom
+    # edge, toggled by _refresh_chrome_states(). Inactive = transparent.
+    accent_line = ctk.CTkFrame(bar, fg_color="transparent", height=2)
+    accent_line.pack(side="bottom", fill="x")
+    data["chrome_accent"] = accent_line
+
+    controls = ctk.CTkFrame(bar, fg_color="transparent")
+    controls.pack(side="right", padx=(0, 6), pady=5)
+
+    def _chrome_button(text, command, hover):
+        btn = ctk.CTkButton(
+            controls, text=text, width=42, height=24, corner_radius=6,
+            fg_color="transparent", hover_color=hover,
+            text_color=MUTED, font=font("small", "bold"),
+            command=command,
+        )
+        btn.pack(side="left", padx=1)
+        return btn
+
+    _chrome_button("–", lambda: minimize_window(window), PANEL_HOVER)
+    max_btn = _chrome_button("□", lambda: _toggle_maximize(window), PANEL_HOVER)
+    data["chrome_max_btn"] = max_btn
+    close_btn = _chrome_button("×", lambda: close_managed_window(window), "#5A2B36")
+    close_btn.configure(text_color="#FF6B6B")
+    try:
+        animated_hover(close_btn, "transparent", "#5A2B36")
+    except Exception:
+        pass
+
+    # --- Manual edge resize (overrideredirect removed native borders) ---
+    resize = {"active": False, "edges": 0, "x": 0, "y": 0, "geom": None}
+
+    def _resizable():
+        return (not data.get("maximized")
+                and data.get("snap_position", SnapPosition.NONE) == SnapPosition.NONE)
+
+    def _parse_geom():
+        # "WxH+X+Y" -> (x, y, w, h)
+        parts = window.geometry().replace("x", " ").replace("+", " ").split()
+        return int(parts[2]), int(parts[3]), int(parts[0]), int(parts[1])
+
+    def _on_motion(event):
+        try:
+            if not _resizable():
+                window.configure(cursor="arrow")
+                return
+            edges = _chrome_edges(window, event.x_root, event.y_root)
+            window.configure(cursor=_CURSOR_MAP.get(edges, "arrow"))
+        except Exception:
+            pass
+
+    def _resize_start(event):
+        try:
+            if event.num != 1 or not _resizable():
+                return
+            edges = _chrome_edges(window, event.x_root, event.y_root)
+            if not edges:
+                return
+            if _inside_button(getattr(event, "widget", None), window):
+                return
+            resize.update(active=True, edges=edges, x=event.x_root,
+                          y=event.y_root, geom=_parse_geom())
+        except Exception:
+            resize["active"] = False
+
+    def _resize_move(event):
+        if not resize["active"]:
+            return
+        edges = resize["edges"]
+        gx, gy, gw, gh = resize["geom"]
+        x, y, w, h = gx, gy, gw, gh
+        dx, dy = event.x_root - resize["x"], event.y_root - resize["y"]
+        if edges & 2:
+            w = max(_MIN_W, gw + dx)
+        if edges & 1:
+            w = max(_MIN_W, gw - dx)
+            x = gx + gw - w
+        if edges & 8:
+            h = max(_MIN_H, gh + dy)
+        if edges & 4:
+            h = max(_MIN_H, gh - dy)
+            y = gy + gh - h
+        try:
+            window.geometry(f"{w}x{h}+{x}+{y}")
+        except Exception:
+            pass
+
+    def _resize_end(_event=None):
+        resize["active"] = False
+
+    window.bind("<Motion>", _on_motion, add="+")
+    window.bind("<ButtonPress-1>", _resize_start, add="+")
+    window.bind("<B1-Motion>", _resize_move, add="+")
+    window.bind("<ButtonRelease-1>", _resize_end, add="+")
+
+
+def clear_window_content(window: Any) -> None:
+    """Destroy every direct child EXCEPT the window-chrome widgets.
+
+    Apps that re-render their whole UI (auth-gated windows, theme
+    rebuilds) must use this instead of a plain
+    ``for child in window.winfo_children(): child.destroy()`` — that
+    also kills the titlebar (min/max/close), the frame border and the
+    in-window switcher installed by ``register_window``.
+    """
+    data = OPEN_WINDOWS.get(window) or {}
+    protected = set()
+    for widget in [data.get("chrome_bar"), data.get("switcher_outer")]:
+        if widget is not None:
+            protected.add(str(getattr(widget, "_w", widget)))
+    for widget in data.get("chrome_frame") or []:
+        protected.add(str(getattr(widget, "_w", widget)))
+    for child in window.winfo_children():
+        if str(getattr(child, "_w", child)) in protected:
+            continue
+        try:
+            child.destroy()
+        except Exception:
+            pass
+
+
+def _toggle_maximize(window: Any) -> None:
+    if window not in OPEN_WINDOWS or not _window_alive(window):
+        return
+    if OPEN_WINDOWS[window]["maximized"]:
+        restore_window_geometry(window)
+    else:
+        maximize_window(window)
+    _sync_chrome_max_button(window)
+
+
+# ---------------------------------------------------------------------------
+# In-window switcher bar: HOME + buttons for every open window
+# ---------------------------------------------------------------------------
+
+def _install_window_switcher(window: Any) -> None:
+    """Slim bottom bar inside every managed window for quick switching."""
+    data = OPEN_WINDOWS.get(window)
+    if data is None or data.get("switcher"):
+        return
+    try:
+        from ui.design import BG_DEEPEST, BORDER
+    except Exception:
+        return
+    outer = ctk.CTkFrame(window, fg_color=BORDER, height=33, corner_radius=0)
+    inner = ctk.CTkFrame(outer, fg_color=BG_DEEPEST, height=32, corner_radius=0)
+    inner.pack(side="bottom", fill="x")  # leaves a 1px line on top
+    row = ctk.CTkFrame(inner, fg_color="transparent")
+    row.pack(side="left", fill="x", expand=True, padx=6, pady=3)
+    outer.pack(side="bottom", fill="x")
+    data["switcher_outer"] = outer
+    data["switcher_row"] = row
+
+
+def _active_window() -> Any | None:
+    """Focused window, or first non-minimized as fallback (mirrors taskbar)."""
+    candidates = [w for w in OPEN_WINDOWS
+                  if _window_alive(w) and not OPEN_WINDOWS[w]["minimized"]]
+    if _focused_window in candidates:
+        return _focused_window
+    return candidates[0] if candidates else None
+
+
+def _activate_window(window: Any) -> None:
+    """Bring a managed window forward (restore first when minimized)."""
+    if window not in OPEN_WINDOWS or not _window_alive(window):
+        return
+    if OPEN_WINDOWS[window]["minimized"]:
+        restore_window(window)
+    else:
+        _bring_to_front(window)
+        update_taskbar()
+
+
+def go_home() -> None:
+    """Minimize every open window so the desktop is fully visible."""
+    for window in list(OPEN_WINDOWS):
+        if _window_alive(window) and not OPEN_WINDOWS[window]["minimized"]:
+            minimize_window(window)
+
+
+def _refresh_switchers() -> None:
+    """Rebuild the window buttons inside every in-app switcher bar."""
+    try:
+        from ui.design import (
+            BORDER, MUTED, PANEL, PANEL_ACTIVE, PANEL_HOVER, TEXT, font,
+        )
+    except Exception:
+        return
+    active = _active_window()
+    for window, data in OPEN_WINDOWS.items():
+        row = data.get("switcher_row")
+        if row is None or not _window_alive(window):
+            continue
+        try:
+            for child in row.winfo_children():
+                child.destroy()
+        except Exception:
+            continue
+
+        ctk.CTkButton(
+            row, text="⌂  HOME", width=78, height=24, corner_radius=7,
+            fg_color=PANEL_ACTIVE, hover_color=PANEL_HOVER,
+            border_width=1, border_color=BORDER,
+            text_color=TEXT, font=font("micro", "bold"),
+            command=go_home,
+        ).pack(side="left", padx=(0, 6))
+
+        for other, other_data in OPEN_WINDOWS.items():
+            if not _window_alive(other):
+                continue
+            is_active = other is active
+            ctk.CTkButton(
+                row,
+                text=other_data["title"][:18],
+                width=118, height=24, corner_radius=7,
+                fg_color=PANEL_ACTIVE if is_active else PANEL,
+                hover_color=PANEL_HOVER,
+                border_width=1,
+                border_color=BORDER,
+                text_color=TEXT if is_active else MUTED,
+                font=font("micro", "bold" if is_active else None),
+                command=lambda w=other: _activate_window(w),
+            ).pack(side="left", padx=2)
+
+
 def register_window(window: Any, title: str) -> None:
     """Register an application window with the Window Management Engine."""
     animation = AnimationEngine(window, lambda: load_config().get("motion", {}))
@@ -124,12 +566,18 @@ def register_window(window: Any, title: str) -> None:
         "focus_job": None,
     }
 
-    # Subtle fade-in on first map — every registered app window gets the
-    # same calm entrance. Respects the user's motion settings.
-    try:
-        window.after_idle(lambda w=window: _motion_fade_in(w, steps=8, step_ms=22))
-    except Exception:
-        pass
+    _install_window_chrome(window, title)
+    _install_window_switcher(window)
+    _install_round_region(window)
+
+    global _pending_fullscreen
+    want_fullscreen = _pending_fullscreen
+    _pending_fullscreen = False
+    if want_fullscreen:
+        try:
+            window.after_idle(lambda w=window: maximize_window(w))
+        except Exception:
+            pass
 
     def _sync_initial_geometry() -> None:
         if window not in OPEN_WINDOWS:
@@ -149,7 +597,31 @@ def register_window(window: Any, title: str) -> None:
         pass
 
     try:
-        window.transient(window.master)
+        # Tk transient() + overrideredirect() (installed by the window
+        # chrome above) makes the toplevel non-activatable on Windows:
+        # clicks never give it the foreground, so no widget can receive
+        # keyboard input. Win32 ownership (GWLP_HWNDPARENT) keeps the
+        # same stay-above-the-desktop behaviour without breaking
+        # activation — same trick the acrylic taskbar uses.
+        master = getattr(window, "master", None)
+        owned = False
+        try:
+            import ctypes
+            u32 = ctypes.windll.user32
+            if master is not None and master.winfo_exists():
+                child_hwnd = u32.GetAncestor(int(window.winfo_id()), 2) \
+                    or int(window.winfo_id())
+                root_hwnd = u32.GetAncestor(int(master.winfo_id()), 2) \
+                    or int(master.winfo_id())
+                if child_hwnd and root_hwnd and child_hwnd != root_hwnd:
+                    u32.SetWindowLongPtrW(child_hwnd, -8, root_hwnd)
+                    u32.SetWindowPos(child_hwnd, 0, 0, 0, 0, 0,
+                                     0x0001 | 0x0002 | 0x0010 | 0x0200)
+                    owned = True
+        except Exception:
+            owned = False
+        if not owned:
+            window.transient(window.master)
         window.deiconify()
         OPEN_WINDOWS[window]["focus_job"] = window.after_idle(lambda: _bring_to_front(window))
     except Exception:
@@ -158,11 +630,34 @@ def register_window(window: Any, title: str) -> None:
     # Window fade-in animation
     try:
         window.attributes("-alpha", 0.0)
-        animation.run("window-alpha", lambda p: window.attributes("-alpha", p))
+
+        def _fade(p):
+            # Window may be destroyed mid-animation — never touch a dead widget.
+            try:
+                if window.winfo_exists():
+                    window.attributes("-alpha", p)
+            except Exception:
+                pass
+        animation.run("window-alpha", _fade)
     except Exception:
         pass
 
     window.protocol("WM_DELETE_WINDOW", lambda: close_managed_window(window))
+
+    # Apps may override WM_DELETE_WINDOW after registering (notes,
+    # whiteboard, chat...) and destroy the toplevel directly, bypassing
+    # close_managed_window — leaking the registry entry and, worse,
+    # leaving Tk focus on a dead widget so every bind_all hotkey dies.
+    # <Destroy> fires for descendants too, so only the toplevel's own
+    # event counts.
+    def _on_destroy(event):
+        ew = getattr(event, "widget", None)
+        ew_path = getattr(ew, "_w", None)
+        if ew_path is not None and ew_path != window._w:
+            return
+        _discard_window(window)
+
+    window.bind("<Destroy>", _on_destroy, add="+")
 
     # Bind focus tracking and window management keyboard shortcuts
     _bind_window_controls(window)
@@ -180,13 +675,38 @@ def register_window(window: Any, title: str) -> None:
 def _bind_window_controls(window: Any) -> None:
     """Bind focus and snap hotkeys to the window."""
     def _on_focus_in(_event: Any) -> None:
+        global _focused_window
+        if _focused_window is window:
+            return
+        _focused_window = window
         event_bus.publish(
             WindowEvents.FOCUSED,
             data={"title": OPEN_WINDOWS.get(window, {}).get("title", "")},
             publisher="WindowManager",
         )
+        update_taskbar()
+
+    def _on_focus_out(_event: Any) -> None:
+        # FocusOut also fires for child-to-child moves; only clear when
+        # the toplevel truly lost focus (focus widget outside it → None).
+        global _focused_window
+        try:
+            window.after_idle(_maybe_release_focus)
+        except Exception:
+            pass
+
+    def _maybe_release_focus() -> None:
+        global _focused_window
+        try:
+            if (_focused_window is window and _window_alive(window)
+                    and window.focus_get() is None):
+                _focused_window = None
+                update_taskbar()
+        except Exception:
+            pass
 
     window.bind("<FocusIn>", _on_focus_in, add="+")
+    window.bind("<FocusOut>", _on_focus_out, add="+")
 
     # Keyboard Snapping Shortcuts (Alt + Arrows and Alt + Shift + Arrows)
     window.bind("<Alt-Left>", lambda _e: (snap_window(window, SnapPosition.LEFT), "break"))
@@ -199,6 +719,30 @@ def _bind_window_controls(window: Any) -> None:
     window.bind("<Alt-Shift-Right>", lambda _e: (snap_window(window, SnapPosition.TOP_RIGHT), "break"))
     window.bind("<Alt-Shift-Down>", lambda _e: (snap_window(window, SnapPosition.BOTTOM_LEFT), "break"))
     window.bind("<Alt-Shift-Up>", lambda _e: (snap_window(window, SnapPosition.BOTTOM_RIGHT), "break"))
+
+
+def _restore_desktop_focus(master: Any) -> None:
+    """Return Tk focus to the desktop after the focused window closes.
+
+    Destroying a toplevel that owns Tk focus leaves the focus path
+    dangling: subsequent keystrokes raise ``invalid command name``
+    inside the event callback and every ``bind_all`` hotkey (command
+    palette, settings) silently stops working until a widget happens
+    to take focus again.
+    """
+    try:
+        for other in list(OPEN_WINDOWS):
+            info = OPEN_WINDOWS.get(other) or {}
+            if (_window_alive(other) and not info.get("minimized")
+                    and safe_focus(other, force=True)):
+                return
+    except Exception:
+        pass
+    try:
+        if master is not None and master.winfo_exists():
+            safe_focus(master, force=True)
+    except Exception:
+        pass
 
 
 def _bring_to_front(window: Any) -> None:
@@ -257,6 +801,7 @@ def snap_window(window: Any, position: SnapPosition) -> None:
     data["snap_position"] = position
     data["maximized"] = False
     data["minimized"] = False
+    _sync_chrome_max_button(window)
 
     logger.debug("Window '%s' snapped to %s (%dx%d+%d+%d)", data["title"], position.value, w, h, x, y)
     event_bus.publish(
@@ -309,6 +854,7 @@ def maximize_window(window: Any) -> None:
     data["maximized"] = True
     data["snap_position"] = SnapPosition.NONE
     data["minimized"] = False
+    _sync_chrome_max_button(window)
 
     event_bus.publish(
         WindowEvents.MAXIMIZED,
@@ -337,6 +883,7 @@ def restore_window_geometry(window: Any) -> None:
     data["maximized"] = False
     data["snap_position"] = SnapPosition.NONE
     data["minimized"] = False
+    _sync_chrome_max_button(window)
 
     event_bus.publish(
         WindowEvents.RESTORED,
@@ -359,6 +906,7 @@ def close_managed_window(window: Any) -> None:
     title = data["title"]
 
     def finish_close() -> None:
+        global _focused_window
         if window not in OPEN_WINDOWS:
             return
         info = OPEN_WINDOWS.pop(window)
@@ -373,10 +921,16 @@ def close_managed_window(window: Any) -> None:
                 info["taskbar_button"].destroy()
             except Exception:
                 pass
+        master = getattr(window, "master", None)
+        was_focused = _focused_window is window
+        if was_focused:
+            _focused_window = None
         try:
             window.destroy()
         except Exception:
             pass
+        if was_focused:
+            _restore_desktop_focus(master)
 
         event_bus.publish(
             WindowEvents.CLOSED,
@@ -454,6 +1008,35 @@ def toggle_window(window: Any) -> None:
         minimize_window(window)
 
 
+def _refresh_chrome_states(active_window: Any = None) -> None:
+    """Paint the active-window affordance on every managed titlebar.
+
+    Active window: accent underline + brighter title glyph. Inactive:
+    neutral. Called from ``update_taskbar`` which already resolves the
+    active window; safe to call with ``None`` (nothing highlighted).
+    """
+    try:
+        from ui.design import ACCENT, BORDER, MUTED, TEXT
+    except Exception:
+        return
+    for window, data in OPEN_WINDOWS.items():
+        line = data.get("chrome_accent")
+        frame = data.get("chrome_frame") or []
+        if (line is None and not frame) or not _window_alive(window):
+            continue
+        active = window is active_window
+        try:
+            if line is not None:
+                line.configure(fg_color=ACCENT if active else "transparent")
+            for strip in frame:
+                strip.configure(fg_color=ACCENT if active else BORDER)
+            title_lbl = data.get("chrome_title")
+            if title_lbl is not None:
+                title_lbl.configure(text_color=TEXT if active else MUTED)
+        except Exception:
+            pass
+
+
 def update_taskbar() -> None:
     """Refresh active window tabs in the desktop taskbar."""
     taskbar = globals().get("_taskbar")
@@ -470,32 +1053,138 @@ def update_taskbar() -> None:
         if getattr(widget, "_marwana_window_button", False):
             widget.destroy()
 
-    from ui.design import ACCENT, BORDER, MUTED, PANEL, PANEL_ACTIVE, PANEL_HOVER, TEXT, font
+    from ui.design import (
+        ACCENT, BORDER, MUTED, PANEL, PANEL_ACTIVE, PANEL_HOVER, TEXT,
+        animated_hover, font,
+    )
+
+    # The "active" tab is the focused window; fall back to the first
+    # non-minimized window so exactly one tab always looks active.
+    candidates = [w for w in OPEN_WINDOWS
+                  if _window_alive(w) and not OPEN_WINDOWS[w]["minimized"]]
+    active_window = (_focused_window if _focused_window in candidates
+                     else (candidates[0] if candidates else None))
+    _refresh_chrome_states(active_window)
+
+    # Density-aware metrics — same config the desktop taskbar uses.
+    try:
+        from core.taskbar_style import metrics as _tb_metrics
+        m = _tb_metrics()
+    except Exception:
+        m = {"btn_h": 38, "pady": 11}
 
     for window, data in OPEN_WINDOWS.items():
         if not _window_alive(window):
             continue
 
-        active = not data["minimized"]
+        active = window is active_window
+        minimized = bool(data.get("minimized"))
+        normal = PANEL_ACTIVE if active else PANEL
+        hover = "#28536F" if active else PANEL_HOVER
+        # Long titles clip inside the fixed-width tab; match the switcher
+        # bar's 18-char convention so chrome stays tidy.
+        label = data["title"]
+        if len(label) > 18:
+            label = label[:17] + "…"
+        # State distinction: active = accent border + bold; running =
+        # normal text; minimized = muted + ◦ marker (not confusable).
+        if minimized:
+            label = "◦ " + label
         button = ctk.CTkButton(
             taskbar,
-            text=data["title"],
+            text=label,
             width=150,
-            height=38,
+            height=m["btn_h"],
             corner_radius=8,
-            fg_color=PANEL_ACTIVE if active else PANEL,
-            hover_color=PANEL_HOVER,
+            fg_color=normal,
+            # Neutralize the native instant hover; animated_hover owns it.
+            hover_color=normal,
             border_width=1,
             border_color=ACCENT if active else BORDER,
             font=font("small", "bold" if active else None),
-            text_color=TEXT if active else MUTED,
+            text_color=TEXT if (active or not minimized) else MUTED,
             command=lambda w=window: toggle_window(w),
         )
+        animated_hover(button, normal, hover)
         button._marwana_window_button = True
-        button.pack(side="left", padx=3, pady=11)
+        button.bind("<Button-3>", lambda _e, w=window: _window_tab_menu(button, w))
+        button.pack(side="left", padx=3, pady=m["pady"])
         data["taskbar_button"] = button
+
+    _refresh_switchers()
+
+
+def _window_tab_menu(anchor: Any, window: Any) -> None:
+    """Right-click on a taskbar window tab — real window actions only."""
+    from tkinter import Menu
+    data = OPEN_WINDOWS.get(window) or {}
+    old = getattr(anchor, "_marwana_tab_ctx", None)
+    if old is not None:
+        try:
+            old.destroy()
+        except Exception:
+            pass
+    menu = Menu(anchor, tearoff=False)
+    if data.get("minimized"):
+        menu.add_command(label="Herstellen",
+                         command=lambda: _safe_window_action(restore_window, window))
+    else:
+        menu.add_command(label="Focus",
+                         command=lambda: _safe_window_action(_activate_window, window))
+        menu.add_command(label="Minimeren",
+                         command=lambda: _safe_window_action(minimize_window, window))
+    menu.add_separator()
+    menu.add_command(label="Sluiten",
+                     command=lambda: _safe_window_action(close_managed_window, window))
+    menu.tk_popup(anchor.winfo_pointerx(), anchor.winfo_pointery())
+    anchor._marwana_tab_ctx = menu
+    try:
+        menu.bind("<Deactivate>", lambda _e: _destroy_tab_ctx(anchor, menu))
+    except Exception:
+        pass
+
+
+def _safe_window_action(fn, window) -> None:
+    try:
+        fn(window)
+    except Exception:
+        pass
+    try:
+        update_taskbar()
+    except Exception:
+        pass
+
+
+def _destroy_tab_ctx(anchor, menu) -> None:
+    try:
+        menu.destroy()
+    except Exception:
+        pass
+    if getattr(anchor, "_marwana_tab_ctx", None) is menu:
+        anchor._marwana_tab_ctx = None
 
 
 def set_taskbar(widget: Any) -> None:
     """Attach the desktop taskbar widget."""
     globals()["_taskbar"] = widget
+
+
+def close_all_managed_windows() -> None:
+    """Run every open window's own WM_DELETE_WINDOW handler.
+
+    Called once during application shutdown so apps get their normal
+    close path (autosave joins, cleanup hooks) instead of being torn
+    down silently with the root. Handlers that animate their close only
+    schedule the final destroy — the imminent root destroy performs the
+    actual teardown; what matters here is the synchronous cleanup each
+    handler performs first. Never raises.
+    """
+    for window in list(OPEN_WINDOWS):
+        try:
+            if not _window_alive(window):
+                continue
+            proto = window.protocol("WM_DELETE_WINDOW")
+            if proto:
+                window.tk.call(proto)
+        except Exception:
+            pass

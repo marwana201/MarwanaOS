@@ -5,10 +5,24 @@ from tkinter import filedialog, messagebox
 
 from core.data_store import read_json, write_json
 from core.window_manager import register_window
-from ui.design import (
-    ACCENT, BG, BORDER, DANGER_SOFT, MUTED, PANEL, PANEL_HOVER, TEXT,
-    empty_state, font, primary, section_label, style_entry, style_scroll,
-)
+from ui.design import (ACCENT,
+    BG,
+    BG_DEEPEST,
+    BORDER,
+    DANGER,
+    DANGER_SOFT,
+    MUTED,
+    PANEL,
+    PANEL_ACTIVE,
+    PANEL_HOVER,
+    TEXT,
+    animated_hover,
+    empty_state,
+    font,
+    primary,
+    section_label,
+    style_entry,
+    style_scroll)
 
 DEFAULT_CATEGORIES = ("Lesmateriaal", "Werkbladen", "Toetsen", "Presentaties", "Video's", "Overig")
 
@@ -17,6 +31,7 @@ def open_teaching_library(app):
     window = ctk.CTkToplevel(app)
     window.title("MarwanaOS // LESMATERIAAL")
     window.geometry("1000x660")
+    window.minsize(780, 560)
     window.configure(fg_color=BG)
     register_window(window, "LES MATERIAAL")
 
@@ -36,6 +51,8 @@ def open_teaching_library(app):
     search = ctk.CTkEntry(header, placeholder_text="Zoek op naam of categorie", height=38)
     style_entry(search, font=font("small"))
     search.pack(side="left", fill="x", expand=True, padx=(0, 8))
+    from core import text_limits
+    text_limits.guard_paste(search, "search")
 
     categories = sorted({str(r.get("category") or "Overig") for r in records} | set(DEFAULT_CATEGORIES))
     cat_menu = ctk.CTkOptionMenu(header, values=["Alle"] + categories, width=150, height=38,
@@ -45,7 +62,7 @@ def open_teaching_library(app):
     cat_menu.set("Alle")
     cat_menu.pack(side="left", padx=(0, 8))
     fav_only = ctk.CTkCheckBox(header, text="Alleen favorieten", font=font("small"),
-                               text_color=TEXT, fg_color="#1D3145", hover_color=PANEL_HOVER,
+                               text_color=TEXT, fg_color=PANEL_ACTIVE, hover_color=PANEL_HOVER,
                                checkmark_color=ACCENT,
                                command=lambda: setattr(state, "favorites_only", fav_only.get()) or render())
     fav_only.pack(side="left", padx=(0, 8))
@@ -113,19 +130,24 @@ def open_teaching_library(app):
         ctk.CTkLabel(dialog, text="NOTITIES", font=font("micro", "bold", mono=True),
                      text_color=MUTED).pack(anchor="w", padx=16, pady=(10, 2))
         notes_box = ctk.CTkTextbox(dialog, height=90, font=font("small"), corner_radius=10,
-                                   border_width=1, border_color=BORDER, fg_color="#0B1420",
+                                   border_width=1, border_color=BORDER, fg_color=BG_DEEPEST,
                                    text_color=TEXT)
         notes_box.insert("1.0", record.get("notes", "")); notes_box.pack(fill="x", padx=16)
+        text_limits.guard_paste(name_entry, "title")
+        text_limits.guard_paste(notes_box, "note_body")
         fav_var = ctk.BooleanVar(value=bool(record.get("favorite")))
         ctk.CTkCheckBox(dialog, text="Favoriet", variable=fav_var,
                         font=font("small"), text_color=TEXT,
-                        fg_color="#1D3145",
+                        fg_color=PANEL_ACTIVE,
                         hover_color=PANEL_HOVER, checkmark_color=ACCENT).pack(anchor="w", padx=16, pady=8)
 
         def save():
             category = cat_entry.get()
             if category == "Nieuw…":
-                category = ctk.CTkInputDialog(text="Naam van nieuwe categorie", title="Categorie").get_input() or record.get("category", "Overig")
+                _cat_dialog = ctk.CTkInputDialog(text="Naam van nieuwe categorie", title="Categorie")
+                from core import text_limits
+                text_limits.guard_paste(_cat_dialog.entry, "title")
+                category = _cat_dialog.get_input() or record.get("category", "Overig")
             record["name"] = name_entry.get().strip() or record.get("name", "Materiaal")
             record["category"] = category
             record["notes"] = notes_box.get("1.0", "end-1c").strip()
@@ -145,10 +167,11 @@ def open_teaching_library(app):
             return
         for record in items:
             fav = bool(record.get("favorite"))
-            row = ctk.CTkFrame(frame, fg_color="#152A3D" if fav else PANEL,
+            row = ctk.CTkFrame(frame, fg_color=PANEL_ACTIVE if fav else PANEL,
                                corner_radius=12, border_width=1,
                                border_color=ACCENT if fav else BORDER)
             row.pack(fill="x", pady=4)
+            animated_hover(row, row.cget("fg_color"), PANEL_HOVER, recursive=True)
             info = ctk.CTkFrame(row, fg_color="transparent")
             info.pack(side="left", fill="x", expand=True, padx=12, pady=10)
             ctk.CTkLabel(info, text=f"{'★ ' if fav else ''}{record.get('name', 'Materiaal')}",
@@ -169,7 +192,7 @@ def open_teaching_library(app):
                     font=font("micro", "bold", mono=True)).pack(side="right", padx=2, pady=8)
             ctk.CTkButton(row, text="×", width=34, height=32, corner_radius=8,
                           fg_color="transparent", hover_color=DANGER_SOFT,
-                          text_color="#FF8A80", font=font("body", "bold"),
+                          text_color=DANGER, font=font("body", "bold"),
                           command=lambda r=record: remove_record(r)).pack(side="right", padx=4, pady=8)
 
     def add_material():
@@ -183,7 +206,10 @@ def open_teaching_library(app):
         persist(); render()
 
     def add_category():
-        name = ctk.CTkInputDialog(text="Naam van nieuwe categorie", title="Categorie").get_input()
+        _cat_dialog2 = ctk.CTkInputDialog(text="Naam van nieuwe categorie", title="Categorie")
+        from core import text_limits
+        text_limits.guard_paste(_cat_dialog2.entry, "title")
+        name = _cat_dialog2.get_input()
         if name and name.strip():
             categories.append(name.strip())
             cat_menu.configure(values=["Alle"] + sorted(set(categories)))

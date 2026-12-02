@@ -1,4 +1,4 @@
-"""Non-network checks for MARWANA AI Lab's storage and safety boundaries."""
+"""Non-network checks for MarwanAI Lab's storage and safety boundaries."""
 from pathlib import Path
 import sys
 import tempfile
@@ -48,13 +48,14 @@ def main():
             # still recorded separately.
             assert profile["context_size"] >= 2048
             assert profile["configured_context_size"] == 2048
-            assert "MARWANA AI" in lab.load_ai_identity()
+            assert "MarwanAI" in lab.load_ai_identity()
+            assert "MARWANA AI" not in lab.load_ai_identity()
             try: lab.ollama_chat("missing", history, "Test")
             except RuntimeError: pass
             else: raise AssertionError("uninstalled model must be rejected")
         finally:
             for name, value in originals.items(): setattr(lab, name, value)
-    print("MARWANA AI Lab safety tests passed")
+    print("MarwanAI Lab safety tests passed")
 
 
 if __name__ == "__main__":

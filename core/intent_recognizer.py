@@ -1,4 +1,4 @@
-"""Lightweight, local conversation intelligence for MARWANA AI.
+"""Lightweight, local conversation intelligence for MarwanAI.
 
 Provides deterministic, offline social intent recognition prior to calling Ollama.
 Substantive, mathematical, technical or ambiguous queries are NEVER intercepted
@@ -136,7 +136,7 @@ def has_substantive_content(text: str) -> bool:
             "hoe gaat ie", "hoe is het ermee",
             "wie ben jij", "wie ben je", "wat ben jij", "wat ben je", "wat kun je", "wat kan je",
             "wat is je naam", "wie ben je eigenlijk", "stel jezelf voor", "wat is marwanaos",
-            "wie is marwana ai", "wie heeft jou gemaakt", "wie is je maker", "wie is jouw maker",
+            "wie is marwana ai", "wie is marwanai", "wie heeft jou gemaakt", "wie is je maker", "wie is jouw maker",
             "wie is marwana20", "wie is marwan meftah", "door wie ben je gemaakt",
             "wat doe je", "wat ben je aan het doen", "ben je er", "ben je er nog",
             "ken je een grap", "ken je een mop", "vertel een mop", "vertel een grap", "heb je een grap"
@@ -202,9 +202,9 @@ _RESPONSES = {
         "Mijn systemen functioneren uitstekend en ik sta paraat! Hoe gaat het met jou?",
     ),
     SocialIntent.IDENTITY_QUERY: (
-        "Ik ben MARWANA AI, de officiële lokale AI-assistent van MarwanaOS, ontwikkeld door Marwan Meftah (Marwana20). "
+        "Ik ben MarwanAI, de officiële lokale AI-assistent van MarwanaOS, ontwikkeld door Marwan Meftah (Marwana20). "
         "Ik help je lokaal en privé met wiskunde, programmeren en dagelijkse taken binnen dit besturingssysteem.",
-        "Aangenaam! Ik ben MARWANA AI, gebouwd door Marwan Meftah (Marwana20) speciaal voor MarwanaOS. "
+        "Aangenaam! Ik ben MarwanAI, gebouwd door Marwan Meftah (Marwana20) speciaal voor MarwanaOS. "
         "Ik werk 100% lokaal op jouw machine om je berekeningen, code en vragen privé te houden.",
     ),
     SocialIntent.CREATOR_QUERY: (

@@ -11,10 +11,20 @@ from apps.math_studio import open_math_studio
 from apps.teaching_library import open_teaching_library
 from apps.whiteboard import open_whiteboard
 from core.window_manager import SnapPosition, register_window, snap_window
-from ui.design import (
-    ACCENT, BG, BORDER, CYAN, MUTED, PANEL, PANEL_ACTIVE, PANEL_HOVER,
-    TEXT, font, icon_badge, primary, section_label,
-)
+from ui.design import (ACCENT,
+    BG,
+    BG_DEEPEST,
+    BORDER,
+    CYAN,
+    MUTED,
+    PANEL,
+    PANEL_ACTIVE,
+    PANEL_HOVER,
+    TEXT,
+    font,
+    icon_badge,
+    primary,
+    section_label)
 
 
 TOOLS = {
@@ -188,6 +198,63 @@ def _show_shortcuts(parent):
                      anchor="w").pack(side="left", fill="x", expand=True, pady=8)
 
 
+# Dashboard grouping for the tool grid (spec categories; only real tools).
+DASHBOARD_GROUPS = (
+    ("Planning", ("lesson_planner",)),
+    ("Mathematics", ("math_studio",)),
+    ("Teaching", ("whiteboard", "teaching_library")),
+    ("Classroom", ("classroom_timer", "classroom_mode", "display_guard")),
+)
+
+
+def _tool_stat(key):
+    """Lightweight usage stat shown on a card, or None."""
+    try:
+        if key == "lesson_planner":
+            from core.data_store import read_json
+            n = len(read_json("lessons.json", []))
+            return f"{n} les{"sen" if n != 1 else ""}" if n else "Nog geen lessen"
+        if key == "teaching_library":
+            from core.data_store import read_json
+            n = len(read_json("library.json", []))
+            return f"{n} item{"s" if n != 1 else ""}" if n else "Bibliotheek leeg"
+        if key == "math_studio":
+            from core.math_studio import load_documents
+            n = len(load_documents())
+            return f"{n} document{"en" if n != 1 else ""}" if n else "Nog geen documenten"
+    except Exception:
+        pass
+    return None
+
+
+def _tool_card(parent, app, key, tool):
+    card = ctk.CTkFrame(parent, fg_color=PANEL, corner_radius=14,
+                        border_width=1, border_color=BORDER)
+    card.pack(fill="x", pady=5)
+    top = ctk.CTkFrame(card, fg_color="transparent")
+    top.pack(fill="x", padx=14, pady=(12, 4))
+    icon_badge(top, tool["icon"], size=38).pack(side="left", padx=(0, 12))
+    text_col = ctk.CTkFrame(top, fg_color="transparent")
+    text_col.pack(side="left", fill="x", expand=True)
+    ctk.CTkLabel(text_col, text=tool["name"], font=font("body", "bold"),
+                 text_color=TEXT, anchor="w").pack(anchor="w")
+    ctk.CTkLabel(text_col, text=tool["description"], font=font("small"),
+                 text_color=MUTED, wraplength=430, justify="left",
+                 anchor="w").pack(anchor="w")
+    stat = _tool_stat(key)
+    if stat:
+        ctk.CTkLabel(card, text=stat, font=font("micro", mono=True),
+                     text_color=CYAN).pack(anchor="w", padx=14)
+    row = ctk.CTkFrame(card, fg_color="transparent")
+    row.pack(fill="x", padx=14, pady=(6, 12))
+    ctk.CTkLabel(row, text=tool["category"], text_color=MUTED,
+                 font=font("micro", mono=True)).pack(side="left")
+    primary(row, "Open", lambda value=key: _open_tool(app, value),
+            kind="accent", width=90, height=32,
+            font=font("small", "bold")).pack(side="right")
+    return card
+
+
 def open_teacher_workspace(app):
     window = ctk.CTkToplevel(app)
     window.title("MarwanaOS // TEACHER WORKSPACE")
@@ -196,7 +263,7 @@ def open_teacher_workspace(app):
     window.configure(fg_color=BG)
     register_window(window, "TEACHER WORKSPACE")
 
-    header = ctk.CTkFrame(window, fg_color="#0B1420", height=64, corner_radius=0)
+    header = ctk.CTkFrame(window, fg_color=BG_DEEPEST, height=64, corner_radius=0)
     header.pack(fill="x")
     ctk.CTkFrame(header, height=1, fg_color=BORDER, corner_radius=0).pack(fill="x", side="bottom")
     ctk.CTkLabel(header, text="▦", font=font("heading", "bold"),
@@ -227,25 +294,29 @@ def open_teacher_workspace(app):
 
     right = ctk.CTkScrollableFrame(body, fg_color="transparent")
     right.pack(side="left", fill="both", expand=True)
-    section_label(right, "Tools").pack(anchor="w", padx=6, pady=(0, 10))
 
-    for key, tool in TOOLS.items():
-        card = ctk.CTkFrame(right, fg_color=PANEL, corner_radius=14,
-                            border_width=1, border_color=BORDER)
-        card.pack(fill="x", pady=5)
-        top = ctk.CTkFrame(card, fg_color="transparent")
-        top.pack(fill="x", padx=14, pady=(12, 4))
-        icon_badge(top, tool["icon"], size=38).pack(side="left", padx=(0, 12))
-        ctk.CTkLabel(top, text=tool["name"], font=font("body", "bold"),
-                     text_color=TEXT, anchor="w").pack(side="left")
-        ctk.CTkLabel(card, text=tool["description"], font=font("small"),
-                     text_color=MUTED, wraplength=560, justify="left").pack(anchor="w", padx=14)
-        row = ctk.CTkFrame(card, fg_color="transparent")
-        row.pack(fill="x", padx=14, pady=(6, 12))
-        ctk.CTkLabel(row, text=tool["category"], text_color=MUTED,
-                     font=font("micro", mono=True)).pack(side="left")
-        primary(row, "Open", lambda value=key: _open_tool(app, value),
-                kind="accent", width=90, height=32,
-                font=font("small", "bold")).pack(side="right")
+    # Lessenassistent — live lesson recommendations, same controller
+    # truth as the desktop Recommendation Panel (Fase 2.7).
+    try:
+        from apps.lesson_assistant import build_lesson_assistant
+        build_lesson_assistant(
+            right,
+            master_after=lambda fn: window.after(0, fn))
+    except Exception:
+        pass  # assistant is additive; never block the workspace
+
+    for group_name, keys in DASHBOARD_GROUPS:
+        section_label(right, group_name).pack(anchor="w", padx=6,
+                                              pady=(10 if group_name == "Planning" else 18, 4))
+        for key in keys:
+            _tool_card(right, app, key, TOOLS[key])
+
+    # Any tool not claimed by a dashboard group still appears (safety net).
+    grouped = {key for _name, keys in DASHBOARD_GROUPS for key in keys}
+    leftovers = [key for key in TOOLS if key not in grouped]
+    if leftovers:
+        section_label(right, "Overig").pack(anchor="w", padx=6, pady=(18, 4))
+        for key in leftovers:
+            _tool_card(right, app, key, TOOLS[key])
 
     return window

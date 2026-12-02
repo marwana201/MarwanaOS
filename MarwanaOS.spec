@@ -32,7 +32,9 @@ extra_hiddenimports = [
     'psutil',
     'cryptography',
     'cryptography.hazmat.primitives.asymmetric.ed25519',
-] + collect_submodules('av')
+] + collect_submodules('av') \
+  + collect_submodules('apps') \
+  + collect_submodules('ui')
 
 a = Analysis(
     ['main.py'],

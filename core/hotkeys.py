@@ -48,6 +48,7 @@ class ShortcutManager:
 
         self.running = False
         self.registered = False
+        self._hotkey_mod_vks = []
 
         self.hotkey_thread = None
         self.thread_id = None
@@ -328,6 +329,21 @@ class ShortcutManager:
 
             self.registered = True
 
+            # Physical-modifier guard: RegisterHotKey fires on the *logical*
+            # modifier state, which can stay "stuck" after Alt+Tab, menu
+            # use, or tools like PowerToys — then every typed 'a' toggles
+            # the shell. GetAsyncKeyState reflects the real key state, so
+            # a hotkey only counts when the user actually holds the mods.
+            self._hotkey_mod_vks = []
+            for mod_bit, vks in (
+                (MOD_ALT, (0x12,)),            # VK_MENU
+                (MOD_CONTROL, (0x11,)),        # VK_CONTROL
+                (MOD_SHIFT, (0x10,)),          # VK_SHIFT
+                (MOD_WIN, (VK_LWIN, VK_RWIN)),
+            ):
+                if modifiers & mod_bit:
+                    self._hotkey_mod_vks.append(vks)
+
             print(
                 "[MarwanaOS] Global hotkey registered:",
                 self.current_shortcut
@@ -355,10 +371,21 @@ class ShortcutManager:
 
                 if msg.message == WM_HOTKEY:
 
-                    self.app.after(
-                        0,
-                        self.callback
+                    mods_held = all(
+                        any(user32.GetAsyncKeyState(vk) & 0x8000
+                            for vk in vks)
+                        for vks in self._hotkey_mod_vks
                     )
+                    if mods_held:
+                        self.app.after(
+                            0,
+                            self.callback
+                        )
+                    else:
+                        print(
+                            "[MarwanaOS] Hotkey ignored — "
+                            "modifier not physically held"
+                        )
 
 
         finally:

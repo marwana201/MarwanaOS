@@ -29,7 +29,7 @@ def main():
 
             # First call: reads from disk, populates cache.
             first = lab.load_ai_identity()
-            assert "MARWANA AI" in first, "identity must mention MARWANA AI"
+            assert "MarwanAI" in first, "identity must mention MarwanAI"
             first_len = len(first)
 
             # Second call: must hit cache and return the *same* compact result.

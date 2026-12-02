@@ -1,6 +1,7 @@
 import ctypes
 import json
 import os
+import queue
 import subprocess
 import time
 from pathlib import Path
@@ -9,10 +10,29 @@ import customtkinter as ctk
 import psutil
 
 from core.window_manager import register_window
+from ui.design import BG, BG_DEEPEST, BORDER, FAINT, MUTED, PANEL, PANEL_ACTIVE, PANEL_HOVER, SUCCESS, TEXT, font
+
+from core.display_guard import config_api as dg_config
+from core.display_guard import detector as dg_detector
+from core.display_guard import recovery_manager as dg_recovery
+from core.display_guard import snapshot as dg_snapshot
+from core.display_guard import watcher as dg_watcher
+from core.display_guard.models import (
+    Availability,
+    DetectionConfidence,
+    DeviceClass,
+)
 
 
 APP_NAME = "MarwanaOS Display Guard"
-CONFIG_PATH = Path.home() / "MarwanaOS_DisplayGuard.json"
+
+from core.config import APP_DATA_DIR
+
+# User config lives under the central data dir so MARWANAOS_DATA_DIR
+# isolation applies. The legacy home-dir file is still read as a
+# fallback but never deleted or overwritten.
+CONFIG_PATH = APP_DATA_DIR / "display_guard.json"
+LEGACY_CONFIG_PATH = Path.home() / "MarwanaOS_DisplayGuard.json"
 
 
 # ============================================================
@@ -395,14 +415,15 @@ DEFAULT_CONFIG = {
 
 def load_config():
 
-    if not CONFIG_PATH.exists():
+    path = CONFIG_PATH if CONFIG_PATH.exists() else LEGACY_CONFIG_PATH
+    if not path.exists():
 
         return DEFAULT_CONFIG.copy()
 
     try:
 
         data = json.loads(
-            CONFIG_PATH.read_text(
+            path.read_text(
                 encoding="utf-8"
             )
         )
@@ -474,17 +495,22 @@ class DisplayGuard(ctk.CTkToplevel):
         )
 
         self.configure(
-            fg_color="#0A1018"
-        )
-
-        self.protocol(
-            "WM_DELETE_WINDOW",
-            self.on_close
+            fg_color=BG
         )
 
         register_window(
             self,
             "DISPLAY GUARD"
+        )
+
+        # Set the close handler AFTER register_window: registration
+        # installs its own WM_DELETE_WINDOW (close_managed_window), so
+        # an earlier protocol() call would be silently overridden and
+        # on_close (sleep-protection release, config save, monitor
+        # stop) would never run.
+        self.protocol(
+            "WM_DELETE_WINDOW",
+            self.on_close
         )
 
         # ----------------------------------------------------
@@ -504,6 +530,732 @@ class DisplayGuard(ctk.CTkToplevel):
             self.monitor_loop
         )
 
+        # ----------------------------------------------------
+        # READ-ONLY DISPLAY ENGINE (Fase 1.1)
+        # ----------------------------------------------------
+
+        self._engine_topology = None
+        self._engine_last_change = None
+        self._watcher = None
+        self._engine_queue = queue.Queue()
+        self._engine_refreshing = False
+        self._meta_tick = 0
+        self._detail_window = None
+        self._selected_monitor_key = None
+
+        engine_cfg = dg_config.load_engine_config()
+
+        # The engine can be switched off entirely in settings; the
+        # panel still renders whatever the last detection produced.
+        if engine_cfg.get("enabled", True) and engine_cfg.get(
+            "watcher_enabled",
+            True
+        ):
+
+            try:
+
+                self._watcher = (
+                    dg_watcher.DisplayWatcher(
+                        interval=float(
+                            engine_cfg.get(
+                                "watcher_interval",
+                                2.5
+                            )
+                        ),
+                        settle_seconds=float(
+                            engine_cfg.get(
+                                "debounce_seconds",
+                                0.8
+                            )
+                        ),
+                        persist_snapshots=bool(
+                            engine_cfg.get(
+                                "persist_snapshots",
+                                True
+                            )
+                        ),
+                        on_change=lambda topo: self._engine_queue.put(
+                            ("topology", topo)
+                        )
+                    )
+                )
+
+                self._watcher.start()
+
+            except Exception as error:
+
+                self.write_log(
+                    f"Display engine watcher failed: {error}"
+                )
+
+        # Populate the monitor overview immediately (off the UI thread)
+        # and keep polling the engine queue for watcher/manual results.
+        self.refresh_engine()
+        self.after(400, self._poll_engine_queue)
+
+
+    # ========================================================
+    # DISPLAY ENGINE (read-only)
+    # ========================================================
+
+    def _poll_engine_queue(self):
+
+        # Runs on the Tk thread — drains engine results produced by
+        # background threads (watcher / manual refresh). Tk is not
+        # thread-safe, so worker threads only put() onto the queue.
+
+        if not self.running:
+            return
+
+        try:
+
+            while True:
+
+                kind, payload = self._engine_queue.get_nowait()
+
+                if kind == "topology":
+
+                    self._apply_engine_topology(payload)
+
+                elif kind == "error":
+
+                    self._engine_detect_failed(payload)
+
+                elif kind == "refresh_done":
+
+                    self._engine_refreshing = False
+
+        except queue.Empty:
+
+            pass
+
+        except Exception:
+
+            pass
+
+        # Recovery/watcher meta refreshes ~every 5 s (12 × 400 ms) —
+        # reading recovery.json every poll would be wasteful I/O.
+
+        self._meta_tick += 1
+
+        if self._meta_tick >= 12:
+
+            self._meta_tick = 0
+            self._render_engine_meta()
+
+        self.after(400, self._poll_engine_queue)
+
+
+    def _apply_engine_topology(self, topology):
+
+        if not self.running:
+            return
+
+        self._engine_topology = topology
+
+        self._engine_last_change = (
+            topology.detected_at
+        )
+
+        self._render_engine()
+
+
+    def refresh_engine(self):
+
+        # Manual refresh — detection runs off the UI thread. A second
+        # click while a detection is in flight is ignored so the
+        # "Vernieuwen" button can never stack duplicate workers.
+
+        if self._engine_refreshing:
+            return
+
+        self._engine_refreshing = True
+
+        self.engine_status.configure(
+            text="Detecting..."
+        )
+
+        def worker():
+
+            try:
+
+                topology = (
+                    dg_detector.detect()
+                )
+
+                self._engine_queue.put(
+                    ("topology", topology)
+                )
+
+            except Exception as error:
+
+                self._engine_queue.put(
+                    ("error", str(error))
+                )
+
+            finally:
+
+                self._engine_queue.put(
+                    ("refresh_done", None)
+                )
+
+        import threading
+
+        threading.Thread(
+            target=worker,
+            daemon=True,
+            name="display-guard-manual-detect"
+        ).start()
+
+
+    def _engine_detect_failed(self, error):
+
+        self.engine_status.configure(
+            text=f"Detectiefout: {error}",
+            text_color="#E08A8A"
+        )
+
+        self.write_log(
+            f"Display engine detection failed: {error}"
+        )
+
+
+    _CLASS_LABELS = {
+        DeviceClass.INTERNAL: "Intern",
+        DeviceClass.EXTERNAL: "Extern",
+        DeviceClass.PROJECTOR: "Projector?",
+        DeviceClass.INTERACTIVE_DISPLAY: "Interactief bord?",
+        DeviceClass.UNKNOWN: "Onbekend",
+    }
+
+    _CONF_LABELS = {
+        DetectionConfidence.HIGH: "hoog",
+        DetectionConfidence.MEDIUM: "gemiddeld",
+        DetectionConfidence.LOW: "laag",
+        DetectionConfidence.UNKNOWN: "onbekend",
+    }
+
+    def _render_engine(self):
+
+        topology = self._engine_topology
+
+        # Clear previous monitor rows.
+
+        for child in self.engine_list.winfo_children():
+
+            child.destroy()
+
+        if topology is None:
+
+            ctk.CTkLabel(
+                self.engine_list,
+                text="Detectie wordt uitgevoerd...",
+                font=font("small"),
+                text_color=MUTED
+            ).pack(anchor="w", padx=8, pady=4)
+
+            return
+
+        # ----------------------------------------------------
+        # STATUS LINE
+        # ----------------------------------------------------
+
+        primary = topology.primary
+
+        primary_name = (
+            primary.name if primary else "geen"
+        )
+
+        status_text = (
+            f"{topology.count} scherm"
+            f"{'en' if topology.count != 1 else ''}"
+            f" · primair: {primary_name}"
+            f" · {topology.topology_kind.value}"
+        )
+
+        stats = topology.stats or {}
+
+        gdi_count = stats.get(
+            "gdi_monitor_count",
+            topology.count
+        )
+
+        ccd_mapped = stats.get(
+            "ccd_mapped_count",
+            0
+        )
+
+        # Partial detection must be stated honestly: a monitor that
+        # GDI sees is never reported as "missing" just because CCD
+        # enrichment failed.
+        if topology.detection_source == "gdi" or (
+            gdi_count and ccd_mapped < gdi_count
+        ):
+
+            status_text += (
+                " · hardwaregegevens gedeeltelijk"
+            )
+
+        if topology.errors:
+
+            status_text += (
+                f" · {len(topology.errors)} detectiewaarschuwing(en)"
+            )
+
+        self.engine_status.configure(
+            text=status_text,
+            text_color=TEXT
+        )
+
+        self._render_engine_meta()
+
+        # ----------------------------------------------------
+        # MONITOR ROWS
+        # ----------------------------------------------------
+
+        for monitor in topology.monitors:
+
+            monitor_key = (
+                monitor.identity.hardware_key
+                or monitor.device_path
+                or monitor.name
+            )
+
+            row = ctk.CTkFrame(
+                self.engine_list,
+                fg_color=(
+                    PANEL_ACTIVE
+                    if monitor_key == self._selected_monitor_key
+                    else BG_DEEPEST
+                ),
+                corner_radius=10,
+                border_width=1,
+                border_color=BORDER
+            )
+
+            row.pack(
+                fill="x",
+                padx=4,
+                pady=3
+            )
+
+            # Rows are selectable — clicking opens the detail view.
+            self._bind_clickable(row, monitor_key)
+
+            badges = []
+
+            if monitor.is_primary:
+                badges.append("PRIMAIR")
+
+            badges.append(
+                self._CLASS_LABELS.get(
+                    monitor.classification,
+                    monitor.classification.value
+                )
+            )
+
+            badge_text = "  ".join(badges)
+
+            left_col = ctk.CTkFrame(
+                row,
+                fg_color="transparent"
+            )
+
+            left_col.pack(
+                side="left",
+                fill="x",
+                expand=True,
+                padx=12,
+                pady=8
+            )
+
+            ctk.CTkLabel(
+                left_col,
+                text=monitor.name,
+                font=font("small", "bold"),
+                text_color=TEXT,
+                anchor="w"
+            ).pack(anchor="w")
+
+            detail_parts = [
+                badge_text,
+                f"{monitor.width}×{monitor.height}",
+            ]
+
+            if monitor.mode.refresh_hz:
+
+                detail_parts.append(
+                    f"{monitor.mode.refresh_hz:.0f} Hz"
+                )
+
+            if monitor.dpi:
+
+                detail_parts.append(
+                    f"{monitor.dpi} DPI"
+                )
+
+            detail_parts.append(
+                f"ID: {self._CONF_LABELS.get(
+                    monitor.identity.confidence,
+                    monitor.identity.confidence.value
+                )}"
+            )
+
+            ctk.CTkLabel(
+                left_col,
+                text=" · ".join(detail_parts),
+                font=font("micro"),
+                text_color=MUTED,
+                anchor="w"
+            ).pack(anchor="w")
+
+            ctk.CTkLabel(
+                left_col,
+                text="Details bekijken →",
+                font=font("micro"),
+                text_color=FAINT,
+                anchor="w"
+            ).pack(anchor="w", pady=(1, 0))
+
+
+    # ========================================================
+    # ENGINE META: watcher + recovery status (Fase 1.2A)
+    # ========================================================
+
+    _AVAIL_LABELS = {
+        Availability.VALUE: "Beschikbaar",
+        Availability.NOT_AVAILABLE: "Niet beschikbaar",
+        Availability.NOT_SUPPORTED: "Niet ondersteund",
+        Availability.DETECTION_ERROR: "Detectiefout",
+    }
+
+    _RECOVERY_LABELS = {
+        "idle": "Herstel: inactief",
+        "armed": "Herstel: voorbereid (snapshot vastgelegd)",
+        "applying": "Herstel: bezig",
+        "verifying": "Herstel: verifiëren",
+        "committed": "Herstel: voltooid",
+        "failed": "Herstel: mislukt",
+        "restore_pending": "Herstel: herstel nodig na herstart",
+        "needs_manual": "Herstel: handmatig vereist",
+    }
+
+    def _render_engine_meta(self):
+        """Watcher + recovery + last-detection status line."""
+        meta = getattr(self, "engine_meta", None)
+        if meta is None or not self.winfo_exists():
+            return
+
+        parts = []
+
+        watcher = self._watcher
+        if watcher is not None and watcher.running:
+            age = time.monotonic() - watcher.last_detect_ok_at \
+                if watcher.last_detect_ok_at else None
+            age_txt = f"{age:.0f}s geleden" if age is not None else "net"
+            state = "fout" if watcher.failing else "actief"
+            parts.append(f"Watcher: {state} ({age_txt})")
+        elif watcher is not None:
+            parts.append("Watcher: gestopt")
+        else:
+            parts.append("Watcher: uit")
+
+        try:
+            desc = dg_recovery.describe()
+            rec = self._RECOVERY_LABELS.get(
+                desc.get("state", "idle"),
+                f"Herstel: {desc.get('state', '?')}"
+            )
+            if desc.get("snapshot_usable"):
+                rec += " · snapshot bruikbaar"
+            if desc.get("needs_attention"):
+                rec += " · LET OP"
+            parts.append(rec)
+        except Exception:
+            parts.append("Herstel: onbekend")
+
+        latest = dg_snapshot.latest_summary()
+        if latest and latest.get("created_at"):
+            parts.append(
+                f"Laatste snapshot: {latest['created_at']}")
+
+        meta.configure(text="  ·  ".join(parts), text_color=MUTED)
+
+    def _bind_clickable(self, widget, monitor_key):
+        """Make a monitor row + children open the detail view."""
+        def _open(_event=None):
+            self._selected_monitor_key = monitor_key
+            self._open_monitor_detail(monitor_key)
+        widget.bind("<Button-1>", _open)
+        for child in widget.winfo_children():
+            child.bind("<Button-1>", _open)
+
+    def _find_monitor(self, monitor_key):
+        topo = self._engine_topology
+        if topo is None:
+            return None
+        for m in topo.monitors:
+            key = (m.identity.hardware_key or m.device_path
+                   or m.name)
+            if key == monitor_key:
+                return m
+        return None
+
+    # ========================================================
+    # MONITOR DETAIL VIEW (Fase 1.2A.1)
+    # ========================================================
+
+    def _open_monitor_detail(self, monitor_key):
+        monitor = self._find_monitor(monitor_key)
+        if monitor is None:
+            return
+
+        # Reuse a single detail window; refresh its content instead of
+        # stacking windows when the user clicks different monitors.
+        win = self._detail_window
+        if win is not None and win.winfo_exists():
+            for child in win.winfo_children():
+                child.destroy()
+        else:
+            win = ctk.CTkToplevel(self)
+            win.title(f"Monitor — {monitor.name}")
+            win.geometry("430x560")
+            win.minsize(400, 480)
+            win.configure(fg_color=BG)
+            win.transient(self)
+            self._detail_window = win
+
+        body = ctk.CTkScrollableFrame(
+            win, fg_color="transparent")
+        body.pack(fill="both", expand=True, padx=14, pady=14)
+
+        ctk.CTkLabel(
+            body, text=monitor.name,
+            font=font("title", "bold"), text_color=TEXT,
+            anchor="w").pack(anchor="w", pady=(0, 2))
+
+        badges = []
+        if monitor.is_primary:
+            badges.append("PRIMAIR")
+        badges.append(self._CLASS_LABELS.get(
+            monitor.classification, monitor.classification.value))
+        badges.append(f"ID-vertrouwen: {self._CONF_LABELS.get(
+            monitor.identity.confidence,
+            monitor.identity.confidence.value)}")
+        ctk.CTkLabel(
+            body, text="  ·  ".join(badges),
+            font=font("small"), text_color=MUTED,
+            anchor="w").pack(anchor="w", pady=(0, 10))
+
+        ident = monitor.identity
+        avail = monitor.availability or {}
+
+        def _status(field_key, value_present):
+            raw = avail.get(field_key)
+            if raw:
+                try:
+                    return self._AVAIL_LABELS.get(
+                        Availability(raw), str(raw))
+                except ValueError:
+                    return str(raw)
+            return ("Beschikbaar" if value_present
+                    else "Niet beschikbaar")
+
+        def _section(title):
+            ctk.CTkLabel(
+                body, text=title,
+                font=font("micro", "bold", mono=True),
+                text_color=MUTED, anchor="w",
+            ).pack(anchor="w", pady=(12, 2))
+
+        def _row(label, value, status):
+            frame = ctk.CTkFrame(body, fg_color="transparent")
+            frame.pack(fill="x", pady=1)
+            ctk.CTkLabel(
+                frame, text=label, font=font("small"),
+                text_color=MUTED, anchor="w",
+                width=150, wraplength=150, justify="left",
+            ).pack(side="left")
+            ctk.CTkLabel(
+                frame, text=value or "—", font=font("small"),
+                text_color=TEXT, anchor="w",
+            ).pack(side="left", fill="x", expand=True)
+            ctk.CTkLabel(
+                frame, text=status, font=font("micro"),
+                text_color=FAINT, anchor="e",
+            ).pack(side="right")
+
+        # --- Algemeen -------------------------------------------------
+        _section("ALGEMEEN")
+        _row("Monitornaam", monitor.name, "Beschikbaar")
+        _row("Weergavenaam", ident.monitor_name,
+             _status("monitor_name", bool(ident.monitor_name)))
+        _row("Apparaat", monitor.device_path,
+             _status("device_path", bool(monitor.device_path)))
+        _row("Primaire monitor",
+             "Ja" if monitor.is_primary else "Nee", "Beschikbaar")
+        _row("Classificatie",
+             self._CLASS_LABELS.get(monitor.classification,
+                                    monitor.classification.value),
+             "Beschikbaar")
+        _row("Classificatie-vertrouwen",
+             self._CONF_LABELS.get(
+                 monitor.classification_confidence,
+                 monitor.classification_confidence.value),
+             "Beschikbaar")
+
+        # --- Geometrie ------------------------------------------------
+        _section("GEOMETRIE")
+        _row("Positie", f"({monitor.left}, {monitor.top})",
+             "Beschikbaar")
+        _row("Afmetingen", f"{monitor.width} × {monitor.height}",
+             "Beschikbaar")
+        _row("Work area",
+             (f"({monitor.work_left}, {monitor.work_top}) "
+              f"{monitor.work_width} × {monitor.work_height}"
+              if monitor.work_width and monitor.work_height
+              else None),
+             _status("work_area",
+                     bool(monitor.work_width and monitor.work_height)))
+        _row("Oriëntatie", monitor.orientation, "Beschikbaar")
+
+        # --- Hardware -------------------------------------------------
+        _section("HARDWARE")
+        _row("Fabrikant", ident.edid_manufacturer,
+             _status("edid_manufacturer",
+                     bool(ident.edid_manufacturer)))
+        _row("Productcode", ident.edid_product_code,
+             _status("edid_product_code",
+                     bool(ident.edid_product_code)))
+        _row("Serienummer",
+             str(ident.edid_serial) if ident.edid_serial else None,
+             _status("edid_serial", bool(ident.edid_serial)))
+        _row("Hardware-key", ident.hardware_key,
+             _status("hardware_key", bool(ident.hardware_key)))
+        _row("Output technology", ident.output_technology,
+             _status("output_technology",
+                     bool(ident.output_technology)))
+        _row("Identiteit-vertrouwen",
+             self._CONF_LABELS.get(ident.confidence,
+                                   ident.confidence.value),
+             "Beschikbaar")
+
+        # --- Technisch ------------------------------------------------
+        _section("TECHNISCH")
+        mode = monitor.mode
+        _row("Resolutie",
+             (f"{mode.width} × {mode.height}"
+              if mode.width and mode.height else None),
+             _status("resolution",
+                     bool(mode.width and mode.height)))
+        _row("Verversingssnelheid",
+             f"{mode.refresh_hz:.2f} Hz"
+             if mode.refresh_hz else None,
+             _status("refresh_hz", bool(mode.refresh_hz)))
+        _row("DPI", str(monitor.dpi) if monitor.dpi else None,
+             _status("dpi", bool(monitor.dpi)))
+        _row("Rotatie", str(monitor.rotation)
+             if monitor.rotation is not None else None,
+             _status("rotation", monitor.rotation is not None))
+        _row("Scaling", str(monitor.scaling)
+             if monitor.scaling is not None else None,
+             _status("scaling", monitor.scaling is not None))
+        _row("Source-id",
+             str(ident.source_id) if ident.source_id is not None
+             else None,
+             _status("source_id", ident.source_id is not None))
+        _row("Target-id",
+             str(ident.target_id) if ident.target_id is not None
+             else None,
+             _status("target_id", ident.target_id is not None))
+
+        topo = self._engine_topology
+        if topo is not None:
+            _section("DETECTIE")
+            _row("Detectiebron", topo.detection_source, "Beschikbaar")
+            _row("Topologie", topo.topology_kind.value, "Beschikbaar")
+            stats = topo.stats or {}
+            _row("GDI-monitoren",
+                 str(stats.get("gdi_monitor_count", topo.count)),
+                 "Beschikbaar")
+            _row("CCD-paden",
+                 str(stats.get("ccd_path_count", "?")),
+                 "Beschikbaar")
+            _row("CCD-gemappt",
+                 str(stats.get("ccd_mapped_count", "?")),
+                 "Beschikbaar")
+            _row("Detectietijd", topo.detected_at or "—",
+                 "Beschikbaar")
+            if topo.errors:
+                _row("Waarschuwingen", f"{len(topo.errors)}", "Let op")
+
+        ctk.CTkButton(
+            body, text="Sluiten", width=100, height=30,
+            fg_color=PANEL_ACTIVE, hover_color="#28536F",
+            font=font("small", "bold"),
+            command=lambda: win.destroy(),
+        ).pack(anchor="e", pady=(14, 4))
+
+    # ========================================================
+    # ENGINE SETTINGS (Fase 1.2A.4)
+    # ========================================================
+
+    def _save_engine_settings(self):
+        """Persist + apply engine settings from the control panel."""
+        try:
+            cfg = dg_config.sanitize_engine_config({
+                "enabled": bool(self.engine_switch.get()),
+                "watcher_enabled": bool(self.engine_watcher_switch.get()),
+                "watcher_interval": self.engine_interval_var.get(),
+                "debounce_seconds": self.engine_debounce_var.get(),
+                "snapshot_history_limit":
+                    self.engine_history_var.get(),
+            })
+        except Exception as error:
+            self.write_log(f"Engine-instellingen ongeldig: {error}")
+            return
+
+        if not dg_config.save_engine_config(cfg):
+            self.write_log("Kon engine-instellingen niet opslaan.")
+            return
+
+        self._apply_engine_settings(cfg)
+        self.write_log("Engine-instellingen opgeslagen.")
+
+    def _apply_engine_settings(self, cfg):
+        """Apply engine config to the live watcher — no duplicates."""
+        enabled = bool(cfg.get("enabled", True))
+        want_watcher = enabled and bool(
+            cfg.get("watcher_enabled", True))
+
+        if want_watcher and self._watcher is None:
+            try:
+                self._watcher = dg_watcher.DisplayWatcher(
+                    interval=float(cfg.get("watcher_interval", 2.5)),
+                    settle_seconds=float(
+                        cfg.get("debounce_seconds", 0.8)),
+                    persist_snapshots=bool(
+                        cfg.get("persist_snapshots", True)),
+                    on_change=lambda topo: self._engine_queue.put(
+                        ("topology", topo)))
+                self._watcher.start()
+            except Exception as error:
+                self.write_log(
+                    f"Display engine watcher failed: {error}")
+        elif want_watcher and self._watcher is not None:
+            self._watcher.reconfigure(
+                interval=cfg.get("watcher_interval"),
+                settle_seconds=cfg.get("debounce_seconds"),
+                persist_snapshots=cfg.get("persist_snapshots"))
+            if not self._watcher.running:
+                self._watcher.start()
+        elif not want_watcher and self._watcher is not None:
+            try:
+                self._watcher.stop()
+            except Exception:
+                pass
+
+        self._render_engine_meta()
 
     # ========================================================
     # UI
@@ -511,26 +1263,39 @@ class DisplayGuard(ctk.CTkToplevel):
 
     def build_ui(self):
 
-        self.grid_columnconfigure(
+        # The window chrome (border strips + titlebar) is pack-managed
+        # inside the toplevel by window_manager, so content must not
+        # grid directly on ``self`` — Tk forbids mixing pack and grid
+        # slaves under one master. Route the layout through a body
+        # frame instead.
+        body = ctk.CTkFrame(
+            self,
+            fg_color="transparent"
+        )
+
+        body.pack(
+            fill="both",
+            expand=True
+        )
+
+        body.grid_columnconfigure(
             0,
             weight=1
         )
 
-        self.grid_rowconfigure(
-            3,
+        body.grid_rowconfigure(
+            4,
             weight=1
         )
 
         title = ctk.CTkLabel(
 
-            self,
+            body,
 
-            text="MARWANAOS DISPLAY GUARD",
+            text="🛡  Display Guard",
 
-            font=ctk.CTkFont(
-                size=28,
-                weight="bold"
-            )
+            font=font("display", "bold"),
+            text_color=TEXT
         )
 
         title.grid(
@@ -544,15 +1309,13 @@ class DisplayGuard(ctk.CTkToplevel):
 
         subtitle = ctk.CTkLabel(
 
-            self,
+            body,
 
-            text="Automatic presentation & privacy protection",
+            text="Automatische presentatie- en privacybescherming",
 
-            font=ctk.CTkFont(
-                size=14
-            ),
+            font=font("body"),
 
-            text_color="#5E7386"
+            text_color=MUTED
         )
 
         subtitle.grid(
@@ -569,9 +1332,11 @@ class DisplayGuard(ctk.CTkToplevel):
         # ----------------------------------------------------
 
         self.status = ctk.CTkFrame(
-            self,
+            body,
             corner_radius=16,
-            fg_color="#111B28"
+            fg_color=PANEL,
+            border_width=1,
+            border_color=BORDER
         )
 
         self.status.grid(
@@ -594,10 +1359,8 @@ class DisplayGuard(ctk.CTkToplevel):
 
             text="DISPLAY STATUS",
 
-            font=ctk.CTkFont(
-                size=13,
-                weight="bold"
-            )
+            font=font("micro", "bold", mono=True),
+            text_color=MUTED
 
         ).grid(
             row=0,
@@ -637,18 +1400,104 @@ class DisplayGuard(ctk.CTkToplevel):
 
 
         # ----------------------------------------------------
+        # MONITOR OVERVIEW (read-only display engine, Fase 1.1)
+        # ----------------------------------------------------
+
+        self.engine_panel = ctk.CTkFrame(
+            body,
+            corner_radius=16,
+            fg_color=PANEL,
+            border_width=1,
+            border_color=BORDER
+        )
+
+        self.engine_panel.grid(
+            row=3,
+            column=0,
+            padx=25,
+            pady=5,
+            sticky="ew"
+        )
+
+        engine_head = ctk.CTkFrame(
+            self.engine_panel,
+            fg_color="transparent"
+        )
+
+        engine_head.pack(
+            fill="x",
+            padx=16,
+            pady=(12, 4)
+        )
+
+        ctk.CTkLabel(
+            engine_head,
+            text="SCHERMEN",
+            font=font("micro", "bold", mono=True),
+            text_color=MUTED
+        ).pack(side="left")
+
+        self.engine_status = ctk.CTkLabel(
+            engine_head,
+            text="Detecting...",
+            font=font("small"),
+            text_color=MUTED
+        )
+
+        self.engine_status.pack(side="left", padx=14)
+
+        ctk.CTkButton(
+            engine_head,
+            text="Vernieuwen",
+            width=90,
+            height=26,
+            fg_color=PANEL_ACTIVE,
+            hover_color="#28536F",
+            font=font("micro", "bold"),
+            command=self.refresh_engine
+        ).pack(side="right")
+
+        self.engine_meta = ctk.CTkLabel(
+            self.engine_panel,
+            text="",
+            font=font("micro"),
+            text_color=MUTED,
+            anchor="w"
+        )
+
+        self.engine_meta.pack(
+            fill="x",
+            padx=16,
+            pady=(0, 4)
+        )
+
+        self.engine_list = ctk.CTkFrame(
+            self.engine_panel,
+            fg_color="transparent"
+        )
+
+        self.engine_list.pack(
+            fill="x",
+            padx=10,
+            pady=(0, 12)
+        )
+
+        # ----------------------------------------------------
         # CONTROL PANEL
         # ----------------------------------------------------
 
         panel = ctk.CTkScrollableFrame(
 
-            self,
+            body,
 
-            label_text="CONTROL PANEL"
+            fg_color="transparent",
+            label_text="CONTROL PANEL",
+            label_font=font("micro", "bold", mono=True),
+            label_text_color=MUTED
         )
 
         panel.grid(
-            row=3,
+            row=4,
             column=0,
             padx=25,
             pady=20,
@@ -663,6 +1512,7 @@ class DisplayGuard(ctk.CTkToplevel):
             panel,
 
             text="Sleep Protection when external display is connected",
+            font=font("small"),
 
             command=self.save_from_ui
         )
@@ -684,6 +1534,7 @@ class DisplayGuard(ctk.CTkToplevel):
             panel,
 
             text="Privacy Guard for selected applications",
+            font=font("small"),
 
             command=self.save_from_ui
         )
@@ -705,6 +1556,7 @@ class DisplayGuard(ctk.CTkToplevel):
             panel,
 
             text="Automatically switch Windows to 'Extend' mode",
+            font=font("small"),
 
             command=self.save_from_ui
         )
@@ -717,6 +1569,122 @@ class DisplayGuard(ctk.CTkToplevel):
 
         if self.cfg["auto_extend"]:
             self.extend_switch.select()
+
+
+        # ----------------------------------------------------
+        # DISPLAY ENGINE (read-only, Fase 1.2A.4)
+        # ----------------------------------------------------
+
+        ctk.CTkLabel(
+
+            panel,
+
+            text="Display Engine (alleen detectie, read-only):",
+
+            font=font("small", "bold"),
+
+            text_color=TEXT,
+
+            anchor="w"
+
+        ).pack(
+            anchor="w",
+            padx=15,
+            pady=(18, 4)
+        )
+
+        engine_cfg = dg_config.load_engine_config()
+
+        self.engine_switch = ctk.CTkSwitch(
+
+            panel,
+
+            text="Display Engine inschakelen",
+            font=font("small"),
+
+            command=self.save_from_ui
+        )
+
+        self.engine_switch.pack(
+            anchor="w",
+            padx=15,
+            pady=6
+        )
+
+        if engine_cfg.get("enabled", True):
+            self.engine_switch.select()
+
+
+        self.engine_watcher_switch = ctk.CTkSwitch(
+
+            panel,
+
+            text="Automatische detectie (achtergrondmonitor)",
+            font=font("small"),
+
+            command=self.save_from_ui
+        )
+
+        self.engine_watcher_switch.pack(
+            anchor="w",
+            padx=15,
+            pady=6
+        )
+
+        if engine_cfg.get("watcher_enabled", True):
+            self.engine_watcher_switch.select()
+
+
+        engine_grid = ctk.CTkFrame(
+            panel,
+            fg_color="transparent"
+        )
+
+        engine_grid.pack(
+            fill="x",
+            padx=15,
+            pady=(4, 8)
+        )
+
+        def _engine_entry(label, key, row):
+
+            ctk.CTkLabel(
+                engine_grid,
+                text=label,
+                font=font("micro"),
+                text_color=MUTED,
+                anchor="w"
+            ).grid(row=row, column=0, sticky="w", pady=2)
+
+            var = ctk.StringVar(
+                value=str(engine_cfg.get(key, ""))
+            )
+
+            entry = ctk.CTkEntry(
+                engine_grid,
+                textvariable=var,
+                width=90,
+                height=26,
+                font=font("micro", mono=True),
+                fg_color=BG_DEEPEST,
+                border_color=BORDER
+            )
+
+            entry.grid(row=row, column=1, sticky="w", padx=(10, 0), pady=2)
+
+            return var
+
+        self.engine_interval_var = _engine_entry(
+            "Detectie-interval (s)", "watcher_interval", 0
+        )
+
+        self.engine_debounce_var = _engine_entry(
+            "Detectie-vertraging (s)", "debounce_seconds", 1
+        )
+
+        self.engine_history_var = _engine_entry(
+            "Snapshotgeschiedenis", "snapshot_history_limit", 2
+        )
 
 
         # APPS
@@ -741,7 +1709,11 @@ class DisplayGuard(ctk.CTkToplevel):
 
         self.apps_box = ctk.CTkTextbox(
             panel,
-            height=130
+            height=130,
+            font=font("small", mono=True),
+            fg_color=BG_DEEPEST,
+            border_width=1,
+            border_color=BORDER
         )
 
         self.apps_box.pack(
@@ -756,6 +1728,8 @@ class DisplayGuard(ctk.CTkToplevel):
                 self.cfg["blocked_apps"]
             )
         )
+        from core import text_limits
+        text_limits.guard_paste(self.apps_box, "long_document")
 
 
         # SAVE
@@ -768,7 +1742,10 @@ class DisplayGuard(ctk.CTkToplevel):
 
             command=self.save_from_ui,
 
-            height=40
+            height=40,
+            fg_color=PANEL_ACTIVE,
+            hover_color="#28536F",
+            font=font("small", "bold")
         )
 
         save_button.pack(
@@ -783,11 +1760,14 @@ class DisplayGuard(ctk.CTkToplevel):
 
         debug_button = ctk.CTkButton(
             panel,
-            text="🔍 SCAN DISPLAYS",
+            text="🔍  SCAN DISPLAYS",
             command=self.debug_displays,
             height=40,
-            fg_color="#111B28",
-            hover_color="#182636"
+            fg_color=PANEL,
+            hover_color=PANEL_HOVER,
+            border_width=1,
+            border_color=BORDER,
+            font=font("small", "bold")
         )
 
         debug_button.pack(
@@ -800,15 +1780,19 @@ class DisplayGuard(ctk.CTkToplevel):
 
         self.log = ctk.CTkTextbox(
 
-            self,
+            body,
 
             height=95,
 
-            state="disabled"
+            state="disabled",
+            font=font("small", mono=True),
+            fg_color=BG_DEEPEST,
+            border_width=1,
+            border_color=BORDER
         )
 
         self.log.grid(
-            row=4,
+            row=5,
             column=0,
             padx=25,
             pady=(0, 20),
@@ -895,6 +1879,8 @@ class DisplayGuard(ctk.CTkToplevel):
             self.cfg
         )
 
+        self._save_engine_settings()
+
         self.write_log(
             "Settings saved."
         )
@@ -960,6 +1946,51 @@ class DisplayGuard(ctk.CTkToplevel):
                 f"{name} | "
                 f"{width}x{height} | "
                 f"{device_id}"
+            )
+
+        # ============================================
+        # DISPLAY ENGINE DIAGNOSTICS (read-only)
+        # ============================================
+
+        try:
+
+            engine_topo = dg_detector.detect()
+
+            stats = engine_topo.stats or {}
+
+            self.write_log(
+                "ENGINE: bron="
+                f"{engine_topo.detection_source} · "
+                f"topologie={engine_topo.topology_kind.value} · "
+                f"GDI={stats.get('gdi_monitor_count', '?')} · "
+                f"CCD-paden={stats.get('ccd_path_count', '?')} · "
+                f"CCD-targets={stats.get('ccd_target_count', '?')} · "
+                f"Gemapt={stats.get('ccd_mapped_count', '?')}"
+            )
+
+            for monitor in engine_topo.monitors:
+
+                self.write_log(
+                    f"  {monitor.name}: "
+                    f"{'PRIMAIR' if monitor.is_primary else 'secundair'} · "
+                    f"{monitor.classification.value} "
+                    f"({self._CONF_LABELS.get(monitor.classification_confidence, '?')}) · "
+                    f"ID={self._CONF_LABELS.get(monitor.identity.confidence, '?')} · "
+                    f"{monitor.width}x{monitor.height} · "
+                    f"{monitor.dpi or '?'} DPI · "
+                    f"{monitor.mode.refresh_hz or '?'} Hz"
+                )
+
+            for error in engine_topo.errors:
+
+                self.write_log(
+                    f"  ENGINE-waarschuwing: {error}"
+                )
+
+        except Exception as error:
+
+            self.write_log(
+                f"ENGINE-detectie mislukt: {error}"
             )
 
         # ============================================
@@ -1134,6 +2165,11 @@ class DisplayGuard(ctk.CTkToplevel):
 
                 self.last_count = count
 
+                # Primary monitor handle is session-scoped: refresh it
+                # after every topology change so privacy_scan always
+                # compares against the *current* primary display.
+                self.primary = primary_monitor()
+
                 # Geef Windows even tijd om het display
                 # volledig te initialiseren.
 
@@ -1206,7 +2242,7 @@ class DisplayGuard(ctk.CTkToplevel):
 
                 text="🔒 PRESENTATION MODE",
 
-                text_color="#4CC38A"
+                text_color=SUCCESS
             )
 
         else:
@@ -1220,7 +2256,7 @@ class DisplayGuard(ctk.CTkToplevel):
 
                 text="NORMAL WINDOWS MODE",
 
-                text_color="#5E7386"
+                text_color=FAINT
             )
 
 
@@ -1231,6 +2267,28 @@ class DisplayGuard(ctk.CTkToplevel):
     def on_close(self):
 
         self.running = False
+
+        if self._detail_window is not None:
+
+            try:
+
+                if self._detail_window.winfo_exists():
+
+                    self._detail_window.destroy()
+
+            except Exception:
+
+                pass
+
+        if self._watcher is not None:
+
+            try:
+
+                self._watcher.stop()
+
+            except Exception:
+
+                pass
 
         set_sleep_protection(False)
 

@@ -101,11 +101,21 @@ def sync_cycle() -> int:
     return added
 
 
-def push_local_broadcasts() -> tuple[bool, str]:
+def _commit_message(items: list[dict[str, Any]], action: str) -> str:
+    """Build the feed commit message. ``action`` is whitelisted so callers
+    cannot inject arbitrary text into git history."""
+    verb = "retract" if action == "retract" else "publish"
+    latest = items[0] if items else {}
+    title = str(latest.get("title", "broadcast"))[:60]
+    return f"chore(broadcast): {verb} '{title}'"
+
+
+def push_local_broadcasts(action: str = "publish") -> tuple[bool, str]:
     """Commit the local broadcast store to the repo and push to origin.
 
     Only touches ``broadcasts.json`` — never sweeps unrelated working-tree
-    changes into the commit. Returns ``(ok, message)``.
+    changes into the commit. ``action`` ("publish" or "retract") only
+    affects the commit message wording. Returns ``(ok, message)``.
     """
     items = _read_store()
     if not items:
@@ -135,9 +145,7 @@ def push_local_broadcasts() -> tuple[bool, str]:
     if ok:  # no staged changes
         return True, "Feed unchanged — already up to date."
 
-    latest = items[0] if items else {}
-    title = str(latest.get("title", "broadcast"))[:60]
-    ok, out = git("commit", "-m", f"chore(broadcast): publish '{title}'")
+    ok, out = git("commit", "-m", _commit_message(items, action))
     if not ok:
         return False, f"git commit failed: {out}"
 

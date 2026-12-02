@@ -2,10 +2,19 @@ import customtkinter as ctk
 import winsound
 
 from core.window_manager import register_window
-from ui.design import (
-    ACCENT, ACCENT_SOFT, BG, BORDER, DANGER, MUTED, PANEL, PANEL_ACTIVE,
-    PANEL_HOVER, TEXT, font, primary, style_entry,
-)
+from ui.design import (ACCENT,
+    BG,
+    BG_DEEPEST,
+    BORDER,
+    DANGER,
+    MUTED,
+    PANEL,
+    PANEL_ACTIVE,
+    PANEL_HOVER,
+    TEXT,
+    font,
+    primary,
+    style_entry)
 
 PRESETS = (5, 10, 15, 20, 30)
 
@@ -14,6 +23,7 @@ def open_classroom_timer(app):
     window = ctk.CTkToplevel(app)
     window.title("MarwanaOS // TIJDENS")
     window.geometry("620x520")
+    window.minsize(480, 460)
     window.configure(fg_color=BG)
     register_window(window, "TIJDENS")
     state = {"seconds": 300, "running": False, "stopwatch": False, "job": None,
@@ -28,7 +38,7 @@ def open_classroom_timer(app):
                            text_color=ACCENT)
     display.pack(pady=(14, 6))
     progress = ctk.CTkProgressBar(window, width=420, height=8, corner_radius=4,
-                                  progress_color=ACCENT, fg_color="#16222F")
+                                  progress_color=ACCENT, fg_color=PANEL_HOVER)
     progress.pack(pady=(0, 12))
     progress.set(1.0)
 
@@ -38,6 +48,8 @@ def open_classroom_timer(app):
     style_entry(duration, font=font("small"))
     duration.insert(0, "5")
     duration.pack(pady=4)
+    from core import text_limits
+    text_limits.guard_paste(duration, "title")
 
     def paint():
         display.configure(text=f"{state['seconds']//60:02d}:{state['seconds']%60:02d}")
@@ -138,7 +150,7 @@ def open_classroom_timer(app):
     def present():
         screen = ctk.CTkToplevel(window)
         screen.attributes("-fullscreen", True)
-        screen.configure(fg_color="#050A12")
+        screen.configure(fg_color=BG_DEEPEST)
         from ui.motion import fade_in
         fade_in(screen, steps=8)
         label = ctk.CTkLabel(screen, text=display.cget("text"),

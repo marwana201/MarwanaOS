@@ -1,14 +1,15 @@
 import customtkinter as ctk
 
 from core.window_manager import set_taskbar
+from ui.design import BG_ALT
 
 
 def create_taskbar(parent):
 
     taskbar = ctk.CTkFrame(
         parent,
-        height=60,
-        fg_color="#0B0B0B",
+        height=58,
+        fg_color=BG_ALT,
         corner_radius=0
     )
 

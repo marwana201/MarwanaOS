@@ -12,7 +12,9 @@ import core.ai_runtime as runtime
 def main():
     assert lab.resolve_model_mode("Potato Mode", [{"name": "qwen2.5-coder:0.5b"}])["available"]
     assert not lab.resolve_model_mode("Ultra Mode", [{"name": "qwen2.5-coder:0.5b"}])["available"]
-    assert [item["name"] for item in lab.available_model_modes([])] == ["Potato Mode", "Balanced Mode", "Balanced+ Mode", "Ultra Mode"]
+    assert [item["name"] for item in lab.available_model_modes([])] == [
+        "Potato Mode", "Balanced Mode", "Balanced+ Mode", "Ultra Mode",
+        "Vision (snel)", "Vision (kwaliteit)"]
     with tempfile.TemporaryDirectory() as temporary:
         original_dir, original_file, original_legacy = chat.AI_LAB_DIR, chat.SESSIONS_FILE, chat.CHAT_FILE
         try:

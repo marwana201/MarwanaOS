@@ -11,7 +11,7 @@ import queue
 import customtkinter as ctk
 
 from core.window_manager import register_window
-from ui.design import ACCENT, BG, BORDER, MUTED, TEXT, font
+from ui.design import ACCENT, BG, BG_DEEPEST, BORDER, DANGER, PANEL_HOVER, TEXT, font
 
 PROMPT = "marwana@os:~$"
 MAX_OUTPUT = 200_000
@@ -25,26 +25,39 @@ def open_terminal(app):
     window.configure(fg_color=BG)
     register_window(window, "TERMINAL")
 
+    out_wrap = ctk.CTkFrame(window, fg_color="transparent")
+    out_wrap.pack(fill="both", expand=True, padx=14, pady=(14, 6))
+
     output = ctk.CTkTextbox(
-        window,
+        out_wrap,
         font=font("body", mono=True),
-        fg_color="#05080C",
-        text_color="#C9D6E2",
+        fg_color=BG_DEEPEST,
+        text_color=TEXT,
         state="disabled",
         corner_radius=12,
         border_width=1,
         border_color=BORDER,
     )
-    output.pack(fill="both", expand=True, padx=14, pady=(14, 6))
+    output.pack(side="left", fill="both", expand=True)
+
+    scrollbar = ctk.CTkScrollbar(
+        out_wrap, orientation="vertical",
+        command=output.yview, fg_color=BG_DEEPEST,
+        button_color=PANEL_HOVER, button_hover_color=BORDER,
+    )
+    scrollbar.pack(side="right", fill="y", padx=(6, 0))
+    output.configure(yscrollcommand=scrollbar.set)
 
     input_row = ctk.CTkFrame(window, fg_color="transparent")
     input_row.pack(fill="x", padx=14, pady=(0, 14))
     ctk.CTkLabel(input_row, text=PROMPT, font=font("body", mono=True),
                  text_color=ACCENT).pack(side="left")
-    entry = ctk.CTkEntry(input_row, font=font("body", mono=True), fg_color="#0B1420",
+    entry = ctk.CTkEntry(input_row, font=font("body", mono=True), fg_color=BG_DEEPEST,
                          border_color=BORDER, text_color=TEXT, corner_radius=9,
                          border_width=1, height=38)
     entry.pack(side="left", fill="x", expand=True, padx=(8, 8))
+    from core import text_limits
+    text_limits.guard_paste(entry, "search")
 
     state = {"history": [], "hindex": -1, "busy": False}
     events = queue.Queue()
@@ -55,9 +68,9 @@ def open_terminal(app):
         output.see("end")
         output.configure(state="disabled")
 
-    output.tag_config("cmd", foreground="#EAF3F8")
-    output.tag_config("out", foreground="#C9D6E2")
-    output.tag_config("err", foreground="#FF9090")
+    output.tag_config("cmd", foreground=TEXT)
+    output.tag_config("out", foreground=TEXT)
+    output.tag_config("err", foreground=DANGER)
     output.tag_config("dim", foreground="#5A6B7A")
 
     def print_line(text, tag="out"):
@@ -106,6 +119,8 @@ def open_terminal(app):
         window.after(60, poll_events)
 
     def poll_events():
+        if not window.winfo_exists():
+            return
         try:
             while True:
                 kind, code, text = events.get_nowait()
@@ -119,31 +134,45 @@ def open_terminal(app):
                     entry.focus_set()
         except queue.Empty:
             pass
-        if state["busy"]:
+        except Exception:
+            pass
+        if state["busy"] and window.winfo_exists():
             window.after(60, poll_events)
 
     def on_enter(_event=None):
-        run_command(entry.get())
-        entry.delete(0, "end")
+        try:
+            run_command(entry.get())
+            # run_command may destroy the window ("exit") — the entry is
+            # gone by now, so only clear it while it still exists.
+            if entry.winfo_exists():
+                entry.delete(0, "end")
+        except Exception:
+            pass
         return "break"
 
     def on_history(event):
-        if event.keysym == "Up" and state["history"]:
-            if state["hindex"] == -1:
-                state["hindex"] = len(state["history"]) - 1
-            else:
-                state["hindex"] = max(0, state["hindex"] - 1)
-            entry.delete(0, "end")
-            entry.insert(0, state["history"][state["hindex"]])
+        if not entry.winfo_exists():
             return "break"
-        if event.keysym == "Down" and state["hindex"] != -1:
-            state["hindex"] += 1
-            entry.delete(0, "end")
-            if state["hindex"] < len(state["history"]):
+        try:
+            if event.keysym == "Up" and state["history"]:
+                if state["hindex"] == -1:
+                    state["hindex"] = len(state["history"]) - 1
+                else:
+                    state["hindex"] = max(0, state["hindex"] - 1)
+                entry.delete(0, "end")
                 entry.insert(0, state["history"][state["hindex"]])
-            else:
-                state["hindex"] = -1
-            return "break"
+                return "break"
+            if event.keysym == "Down" and state["hindex"] != -1:
+                state["hindex"] += 1
+                entry.delete(0, "end")
+                if state["hindex"] < len(state["history"]):
+                    entry.insert(0, state["history"][state["hindex"]])
+                else:
+                    state["hindex"] = -1
+                return "break"
+        except Exception:
+            pass
+        return None
 
     entry.bind("<Return>", on_enter)
     entry.bind("<Up>", on_history)

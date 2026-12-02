@@ -53,19 +53,62 @@ Workflow: `.github/workflows/release.yml`
 - Trigger: `workflow_dispatch` (manual) or push of a `v*` tag.
 - Runner: `windows-latest`, Python 3.13.
 - Steps: install `requirements.txt` → `compileall` → run every
-  `tools/test_*.py` → PyInstaller `MarwanaOS.spec` + `MarwanaOS-Updater.spec`
-  → assemble `release/MarwanaOS/` → portable ZIP → locate/install Inno Setup
-  → compile `installer/MarwanaOS.iss` → SHA-256 for every artifact → upload
-  all files as a workflow artifact (30-day retention).
+  `tools/test_*.py` → PyInstaller `MarwanaOS.spec` +
+  `MarwanaOS-Updater.spec` + `MarwanaOS-Whiteboard.spec` → merge the
+  companion exes into `dist\MarwanaOS\` → write exe-level
+  `SHA256SUMS.txt` → assemble `release/MarwanaOS/` → portable ZIP →
+  locate/install Inno Setup → compile `installer/MarwanaOS.iss` →
+  SHA-256 for every artifact → upload all files as a workflow artifact
+  (30-day retention).
 
 The workflow contains **no secrets** and cannot sign manifests.
 
 ### Option B: Local build
 
 ```powershell
-.\tools\build_release.ps1      # builds dist\MarwanaOS (both exes)
+.\tools\build_release.ps1      # builds dist\MarwanaOS (all three exes)
 .\tools\build_installer.ps1    # compiles installer\output\MarwanaOS-Setup-*.exe
 ```
+
+`build_release.ps1` builds **three** executables and merges them into one
+self-contained folder:
+
+| Spec | Output | Role |
+|---|---|---|
+| `MarwanaOS.spec` | `MarwanaOS.exe` + `_internal\` | main application |
+| `MarwanaOS-Updater.spec` | `MarwanaOS-Updater.exe` | copied next to the main exe, shares `_internal` |
+| `MarwanaOS-Whiteboard.spec` | `MarwanaOS-Whiteboard.exe` | pywebview host; exe copied next to main exe, its `_internal` merged into the shared one |
+
+The script finishes with a required-file sanity check and writes
+`SHA256SUMS.txt` for every shipped `.exe`.
+
+Parameters:
+
+- `-DistPath <dir>` — PyInstaller output root (default `dist`). Use a
+  scratch dir such as `dist_phase5` for verification builds so an
+  existing `dist\` release stays untouched. The value is validated
+  before any build work: relative paths must stay inside the repo,
+  absolute paths are accepted, `..` escaping the repo root, the repo
+  root itself, filesystem roots and an explicit `dist` target are
+  rejected. `-ValidateOnly` runs just this validation and prints the
+  resolved paths.
+- `-WorkPath <dir>` — optional PyInstaller work dir (default `build\`).
+
+> **`tools/build_arm64_release.py` is NOT a release pipeline.** It only
+> builds `MarwanaOS.spec` — no Updater/Whiteboard exes, no `_internal`
+> merge, no docs, no checksums — and its output must never be shipped
+> or mistaken for a release candidate. Use `build_release.ps1` for all
+> release builds, including RC candidates.
+>
+> **`tools/packaged_smoke.py` requires an explicit `--exe`.** Its
+> default points at a stale `dist_phase4` path; always pass
+> `--exe <path-to-MarwanaOS.exe>` for the build under test.
+
+**Whiteboard deployment:** `MarwanaOS-Whiteboard.exe` is a hard runtime
+dependency of Whiteboard 3.0 — without it the app silently falls back to
+the system browser. It must ship inside `dist\MarwanaOS\` (exe + merged
+`_internal`); do not distribute `dist\MarwanaOS-Whiteboard\` separately.
+The same merge is performed by `.github/workflows/release.yml`.
 
 Then zip `dist\MarwanaOS` as `MarwanaOS-<version>-win-x64.zip` and generate
 `.sha256` files (see `tools/build_installer.ps1` / release folder layout).
@@ -144,3 +187,27 @@ Ordering matters: the asset URLs inside the manifest must already resolve
 - The private key never appears in repo, dist, installer, or CI.
 - User data in `%LOCALAPPDATA%\MarwanaOS` is never touched by updates or
   uninstall.
+
+## Pre-release checklist
+
+Run before tagging a release:
+
+- [ ] `python tools/run_tests.py` — full sweep green (known-unrelated WIP
+      failures must be documented, not silently ignored).
+- [ ] `powershell -ExecutionPolicy Bypass -File tools\build_release.ps1`
+      — produces `dist\MarwanaOS\` with `MarwanaOS.exe`,
+      `MarwanaOS-Updater.exe`, `MarwanaOS-Whiteboard.exe`, merged
+      `_internal\`, docs, and `SHA256SUMS.txt`.
+- [ ] Verify `SHA256SUMS.txt` hashes match the shipped executables.
+- [ ] Packaged smoke: `python tools/packaged_smoke.py --scenario all
+      --exe dist\MarwanaOS\MarwanaOS.exe` on a machine with no other
+      MarwanaOS instance running (single-instance mutex must be free).
+- [ ] Whiteboard 3.0 opens in the pywebview host (not the system
+      browser) and no `MarwanaOS-Whiteboard.exe` process survives app
+      exit.
+- [ ] Account Experience: login persists across a full app restart;
+      greeting shows the display name; logout clears the DPAPI session.
+- [ ] `dist\` was only rebuilt via the approved release step — never
+      overwrite a restored/user-owned build directory.
+- [ ] CI workflow (`release.yml`) and local script produce equivalent
+      bundles (same three specs, same `_internal` merge).

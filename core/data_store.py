@@ -21,7 +21,7 @@ def read_json(name, fallback):
 
 def write_json(name, value):
     path = data_dir("data") / name
-    storage_write_json(path, value, indent=2)
+    return storage_write_json(path, value, indent=2)
 
 
 def copy_wallpaper(source):

@@ -3,10 +3,10 @@ import customtkinter as ctk
 from core.config import load_config, save_config
 from core.search_engine import search as universal_search
 from ui.design import (
-    ACCENT, BORDER, BORDER_STRONG, MUTED, PANEL, PANEL_ACTIVE, PANEL_HOVER,
-    TEXT, font, style_entry, style_scroll,
+    ACCENT, BG, BORDER, MUTED, PANEL, PANEL_ACTIVE, PANEL_HOVER, TEXT, font,
+    style_entry, style_scroll,
 )
-from ui.focus import schedule_focus
+from ui.focus import safe_focus, schedule_focus
 from ui.motion import slide_fade_in
 from ui.search_actions import open_search_result
 
@@ -19,10 +19,11 @@ class CommandPalette(ctk.CTkToplevel):
         self.actions = []
         self.selected = 0
         self._row_widgets = []
+        self._refresh_job = None
         self.title("MarwanaOS Command Palette")
         self.geometry("700x500")
         self.resizable(False, False)
-        self.configure(fg_color="#0A1018")
+        self.configure(fg_color=BG)
         self.transient(master)
         self.grab_set()
         self.protocol("WM_DELETE_WINDOW", self.destroy)
@@ -40,6 +41,8 @@ class CommandPalette(ctk.CTkToplevel):
                                   height=44)
         style_entry(self.query, font=font("body"))
         self.query.pack(fill="x", padx=24)
+        from core import text_limits
+        text_limits.guard_paste(self.query, "search")
         self.query.bind("<KeyRelease>", self.refresh)
         self.query.bind("<Down>", self._navigate)
         self.query.bind("<Up>", self._navigate)
@@ -60,6 +63,19 @@ class CommandPalette(ctk.CTkToplevel):
         self._focus_job = schedule_focus(self.query, 50)
         slide_fade_in(self, dy=-26, steps=9)
 
+    def destroy(self, *args, **kwargs):
+        # The palette grabs focus for its query entry. Destroying the
+        # toplevel while that entry owns Tk focus leaves the focus path
+        # dangling — every later keystroke errors inside the event
+        # callback and app windows opened from the palette (calculator,
+        # notes, ...) silently lose all keyboard input. Move focus to
+        # the live desktop first so teardown never strands it.
+        try:
+            safe_focus(self.master, force=True)
+        except Exception:
+            pass
+        return super().destroy(*args, **kwargs)
+
     # ------------------------------------------------------------------
     # Data
     # ------------------------------------------------------------------
@@ -78,7 +94,96 @@ class CommandPalette(ctk.CTkToplevel):
             ("🌙" if not quiet_on else "☀️", f"Quiet hours: {'OFF' if not quiet_on else 'ON'}",
              "Stille uren voor lessen aan/uit",
              "quiet silent focus stille", self._toggle_quiet_hours),
+        ] + self._window_actions() + self._desktop_actions() + self._overview_actions()
+
+    def _desktop(self):
+        """Desktop widget surface, when the engine is available."""
+        try:
+            return getattr(getattr(self.master, "desktop", None), "surface", None)
+        except Exception:
+            return None
+
+    def _desktop_actions(self):
+        """Customization shortcuts — same editor, same engine."""
+        surface = self._desktop()
+        if surface is None:
+            return []
+        editor = getattr(surface.desktop, "editor", None)
+
+        def _edit():
+            self.destroy()
+            if not surface.editing:
+                surface.enter_edit()
+
+        def _add_widget():
+            self.destroy()
+            if not surface.editing:
+                surface.enter_edit()
+            if editor is not None:
+                try:
+                    editor.toggle_library()
+                except Exception:
+                    pass
+
+        def _reset():
+            self.destroy()
+            surface.restore_default()
+
+        def _personalize():
+            self.destroy()
+            try:
+                self.master._open_settings()
+            except Exception:
+                pass
+
+        return [
+            ("⠿", "Bureaublad aanpassen", "Widgets verplaatsen, schalen en beheren",
+             "desktop bureaublad widgets edit aanpassen", _edit),
+            ("＋", "Desktop-widget toevoegen", "Open widgetbibliotheek",
+             "desktop widget toevoegen add", _add_widget),
+            ("↺", "Standaard bureaubladherstel", "Layout terugzetten naar fabrieksindeling",
+             "desktop reset herstel standaard", _reset),
+            ("◐", "Desktop-personalisatie", "Wallpaper en weergave-instellingen",
+             "desktop wallpaper personalisatie appearance", _personalize),
         ]
+
+    def _overview_actions(self):
+        return [
+            ("▦", "Vensteroverzicht", "Alle open vensters beheren en wisselen",
+             "windows vensters overview multitask", self._window_overview),
+        ]
+
+    def _window_overview(self):
+        self.destroy()
+        try:
+            self.master.desktop.toggle_window_overview()
+        except Exception:
+            pass
+
+    def _window_actions(self):
+        """One quick action per open window — focus/restore from the palette."""
+        try:
+            from core.window_manager import OPEN_WINDOWS
+        except Exception:
+            return []
+        actions = []
+        for window, data in list(OPEN_WINDOWS.items())[:10]:
+            title = (data or {}).get("title") or "Venster"
+            minimized = bool((data or {}).get("minimized"))
+            state = "geminimaliseerd" if minimized else "open"
+            actions.append((
+                "◱", title, f"Open venster · {state}",
+                f"{title} venster window", lambda w=window: self._focus_window(w),
+            ))
+        return actions
+
+    def _focus_window(self, window):
+        self.destroy()
+        try:
+            from core.window_manager import _activate_window
+            _activate_window(window)
+        except Exception:
+            pass
 
     def _launch_named(self, name):
         self.destroy()
@@ -111,6 +216,22 @@ class CommandPalette(ctk.CTkToplevel):
         # the selection on every arrow press.
         if _event is not None and getattr(_event, "keysym", "") in (
                 "Up", "Down", "Return", "Escape", "Prior", "Next"):
+            return
+        if _event is None:
+            self._refresh_now()
+            return
+        # Debounce keystrokes: row widgets are expensive to rebuild, so wait
+        # for a short typing pause before re-rendering results.
+        if self._refresh_job:
+            try:
+                self.query.after_cancel(self._refresh_job)
+            except Exception:
+                pass
+        self._refresh_job = self.query.after(110, self._refresh_now)
+
+    def _refresh_now(self):
+        self._refresh_job = None
+        if not self.winfo_exists():
             return
         query = self.query.get()
         for child in self.results.winfo_children():
@@ -179,11 +300,29 @@ class CommandPalette(ctk.CTkToplevel):
         delta = 1 if event.keysym == "Down" else -1
         self.selected = (self.selected + delta) % len(self._row_widgets)
         self._paint_selection()
+        self._scroll_selected_into_view()
+        return "break"
+
+    def _scroll_selected_into_view(self):
+        """Keep the keyboard-selected row visible inside the results scroller."""
         try:
-            self._row_widgets[self.selected].event_generate("<Configure>")
+            canvas = self.results._parent_canvas
+            row = self._row_widgets[self.selected]
+            bbox = canvas.bbox("all")
+            if not bbox:
+                return
+            content_h = max(1, bbox[3] - bbox[1])
+            view_h = max(1, canvas.winfo_height())
+            row_frac = max(0.0, min(1.0, row.winfo_y() / content_h))
+            top, bottom = canvas.yview()
+            span = max(0.01, bottom - top)
+            margin = span * 0.15
+            if row_frac < top + margin:
+                canvas.yview_moveto(max(0.0, row_frac - margin))
+            elif row_frac > bottom - margin:
+                canvas.yview_moveto(min(1.0 - span, row_frac - span + margin))
         except Exception:
             pass
-        return "break"
 
     def _activate(self, _event=None):
         if 0 <= self.selected < len(self._entries):

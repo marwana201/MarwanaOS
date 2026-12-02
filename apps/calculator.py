@@ -6,10 +6,20 @@ import customtkinter as ctk
 
 from core.data_store import read_json, write_json
 from core.window_manager import register_window
-from ui.design import (
-    ACCENT, ACCENT_SOFT, BG, BORDER, MUTED, PANEL, PANEL_ACTIVE, PANEL_HOVER,
-    TEXT, card, font, primary, section_label, style_button, style_entry,
-)
+from ui.design import (ACCENT,
+    ACCENT_SOFT,
+    BG,
+    BG_DEEPEST,
+    DANGER,
+    DANGER_SOFT,
+    MUTED,
+    PANEL,
+    PANEL_ACTIVE,
+    PANEL_HOVER,
+    TEXT,
+    card,
+    font,
+    section_label)
 
 SAFE = {key: getattr(math, key) for key in ("sin", "cos", "tan", "sqrt", "log", "log10", "pi", "e", "radians")}
 
@@ -18,6 +28,7 @@ def open_calculator(app):
     w = ctk.CTkToplevel(app)
     w.title("MarwanaOS // REKENMACHINE")
     w.geometry("470x660")
+    w.minsize(430, 600)
     w.configure(fg_color=BG)
     register_window(w, "REKENMACHINE")
     history = read_json("calculator_history.json", [])
@@ -28,15 +39,25 @@ def open_calculator(app):
     ctk.CTkLabel(header, text="Rekenmachine", font=font("heading", "bold"), text_color=TEXT).pack(side="left")
     section_label(header, "Scientific", text_color=MUTED).pack(side="right", pady=8)
 
-    display_card = card(w, fg_color="#0B1420")
+    display_card = card(w, fg_color=BG_DEEPEST)
     display_card.pack(fill="x", padx=20, pady=(6, 4))
     display = ctk.CTkEntry(display_card, height=56, font=font("title", mono=True),
                            justify="right", border_width=0, fg_color="transparent",
                            text_color=TEXT)
     display.pack(fill="x", padx=14, pady=(10, 0))
+    from core import text_limits
+    text_limits.guard_paste(display, "formula")
     result = ctk.CTkLabel(display_card, text="", font=font("body", mono=True),
                           text_color=ACCENT, anchor="e")
-    result.pack(fill="x", padx=14, pady=(0, 10))
+    result.pack(fill="x", padx=14, pady=(0, 4))
+    history_lbl = ctk.CTkLabel(display_card, text="", font=font("micro", mono=True),
+                               text_color=MUTED, anchor="e")
+    history_lbl.pack(fill="x", padx=14, pady=(0, 10))
+
+    def _paint_history():
+        recent = history[:3]
+        history_lbl.configure(
+            text="  ·  ".join(f"{h['expression']} = {h['result']}" for h in recent))
 
     def calculate():
         text = display.get().replace("^", "**")
@@ -48,8 +69,9 @@ def open_calculator(app):
             result.configure(text=f"= {value}", text_color=ACCENT)
             history.insert(0, {"expression": display.get(), "result": str(value)})
             write_json("calculator_history.json", history[:50])
+            _paint_history()
         except Exception as e:
-            result.configure(text=f"Fout: {e}", text_color="#FF8080")
+            result.configure(text=f"Fout: {e}", text_color=DANGER)
 
     grid = ctk.CTkFrame(w, fg_color="transparent")
     grid.pack(fill="both", expand=True, padx=20, pady=12)
@@ -65,8 +87,8 @@ def open_calculator(app):
                                 command=calculate)
         elif key == "C":
             btn = ctk.CTkButton(grid, text="C", height=48, corner_radius=10,
-                                fg_color="#3A1E24", hover_color="#4A242B",
-                                text_color="#FF8A80", font=font("body", "bold"),
+                                fg_color=DANGER_SOFT, hover_color="#4A242E",
+                                text_color=DANGER, font=font("body", "bold"),
                                 command=lambda: (display.delete(0, "end"), result.configure(text="")))
         elif key in "/*-+(":
             btn = ctk.CTkButton(grid, text=key, height=48, corner_radius=10,
@@ -89,4 +111,6 @@ def open_calculator(app):
         grid.grid_rowconfigure(i, weight=1)
 
     w.bind("<Return>", lambda e: (calculate(), "break"))
+    _paint_history()
+    display.focus_set()
     return w

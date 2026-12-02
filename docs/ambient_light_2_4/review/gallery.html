@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Ambient Light 2.4 — Refinamiento estético</title>
+<style>
+  body { background:#0b0e14; color:#dfe6f0; font-family:system-ui,sans-serif;
+         margin:0; padding:32px; }
+  h1 { font-size:20px; font-weight:600; margin:0 0 4px; }
+  h2 { font-size:15px; font-weight:600; margin:36px 0 6px; color:#aeb9cc;
+       border-bottom:1px solid #232a38; padding-bottom:6px; }
+  .sub { color:#8b98ad; font-size:13px; margin-bottom:8px; max-width:960px; }
+  .warn { background:#2a2416; border:1px solid #4a3d1e; color:#e8c97a;
+          font-size:12px; padding:10px 14px; border-radius:8px;
+          margin:14px 0; max-width:960px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(620px,1fr));
+          gap:24px; }
+  figure { margin:0; background:#12161f; border:1px solid #232a38;
+           border-radius:12px; overflow:hidden; }
+  img { display:block; width:100%; height:auto; }
+  figcaption { padding:10px 14px; }
+  .state { font-size:14px; font-weight:600; }
+  .meta { font-size:11px; color:#8b98ad; margin-top:3px;
+          font-family:ui-monospace,Consolas,monospace; }
+  .v22 { color:#7fa8d9; } .v24 { color:#7fd6a4; }
+  .pair { display:grid; grid-template-columns:1fr 1fr; gap:24px; }
+</style>
+</head>
+<body>
+<h1>Ambient Light 2.4 — Comparativa visual</h1>
+<div class="sub">
+  <b>PREVIEW DEL RENDERER</b> — wallpaper real (<code>assets/wallpaper.png</code>,
+  modo center, 1920×1080) + composite <code>Image.alpha_composite()</code>
+  con el accent del usuario (#4A90E2). <b>No son screenshots de la app</b>:
+  no incluyen widgets, greeting ni taskbar. Sirven para juzgar el campo
+  de luz sobre el fondo real.
+</div>
+<div class="warn">
+  Único cambio 2.4: curva perceptual de intensidad <code>i^0.7</code>
+  (los techos alpha 26–34 y los campos no cambian). Efecto: el rango
+  15–75% del slider pasa de zona muerta a perceptible; el 100% es
+  idéntico al baseline.
+</div>
+
+<h2>Baseline — Ambient Light OFF</h2>
+<div class="grid">
+<figure><img src="baseline_off.png"><figcaption>
+  <div class="state">OFF</div>
+  <div class="meta">wallpaper sin modificación · lum media 21.9</div>
+</figcaption></figure>
+</div>
+
+<h2>Soft Horizon — escalera de intensidad (2.2 vs 2.4)</h2>
+<div class="grid">
+
+<figure><div class="pair">
+  <div><img src="baseline_horizon_15.png"><div class="meta v22">2.2 · 15%</div></div>
+  <div><img src="refined_horizon_15.png"><div class="meta v24">2.4 · 15%</div></div>
+</div><figcaption><div class="state">Soft Horizon — 15%</div>
+  <div class="meta">antes: delta ≈ 0 (invisible) · ahora: traza tenue</div></figcaption></figure>
+
+<figure><div class="pair">
+  <div><img src="baseline_horizon_25.png"><div class="meta v22">2.2 · 25%</div></div>
+  <div><img src="refined_horizon_25.png"><div class="meta v24">2.4 · 25%</div></div>
+</div><figcaption><div class="state">Soft Horizon — 25%</div>
+  <div class="meta">antes +0.04 lum · ahora +0.17 lum</div></figcaption></figure>
+
+<figure><div class="pair">
+  <div><img src="baseline_horizon_35.png"><div class="meta v22">2.2 · 35% (default)</div></div>
+  <div><img src="refined_horizon_35.png"><div class="meta v24">2.4 · 35% (default)</div></div>
+</div><figcaption><div class="state">Soft Horizon — 35% · DEFAULT</div>
+  <div class="meta">antes +0.13 lum (imperceptible) · ahora +0.33 lum, max +5</div></figcaption></figure>
+
+<figure><div class="pair">
+  <div><img src="baseline_horizon_50.png"><div class="meta v22">2.2 · 50%</div></div>
+  <div><img src="refined_horizon_50.png"><div class="meta v24">2.4 · 50%</div></div>
+</div><figcaption><div class="state">Soft Horizon — 50%</div>
+  <div class="meta">antes +0.37 lum · ahora +0.63 lum</div></figcaption></figure>
+
+<figure><div class="pair">
+  <div><img src="baseline_horizon_75.png"><div class="meta v22">2.2 · 75%</div></div>
+  <div><img src="refined_horizon_75.png"><div class="meta v24">2.4 · 75%</div></div>
+</div><figcaption><div class="state">Soft Horizon — 75%</div>
+  <div class="meta">antes +1.01 lum · ahora +1.24 lum</div></figcaption></figure>
+
+<figure><div class="pair">
+  <div><img src="baseline_horizon_100.png"><div class="meta v22">2.2 · 100%</div></div>
+  <div><img src="refined_horizon_100.png"><div class="meta v24">2.4 · 100%</div></div>
+</div><figcaption><div class="state">Soft Horizon — 100%</div>
+  <div class="meta">idéntico: techo alpha intacto (+1.99 lum, max +25)</div></figcaption></figure>
+
+</div>
+
+<h2>Architectural y Diffused — 2.2 vs 2.4</h2>
+<div class="grid">
+
+<figure><div class="pair">
+  <div><img src="baseline_architectural_25.png"><div class="meta v22">2.2 · 25%</div></div>
+  <div><img src="refined_architectural_25.png"><div class="meta v24">2.4 · 25%</div></div>
+</div><figcaption><div class="state">Architectural — 25%</div>
+  <div class="meta">edge grazing top/lados · antes +0.08 · ahora +0.37 lum</div></figcaption></figure>
+
+<figure><div class="pair">
+  <div><img src="baseline_architectural_50.png"><div class="meta v22">2.2 · 50%</div></div>
+  <div><img src="refined_architectural_50.png"><div class="meta v24">2.4 · 50%</div></div>
+</div><figcaption><div class="state">Architectural — 50%</div>
+  <div class="meta">antes +0.84 · ahora +1.45 lum</div></figcaption></figure>
+
+<figure><div class="pair">
+  <div><img src="baseline_diffused_25.png"><div class="meta v22">2.2 · 25%</div></div>
+  <div><img src="refined_diffused_25.png"><div class="meta v24">2.4 · 25%</div></div>
+</div><figcaption><div class="state">Diffused — 25%</div>
+  <div class="meta">lift amplio sin hotspot · antes +0.40 · ahora +1.30 lum</div></figcaption></figure>
+
+<figure><div class="pair">
+  <div><img src="baseline_diffused_50.png"><div class="meta v22">2.2 · 50%</div></div>
+  <div><img src="refined_diffused_50.png"><div class="meta v24">2.4 · 50%</div></div>
+</div><figcaption><div class="state">Diffused — 50%</div>
+  <div class="meta">antes +2.64 · ahora +4.33 lum (el más visible de los 3)</div></figcaption></figure>
+
+</div>
+
+</body>
+</html>

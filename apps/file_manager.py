@@ -6,10 +6,18 @@ from pathlib import Path
 import customtkinter as ctk
 
 from core.window_manager import register_window
-from ui.design import (
-    BG as NAVY, BG_ALT, BORDER, MUTED, PANEL, PANEL_HOVER, TEXT, font,
-    section_label, style_entry, style_scroll,
-)
+from ui.design import (BG as NAVY,
+    BG_ALT,
+    BG_DEEPEST,
+    BORDER,
+    MUTED,
+    PANEL,
+    PANEL_HOVER,
+    TEXT,
+    font,
+    section_label,
+    style_entry,
+    style_scroll)
 
 
 def _existing(candidates):
@@ -118,7 +126,7 @@ def open_files(app):
     nav_button("↑", go_up, 48).pack(side="left", padx=4)
     nav_button("⟳", render_list, 48).pack(side="left", padx=4)
 
-    path_entry = ctk.CTkEntry(toolbar, height=36, fg_color="#0B1420", border_color=BORDER,
+    path_entry = ctk.CTkEntry(toolbar, height=36, fg_color=BG_DEEPEST, border_color=BORDER,
                               text_color=TEXT, font=font("small", mono=True), corner_radius=9)
     style_entry(path_entry, height=36, font=font("small", mono=True))
     path_entry.pack(side="left", fill="x", expand=True, padx=10)
@@ -155,7 +163,7 @@ def open_files(app):
                       font=font("small", mono=True),
                       command=lambda p=path: navigate(p)).pack(fill="x", padx=8, pady=1)
 
-    main = ctk.CTkFrame(body, fg_color="#0B1420", corner_radius=12,
+    main = ctk.CTkFrame(body, fg_color=BG_DEEPEST, corner_radius=12,
                         border_width=1, border_color=BORDER)
     main.pack(side="left", fill="both", expand=True)
 
@@ -167,6 +175,9 @@ def open_files(app):
     filter_entry = ctk.CTkEntry(filter_bar, placeholder_text="Filter deze map…", height=34)
     style_entry(filter_entry, font=font("small"))
     filter_entry.pack(fill="x")
+    from core import text_limits
+    text_limits.guard_paste(path_entry, "search")
+    text_limits.guard_paste(filter_entry, "search")
     filter_entry.bind("<KeyRelease>", lambda _e: render_list())
 
     list_row = ctk.CTkFrame(content, fg_color="transparent")
@@ -176,7 +187,7 @@ def open_files(app):
     style_scroll(scroll)
     scroll.pack(side="left", fill="both", expand=True, padx=(10, 4), pady=(4, 10))
 
-    preview = ctk.CTkFrame(list_row, width=250, fg_color="#0B1420", corner_radius=10,
+    preview = ctk.CTkFrame(list_row, width=250, fg_color=BG_DEEPEST, corner_radius=10,
                            border_width=1, border_color=BORDER)
     preview.pack(side="right", fill="y", padx=(0, 10), pady=(4, 10))
     preview.pack_propagate(False)
@@ -216,7 +227,10 @@ def open_files(app):
         entries = current_entries()
         if not entries:
             ctk.CTkLabel(scroll, text="Deze map is leeg of niets komt overeen met het filter.", text_color=MUTED).pack(pady=30)
-        for name, path, is_dir in entries:
+        # Cap rendered rows: thousands of CTkButtons would freeze the UI.
+        MAX_ROWS = 400
+        shown = entries[:MAX_ROWS]
+        for name, path, is_dir in shown:
             try:
                 size = "" if is_dir else f"  •  {_format_size(os.path.getsize(path))}"
             except OSError:
@@ -237,6 +251,9 @@ def open_files(app):
             )
             button.pack(fill="x", pady=2)
             button.bind("<Double-Button-1>", lambda _e, item=(name, path, is_dir): activate(item))
+        if len(entries) > MAX_ROWS:
+            ctk.CTkLabel(scroll, text=f"… en nog {len(entries) - MAX_ROWS} item(s). Verfijn het filter.",
+                         text_color=MUTED, font=font("small")).pack(pady=8)
         set_status(f"{state['path']}  •  {len(entries)} item(s)")
         path_entry.delete(0, "end")
         path_entry.insert(0, str(state["path"]))
@@ -288,7 +305,7 @@ def open_files(app):
                 if len(content.splitlines()) > 60:
                     preview_text += "\n…"
                 box = ctk.CTkTextbox(preview_inner, height=300, font=font("small", mono=True),
-                                     fg_color="#05080C", text_color="#C9D6E2", wrap="none")
+                                     fg_color=BG_DEEPEST, text_color=TEXT, wrap="none")
                 box.pack(fill="both", expand=True)
                 box.insert("1.0", preview_text)
                 box.configure(state="disabled")

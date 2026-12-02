@@ -5,18 +5,27 @@ from apps.display_guard import open_display_guard
 from apps.math_toolbox import open_math_toolbox
 from apps.whiteboard import open_whiteboard
 from core.window_manager import SnapPosition, register_window, snap_window
+from ui.design import (
+    ACCENT, BG, BORDER, MUTED, PANEL, PANEL_HOVER, TEXT, font, primary,
+)
 
 
 def open_classroom_mode(app):
     window = ctk.CTkToplevel(app)
     window.title("MarwanaOS // LESMODUS")
-    window.geometry("780x470")
-    window.configure(fg_color="#07101B")
+    window.geometry("820x500")
+    window.minsize(640, 420)
+    window.configure(fg_color=BG)
     register_window(window, "LES MODUS")
+
+    ctk.CTkLabel(window, text="▻", font=font("display", "bold"),
+                 text_color=ACCENT).pack(pady=(48, 4))
+    ctk.CTkLabel(window, text="Lesmodus", font=font("title", "bold"),
+                 text_color=TEXT).pack()
     status = ctk.CTkLabel(window, text="Klaar voor de les. Start de lesmodus om de projector-tools te openen.",
-                          text_color="#91AABD", wraplength=560, justify="center")
-    status.pack(pady=(40, 10))
-    ctk.CTkLabel(window, text="LES MODUS", font=("Segoe UI", 28, "bold"), text_color="#EAF8FF").pack(pady=(0, 8))
+                          font=font("body"), text_color=MUTED,
+                          wraplength=560, justify="center")
+    status.pack(pady=(8, 20))
 
     def _window_of(result):
         for attr in ("root", "window"):
@@ -58,13 +67,19 @@ def open_classroom_mode(app):
                 opened.append(board); snap_later(board, SnapPosition.LEFT)
         except Exception:
             pass
-        status.configure(text=f"Lesmodus actief — {len(opened)} tool(s) geopend en ingedeeld.", text_color="#58D6E8")
+        status.configure(text=f"Lesmodus actief — {len(opened)} tool(s) geopend en ingedeeld.",
+                         text_color=ACCENT)
 
-    row = ctk.CTkFrame(window, fg_color="transparent"); row.pack(pady=20)
-    ctk.CTkButton(row, text="START LES", width=200, height=58, command=start_lesson).pack(side="left", padx=6)
+    row = ctk.CTkFrame(window, fg_color="transparent")
+    row.pack(pady=16)
+    primary(row, "START LES", start_lesson, kind="accent", width=210, height=56,
+            font=font("body", "bold")).pack(side="left", padx=6)
     for text, command in (("TIJDENS", lambda: open_classroom_timer(app)),
                           ("MATH TOOLBOX", lambda: open_math_toolbox(app)),
                           ("DISPLAY GUARD", lambda: open_display_guard(app)),
                           ("WHITEBOARD", lambda: open_whiteboard(app))):
-        ctk.CTkButton(row, text=text, width=150, height=58, command=command).pack(side="left", padx=6)
+        primary(row, text, command, width=160, height=56,
+                fg_color=PANEL, hover_color=PANEL_HOVER, border_width=1,
+                border_color=BORDER, text_color=TEXT,
+                font=font("small", "bold")).pack(side="left", padx=6)
     return window

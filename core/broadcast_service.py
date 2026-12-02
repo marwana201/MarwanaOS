@@ -33,6 +33,7 @@ logger = get_logger("BroadcastService")
 
 BROADCAST_STORE = APP_DATA_DIR / "broadcasts" / "published_broadcasts.json"
 CLIENT_PROCESSED_FILE = APP_DATA_DIR / "broadcasts" / "client_processed.json"
+DRAFT_STORE = APP_DATA_DIR / "broadcasts" / "broadcast_drafts.json"
 
 
 class BroadcastCategory(enum.Enum):
@@ -56,6 +57,8 @@ class BroadcastMessage:
     expires_at: str | None = None
     target_version: str | None = None
     signature: str = ""
+    status: str = "published"          # published | retracted
+    retracted_at: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -73,12 +76,44 @@ class BroadcastMessage:
             expires_at=data.get("expires_at"),
             target_version=data.get("target_version"),
             signature=str(data.get("signature", "")),
+            status=str(data.get("status", "published")),
+            retracted_at=data.get("retracted_at"),
         )
 
     def calculate_digest(self) -> str:
         """Compute SHA-256 integrity digest across the message payload."""
         content = f"{self.id}|{self.title}|{self.body}|{self.category}|{self.priority}|{self.published_at}|{self.publisher_handle}"
         return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+@dataclass
+class BroadcastDraft:
+    """Unpublished broadcast concept stored locally by the owner."""
+
+    id: str
+    title: str
+    body: str
+    category: str = BroadcastCategory.ANNOUNCEMENT.value
+    priority: str = "normal"
+    expires_days: int | None = 14
+    target_version: str | None = None
+    updated_at: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "BroadcastDraft":
+        return cls(
+            id=str(data.get("id", "")),
+            title=str(data.get("title", "")),
+            body=str(data.get("body", "")),
+            category=str(data.get("category", BroadcastCategory.ANNOUNCEMENT.value)),
+            priority=str(data.get("priority", "normal")),
+            expires_days=data.get("expires_days", 14),
+            target_version=data.get("target_version"),
+            updated_at=str(data.get("updated_at", "")),
+        )
 
 
 class BroadcastService:
@@ -162,6 +197,203 @@ class BroadcastService:
         )
         return msg, "Broadcast published successfully."
 
+    # ------------------------------------------------------------------
+    # Phase A: Drafts, preview support and retraction (local only)
+    # ------------------------------------------------------------------
+
+    def _load_drafts(self) -> list[dict[str, Any]]:
+        data = read_json(DRAFT_STORE, default=[])
+        return data if isinstance(data, list) else []
+
+    def _save_drafts(self, drafts: list[dict[str, Any]]) -> None:
+        atomic_write(DRAFT_STORE, json.dumps(drafts[:100], indent=2))
+
+    @staticmethod
+    def _validate_fields(
+        title: str, body: str
+    ) -> str | None:
+        """Shared field validation for publish and draft save."""
+        title = str(title).strip()
+        body = str(body).strip()
+        if not title or not body:
+            return "Title and message body are required."
+        if len(title) > 120:
+            return "Title exceeds maximum length of 120 characters."
+        if len(body) > 2000:
+            return "Message body exceeds maximum length of 2000 characters."
+        return None
+
+    def save_draft(
+        self,
+        token: str,
+        title: str,
+        body: str,
+        category: str = BroadcastCategory.ANNOUNCEMENT.value,
+        priority: str = "normal",
+        expires_days: int | None = 14,
+        target_version: str | None = None,
+        draft_id: str | None = None,
+    ) -> tuple[BroadcastDraft | None, str]:
+        """Create or update a broadcast draft. Requires owner session."""
+        if not owner_auth_service.verify_session(token):
+            return None, "Unauthorized: Valid owner session token required."
+
+        err = self._validate_fields(title, body)
+        if err:
+            return None, err
+
+        now = datetime.now().isoformat()
+        with self._lock:
+            drafts = self._load_drafts()
+            draft: BroadcastDraft | None = None
+            if draft_id:
+                for i, item in enumerate(drafts):
+                    if isinstance(item, dict) and item.get("id") == draft_id:
+                        try:
+                            draft = BroadcastDraft.from_dict(item)
+                        except Exception:
+                            draft = None
+                        if draft is not None:
+                            drafts[i] = draft.to_dict()
+                        break
+            if draft is None:
+                draft = BroadcastDraft(
+                    id=f"bd_{uuid.uuid4().hex[:10]}",
+                    title=str(title).strip(),
+                    body=str(body).strip(),
+                    category=category,
+                    priority=priority,
+                    expires_days=expires_days,
+                    target_version=target_version,
+                    updated_at=now,
+                )
+                drafts.insert(0, draft.to_dict())
+            else:
+                draft.title = str(title).strip()
+                draft.body = str(body).strip()
+                draft.category = category
+                draft.priority = priority
+                draft.expires_days = expires_days
+                draft.target_version = target_version
+                draft.updated_at = now
+                # replace the dict we stored above
+                for i, item in enumerate(drafts):
+                    if isinstance(item, dict) and item.get("id") == draft.id:
+                        drafts[i] = draft.to_dict()
+                        break
+            self._save_drafts(drafts)
+
+        logger.info("Broadcast draft '%s' saved.", draft.id)
+        return draft, "Draft saved."
+
+    def list_drafts(self, token: str) -> list[BroadcastDraft]:
+        """Return stored broadcast drafts (owner session required)."""
+        if not owner_auth_service.verify_session(token):
+            return []
+        with self._lock:
+            results = []
+            for item in self._load_drafts():
+                try:
+                    results.append(BroadcastDraft.from_dict(item))
+                except Exception:
+                    continue
+            return results
+
+    def delete_draft(self, token: str, draft_id: str) -> tuple[bool, str]:
+        """Delete a broadcast draft. Requires owner session."""
+        if not owner_auth_service.verify_session(token):
+            return False, "Unauthorized: Valid owner session token required."
+        with self._lock:
+            drafts = self._load_drafts()
+            kept = [
+                d for d in drafts
+                if not (isinstance(d, dict) and d.get("id") == draft_id)
+            ]
+            if len(kept) == len(drafts):
+                return False, "Draft not found."
+            self._save_drafts(kept)
+        return True, "Draft deleted."
+
+    def publish_draft(
+        self, token: str, draft_id: str
+    ) -> tuple[BroadcastMessage | None, str]:
+        """Publish a stored draft, then remove it. Requires owner session."""
+        if not owner_auth_service.verify_session(token):
+            return None, "Unauthorized: Valid owner session token required."
+        draft = None
+        with self._lock:
+            for item in self._load_drafts():
+                if isinstance(item, dict) and item.get("id") == draft_id:
+                    try:
+                        draft = BroadcastDraft.from_dict(item)
+                    except Exception:
+                        draft = None
+                    break
+        if draft is None:
+            return None, "Draft not found."
+
+        # Publish first; only consume the draft on success so a failed
+        # publish (e.g. expired session) never loses the draft content.
+        msg, err = self.publish_broadcast(
+            token=token,
+            title=draft.title,
+            body=draft.body,
+            category=draft.category,
+            priority=draft.priority,
+            expires_days=draft.expires_days,
+            target_version=draft.target_version,
+        )
+        if msg is None:
+            return None, err
+
+        with self._lock:
+            self._save_drafts([
+                d for d in self._load_drafts()
+                if not (isinstance(d, dict) and d.get("id") == draft_id)
+            ])
+        return msg, err
+
+    def retract_broadcast(
+        self, token: str, broadcast_id: str
+    ) -> tuple[BroadcastMessage | None, str]:
+        """Retract a published broadcast. Requires owner session.
+
+        The message stays in history with status='retracted' and a
+        retracted_at timestamp. Clients that honor the status field will
+        not surface it as an active broadcast. NOTE: the remote GitHub
+        feed carries the same status field, but older clients ignore it —
+        retraction is best-effort for legacy installs.
+        """
+        if not owner_auth_service.verify_session(token):
+            return None, "Unauthorized: Valid owner session token required."
+
+        with self._lock:
+            data = read_json(BROADCAST_STORE, default=[])
+            if not isinstance(data, list):
+                return None, "Broadcast store unavailable."
+            found = None
+            for item in data:
+                if isinstance(item, dict) and item.get("id") == broadcast_id:
+                    found = item
+                    break
+            if found is None:
+                return None, "Broadcast not found."
+            if found.get("status") == "retracted":
+                return BroadcastMessage.from_dict(found), "Broadcast already retracted."
+
+            found["status"] = "retracted"
+            found["retracted_at"] = datetime.now().isoformat()
+            atomic_write(BROADCAST_STORE, json.dumps(data, indent=2))
+
+        msg = BroadcastMessage.from_dict(found)
+        logger.info("Owner retracted broadcast '%s' [%s]", msg.title, msg.id)
+        event_bus.publish(
+            SystemEvents.BROADCAST_PUBLISHED,
+            data={"broadcast": msg.to_dict(), "retracted": True},
+            publisher="BroadcastService",
+        )
+        return msg, "Broadcast retracted."
+
     def get_published_broadcasts(self) -> list[BroadcastMessage]:
         """Return all published broadcasts available in the store."""
         with self._lock:
@@ -187,6 +419,11 @@ class BroadcastService:
 
         for msg in published:
             if msg.id in processed_ids:
+                continue
+
+            # Retracted broadcasts must never surface as active notifications
+            if getattr(msg, "status", "published") == "retracted":
+                processed_ids.add(msg.id)
                 continue
 
             # Check expiration

@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<title>Math Studio — Formule</title>
+<link rel="stylesheet" href="styles.css">
+<style>
+  html, body { height: 100%; margin: 0; }
+  body { background: #0A1018; color: #EAF3F8;
+         font-family: "Segoe UI", system-ui, sans-serif;
+         display: flex; align-items: center; justify-content: center; }
+  #status { font-size: 15px; color: #8FA9BB; }
+</style>
+</head>
+<body>
+<div id="status">Formule-editor laden…</div>
+<script type="module">
+// Standalone MathLive-formulepagina voor Math Studio (Fase 2.2).
+// Hergebruikt de bestaande openFormulaEditor() uit de whiteboard-app.
+// Resultaat gaat request-specifiek terug via POST /__wb_formula_result
+// (request_id + context uit de querystring worden ge-echo'd).
+import { openFormulaEditor } from './src/math/formulaEditor.js';
+
+const status = document.getElementById('status');
+const params = new URLSearchParams(location.search);
+const latex = params.get('latex') || '';
+const ctx = {};
+for (const k of ['request_id', 'document_id', 'block_id', 'field']) {
+  const v = params.get(k);
+  if (v) ctx[k] = v;
+}
+
+function post(payload) {
+  return fetch('/__wb_formula_result', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...ctx, ...payload }),
+  }).catch(() => {});
+}
+
+try {
+  const res = await openFormulaEditor({ latex: latex || null });
+  if (res) {
+    await post({ ok: true, latex: res.latex, mathjson: res.mathjson || null });
+    status.textContent = 'Verzonden: ' + res.latex;
+    document.title = 'FORMULA-OK';
+  } else {
+    await post({ ok: false, cancelled: true });
+    status.textContent = 'Geannuleerd.';
+    document.title = 'FORMULA-CANCEL';
+  }
+} catch (err) {
+  await post({ ok: false, error: String(err && err.message || err) });
+  status.textContent = 'Fout: ' + (err && err.message ? err.message : err);
+  document.title = 'FORMULA-ERROR';
+}
+</script>
+</body>
+</html>

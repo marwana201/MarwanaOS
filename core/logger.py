@@ -73,10 +73,21 @@ def init_logging(level: int | None = None, max_bytes: int = 5 * 1024 * 1024, bac
             pass
 
         # 2. Console Stream Handler (sys.stdout)
-        console_handler = logging.StreamHandler(sys.stdout)
-        console_handler.setLevel(level)
-        console_handler.setFormatter(formatter)
-        root_logger.addHandler(console_handler)
+        # Windows consoles default to a legacy codepage (e.g. cp1252) that
+        # cannot encode emoji/CJK; replace unencodable chars instead of
+        # raising UnicodeEncodeError inside logging.emit.
+        for _stream in (sys.stdout, sys.stderr):
+            try:
+                if _stream is not None and hasattr(_stream, "reconfigure"):
+                    _stream.reconfigure(errors="replace")
+            except Exception:
+                pass
+        console_stream = sys.stdout or sys.stderr
+        if console_stream is not None:
+            console_handler = logging.StreamHandler(console_stream)
+            console_handler.setLevel(level)
+            console_handler.setFormatter(formatter)
+            root_logger.addHandler(console_handler)
 
     _initialized = True
 

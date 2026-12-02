@@ -71,3 +71,43 @@ class WhiteboardEvents:
     PAGE_CHANGED = "whiteboard.page.changed"
     SAVED = "whiteboard.saved"
     EXPORTED = "whiteboard.exported"
+
+
+class DisplayEvents:
+    """Display Guard engine events (Fase 1.2A).
+
+    All events describe *observed* state — none imply that a display
+    setting was or will be changed. Payloads are hints; consumers
+    should re-run detection for authoritative state.
+    """
+    CONNECTED = "display.connected"
+    DISCONNECTED = "display.disconnected"
+    TOPOLOGY_CHANGED = "display.topology.changed"
+    PRIMARY_CHANGED = "display.primary.changed"
+    DETECTION_FAILED = "display.detection.failed"
+    DETECTION_RECOVERED = "display.detection.recovered"
+    SNAPSHOT_SAVED = "display.snapshot.saved"
+
+
+class LessonEvents:
+    """Lesson Controller events (Fase 2.1).
+
+    Published only AFTER a successful state commit. Payloads are
+    compact hints; consumers re-read ``controller.snapshot()`` for
+    authoritative state. None of these events imply that windows were
+    moved, displays changed or apps started — the core is headless.
+    """
+    STARTED = "lesson.started"
+    PAUSED = "lesson.paused"
+    RESUMED = "lesson.resumed"
+    ENDING = "lesson.ending"
+    ENDED = "lesson.ended"
+    MODE_CHANGED = "lesson.mode.changed"
+    ENVIRONMENT_CHANGED = "lesson.environment.changed"
+    DISPLAY_CONTEXT_CHANGED = "lesson.display_context.changed"
+    RECOMMENDATION_CREATED = "lesson.recommendation.created"
+    RECOMMENDATION_EXPIRED = "lesson.recommendation.expired"
+    RECOMMENDATION_DISMISSED = "lesson.recommendation.dismissed"
+    RECOMMENDATION_ACCEPTED = "lesson.recommendation.accepted"
+    MATH_CONTEXT_CHANGED = "lesson.math_context.changed"
+    COMBINED_CONTEXT_CHANGED = "lesson.combined_context.changed"

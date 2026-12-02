@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MarwanaOS Invitation</title>
+<style>
+  :root { --bg:#0B131E; --card:#111E2E; --border:#1B2E46; --text:#EAF3F8;
+          --muted:#8FA9BB; --ok:#4CC38A; --warn:#FFB454; --bad:#FF6B6B;
+          --accent:#1D3145; --accent-h:#234668; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+         font-family:"Segoe UI",system-ui,sans-serif;
+         display:flex; align-items:center; justify-content:center;
+         min-height:100vh; padding:20px; }
+  .card { background:var(--card); border:1px solid var(--border);
+          border-radius:14px; padding:32px 28px; width:min(460px,94vw); }
+  h1 { margin:0 0 4px; font-size:19px; }
+  .sub { color:var(--muted); font-size:13px; margin:0 0 20px;
+         line-height:1.5; }
+  .kv { display:flex; justify-content:space-between; gap:12px;
+        padding:9px 0; border-bottom:1px solid var(--border);
+        font-size:13px; }
+  .kv:last-of-type { border-bottom:0; }
+  .kv .k { color:var(--muted); }
+  .kv .v { text-align:right; word-break:break-word; }
+  .badge { display:inline-block; font-size:11px; padding:3px 10px;
+           border-radius:99px; border:1px solid var(--border);
+           color:var(--muted); margin-bottom:14px; }
+  .badge.pending { color:var(--warn); border-color:var(--warn); }
+  .badge.accepted { color:var(--ok); border-color:var(--ok); }
+  .badge.bad { color:var(--bad); border-color:var(--bad); }
+  label { display:block; font-size:11px; color:var(--muted);
+          margin:12px 0 4px; text-transform:uppercase;
+          letter-spacing:.04em; }
+  input, select { width:100%; padding:11px 13px; border-radius:9px;
+                  border:1px solid var(--border); background:#0D1724;
+                  color:var(--text); font-size:14px; }
+  input:disabled { opacity:.6; }
+  button { width:100%; margin-top:18px; padding:12px;
+           border-radius:9px; border:0; background:var(--accent);
+           color:var(--text); font-size:14px; font-weight:600;
+           cursor:pointer; }
+  button:hover { background:var(--accent-h); }
+  button:disabled { opacity:.5; cursor:default; }
+  .err { color:var(--bad); font-size:12px; min-height:16px;
+         margin-top:10px; }
+  .note { color:var(--muted); font-size:12px; margin-top:14px;
+          line-height:1.5; }
+  .hidden { display:none !important; }
+  .step { display:none; }
+  .step.on { display:block; }
+</style>
+</head>
+<body>
+<div class="card">
+  <span class="badge" id="statusBadge">…</span>
+  <h1 id="title">MarwanaOS Invitation</h1>
+  <p class="sub" id="subtitle">Loading invitation…</p>
+
+  <!-- STEP 0: landing info -->
+  <div class="step on" id="stepInfo">
+    <div id="kv"></div>
+    <div id="actionArea"></div>
+  </div>
+
+  <!-- STEP 1: registration -->
+  <div class="step" id="stepRegister">
+    <p class="sub">Create your MarwanaOS account to accept this
+       invitation. Your email is bound to the invitation.</p>
+    <label>Email</label>
+    <input id="fEmail" type="email" autocomplete="email">
+    <label>Username</label>
+    <input id="fUsername" autocomplete="username">
+    <label>Display name</label>
+    <input id="fDisplay" autocomplete="name">
+    <label>Age</label>
+    <input id="fAge" type="number" min="1" max="120">
+    <label>Password</label>
+    <input id="fPassword" type="password" autocomplete="new-password">
+    <div class="err" id="regErr"></div>
+    <button id="btnRegister">Create account</button>
+  </div>
+
+  <!-- STEP 2: verify email -->
+  <div class="step" id="stepVerify">
+    <p class="sub">We sent a verification link to your email. In this
+       development build, fetch it from the dev outbox, or click below
+       to check automatically.</p>
+    <div class="err" id="verErr"></div>
+    <button id="btnVerify">I verified my email — continue</button>
+  </div>
+
+  <!-- STEP 3: done -->
+  <div class="step" id="stepDone">
+    <p class="sub" id="doneMsg"></p>
+  </div>
+</div>
+
+<script>
+"use strict";
+const token = location.pathname.split("/").filter(Boolean).pop();
+const API = "/api/v1";
+let info = null, accessToken = null;
+
+const $ = id => document.getElementById(id);
+function show(step) {
+  document.querySelectorAll(".step").forEach(s => s.classList.remove("on"));
+  $(step).classList.add("on");
+}
+function badge(text, cls) {
+  const b = $("statusBadge"); b.textContent = text; b.className = "badge " + cls;
+}
+function err(id, msg) { $(id).textContent = msg || ""; }
+
+async function api(path, opts) {
+  opts = opts || {};
+  const headers = Object.assign({"Accept": "application/json"},
+                                opts.headers || {});
+  if (accessToken) headers["Authorization"] = "Bearer " + accessToken;
+  const r = await fetch(API + path, Object.assign({}, opts, {headers}));
+  let j = {};
+  try { j = await r.json(); } catch (e) {}
+  return {status: r.status, body: j};
+}
+function apiErr(j, fallback) {
+  return (j && j.error && (j.error.message || j.error.code)) || fallback;
+}
+
+function kv(k, v) {
+  if (v === null || v === undefined || v === "") return "";
+  return `<div class="kv"><span class="k">${k}</span>` +
+         `<span class="v">${v}</span></div>`;
+}
+
+async function load() {
+  const r = await api("/public/invitations/" + encodeURIComponent(token));
+  if (r.status === 404) return unavailable();
+  if (r.status !== 200) return unavailable();
+  info = r.body;
+  renderInfo();
+}
+
+function unavailable() {
+  badge("Unavailable", "bad");
+  $("subtitle").textContent =
+    "This invitation link is invalid or no longer available.";
+  $("kv").innerHTML = "";
+  $("actionArea").innerHTML = "";
+}
+
+function renderInfo() {
+  const st = info.status;
+  const labels = {pending: "Pending", accepted: "Accepted",
+                  declined: "Declined", expired: "Expired",
+                  revoked: "Revoked", cancelled: "Cancelled"};
+  badge(labels[st] || st,
+        st === "pending" ? "pending"
+        : st === "accepted" ? "accepted" : "bad");
+  $("title").textContent =
+    info.invitation_type === "platform"
+      ? "You're invited to MarwanaOS"
+      : "Document invitation";
+  $("subtitle").textContent =
+    `${info.inviter_name} sent you an invitation` +
+    (info.expires_at
+      ? ` · expires ${new Date(info.expires_at).toLocaleDateString()}`
+      : "");
+  let html = "";
+  if (info.invitation_type === "document_share") {
+    html += kv("Document", info.target_name || "Shared document");
+    html += kv("Permission", info.permission);
+  } else {
+    html += kv("Purpose", "Create a MarwanaOS account");
+  }
+  html += kv("Invited email", info.recipient_email);
+  $("kv").innerHTML = html;
+
+  const area = $("actionArea");
+  area.innerHTML = "";
+  if (st !== "pending") {
+    $("subtitle").textContent =
+      `This invitation is ${st}. No further action is needed.`;
+    return;
+  }
+  // Pending: offer registration for account-creation flows. Existing
+  // accounts respond via the desktop Invitations app.
+  const btn = document.createElement("button");
+  btn.textContent = info.invitation_type === "platform"
+    ? "Create your account" : "Create account & accept";
+  btn.onclick = () => { show("stepRegister");
+                        $("fEmail").value = info.recipient_email;
+                        err("regErr", ""); };
+  area.appendChild(btn);
+  const note = document.createElement("p");
+  note.className = "note";
+  note.textContent =
+    "Already have a MarwanaOS account? Sign in on the desktop app " +
+    "and answer this invitation in the Invitations center.";
+  area.appendChild(note);
+}
+
+/* ---------------- registration ---------------- */
+$("btnRegister").onclick = async () => {
+  err("regErr", "");
+  const body = {
+    email: $("fEmail").value.trim(),
+    username: $("fUsername").value.trim(),
+    display_name: $("fDisplay").value.trim(),
+    age: parseInt($("fAge").value, 10),
+    password: $("fPassword").value,
+    invitation_token: token,
+  };
+  if (!body.email || !body.username || !body.display_name ||
+      !body.password || !body.age) {
+    err("regErr", "All fields are required."); return;
+  }
+  $("btnRegister").disabled = true;
+  const r = await api("/auth/register", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(body)});
+  $("btnRegister").disabled = false;
+  if (r.status === 201) {
+    accessToken = r.body.access_token;
+    show("stepVerify");
+  } else {
+    err("regErr", apiErr(r.body, "Registration failed."));
+  }
+};
+
+/* ---------------- verify + accept ---------------- */
+$("btnVerify").onclick = async () => {
+  err("verErr", "");
+  // Dev-mode helper: pull the newest verify token from the outbox.
+  try {
+    const ob = await api("/dev/outbox");
+    const msgs = (ob.body && (ob.body.messages || ob.body)) || [];
+    const mine = [...msgs].reverse().find(
+      m => m.kind === "verify_email" && m.to === $("fEmail").value.trim());
+    if (mine && mine.payload && mine.payload.token) {
+      const c = await api("/auth/verify-email/confirm", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({token: mine.payload.token})});
+      if (c.status === 200) return acceptInvite();
+      err("verErr", apiErr(c.body, "Verification failed."));
+      return;
+    }
+  } catch (e) { /* dev endpoint unavailable */ }
+  err("verErr",
+      "Verification token not found in dev outbox. Verify your " +
+      "email, then reload this page.");
+};
+
+async function acceptInvite() {
+  const r = await api("/invitations/accept-by-token", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({token: token})});
+  if (r.status === 200) {
+    badge("Accepted", "accepted");
+    show("stepDone");
+    $("doneMsg").textContent =
+      info.invitation_type === "document_share"
+        ? "Invitation accepted — you now have " +
+          (info.permission || "viewer") +
+          " access to \"" + (info.target_name || "the document") +
+          "\". Open MarwanaOS Share on the desktop to view it."
+        : "Welcome to MarwanaOS! Your account is ready — sign in " +
+          "on the desktop app to get started.";
+    return;
+  }
+  err("verErr", apiErr(r.body, "Could not accept the invitation."));
+  show("stepVerify");
+}
+
+load();
+</script>
+</body>
+</html>

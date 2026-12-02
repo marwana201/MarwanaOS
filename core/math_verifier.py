@@ -1,4 +1,4 @@
-"""Local, independent mathematical verification engine for MARWANA AI.
+"""Local, independent mathematical verification engine for MarwanAI.
 
 Provides deterministic, offline verification of:
 1. Primitive functions (antiderivatives) by differentiating F(x) and comparing to f(x).

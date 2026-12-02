@@ -5,3 +5,4 @@ psutil>=5.9,<8
 pygame>=2.6,<3
 av>=15,<20
 pyinstaller>=6.0,<7
+pywebview>=6.0,<7

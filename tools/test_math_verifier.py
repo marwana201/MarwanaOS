@@ -1,4 +1,4 @@
-"""Tests for MARWANA AI Math Verifier."""
+"""Tests for MarwanAI Math Verifier."""
 from fractions import Fraction
 from pathlib import Path
 import sys

@@ -1,0 +1,138 @@
+"""Pydantic schemas for MarwanaOS Share (Phase E)."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class DocumentCreate(BaseModel):
+    doc_type: str = "whiteboard"
+    filename: str = Field(default="document.mwb", max_length=255)
+    display_name: str | None = Field(default=None, max_length=200)
+    content_base64: str = Field(min_length=1)
+
+
+class DocumentOut(BaseModel):
+    id: str
+    doc_type: str
+    filename: str
+    display_name: str
+    mime_type: str
+    size_bytes: int
+    current_version: int
+    status: str
+    owner_user_id: str
+    permission: str
+    shared_account_count: int | None = None
+    active_link_count: int | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class SharedWithMeOut(BaseModel):
+    id: str
+    doc_type: str
+    filename: str
+    display_name: str
+    size_bytes: int
+    current_version: int
+    permission: str
+    owner_user_id: str
+
+
+class ContentOut(BaseModel):
+    content_base64: str
+    version: int
+
+
+class SaveRequest(BaseModel):
+    content_base64: str = Field(min_length=1)
+    base_version: int = Field(ge=1)
+
+
+class ShareCreate(BaseModel):
+    recipient: str = Field(min_length=1, max_length=200)
+    permission: Literal["viewer", "editor"] = "viewer"
+
+
+class SharePermissionUpdate(BaseModel):
+    permission: Literal["viewer", "editor"]
+
+
+class ShareOut(BaseModel):
+    id: str
+    permission: str
+    recipient_username: str | None = None
+    recipient_user_id: str
+    revoked: bool
+    created_at: datetime | None = None
+
+
+class LinkCreate(BaseModel):
+    permission: Literal["viewer", "editor"] = "viewer"
+    password: str | None = Field(default=None, min_length=4,
+                                 max_length=200)
+    expires_at: datetime | None = None
+
+
+class LinkUpdate(BaseModel):
+    permission: Literal["viewer", "editor"] | None = None
+    expires_at: datetime | None = None
+    set_expires: bool = False
+    password: str | None = Field(default=None, min_length=4,
+                                 max_length=200)
+    clear_password: bool = False
+
+
+class LinkCreatedOut(BaseModel):
+    link: dict[str, Any]
+    url: str
+    token: str  # shown exactly once — never retrievable again
+
+
+class LinkOut(BaseModel):
+    id: str
+    permission: str
+    has_password: bool
+    expires_at: datetime | None = None
+    revoked: bool
+    expired: bool
+    last_accessed_at: datetime | None = None
+    access_count: int
+    created_at: datetime | None = None
+
+
+class PublicMetaOut(BaseModel):
+    title: str
+    doc_type: str
+    permission: str
+    has_password: bool
+    version: int
+    size_bytes: int
+
+
+class PublicContentOut(BaseModel):
+    content_base64: str
+    version: int
+    permission: str
+
+
+class VersionOut(BaseModel):
+    version_no: int
+    size_bytes: int
+    created_by: str
+    created_at: datetime | None = None
+
+
+class EventOut(BaseModel):
+    id: str
+    action: str
+    actor_user_id: str | None = None
+    share_link_id: str | None = None
+    detail: dict[str, Any] | None = None
+    created_at: datetime | None = None

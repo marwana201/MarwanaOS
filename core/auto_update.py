@@ -41,6 +41,12 @@ class UpdateCheckStatus:
     is_available: bool
     release_notes: str = ""
     error_message: str | None = None
+    # Phase A (Owner Console 2.0): signature/channel metadata for display.
+    # manifest_verified is True only when the Ed25519-signed manifest path
+    # produced this status; False for the unsigned legacy fallback; None
+    # when no check has completed.
+    manifest_verified: bool | None = None
+    channel: str | None = None
 
 
 class AutoUpdateService:
@@ -62,6 +68,7 @@ class AutoUpdateService:
         self._initialized = True
         self._lock = threading.RLock()
         self._is_checking = False
+        self._installing = False
         self._last_status: UpdateCheckStatus | None = None
 
     def get_last_status(self) -> UpdateCheckStatus | None:
@@ -134,14 +141,7 @@ class AutoUpdateService:
                 },
                 publisher="AutoUpdateService",
             )
-            notification_service.notify(
-                title="MarwanaOS Update Available",
-                message=f"Version {status.latest_version} is ready (current: {status.current_version}).",
-                source_app="System Update",
-                priority=NotificationPriority.HIGH,
-                category=NotificationCategory.UPDATE,
-                persistent=True,
-            )
+            self._notify_update_once(status)
 
         with self._lock:
             self._last_status = status
@@ -188,6 +188,8 @@ class AutoUpdateService:
                 current_version=current_ver,
                 latest_version=result.version,
                 is_available=False,
+                manifest_verified=True,
+                channel=channel,
             )
 
         return UpdateCheckStatus(
@@ -199,6 +201,8 @@ class AutoUpdateService:
                 f"MarwanaOS v{result.version} is now available "
                 f"({result.asset.filename if result.asset else 'signed release'})."
             ),
+            manifest_verified=True,
+            channel=channel,
         )
 
     def _check_legacy(self, current_ver: str) -> UpdateCheckStatus:
@@ -215,6 +219,7 @@ class AutoUpdateService:
                     latest_version=None,
                     is_available=False,
                     error_message="Could not reach update server. Check network connection.",
+                    manifest_verified=False,
                 )
             else:
                 has_update = compare_versions(latest_ver, current_ver)
@@ -224,6 +229,7 @@ class AutoUpdateService:
                     latest_version=latest_ver,
                     is_available=has_update,
                     release_notes=f"MarwanaOS v{latest_ver} is now available.",
+                    manifest_verified=False,
                 )
 
         except Exception as err:
@@ -234,9 +240,49 @@ class AutoUpdateService:
                 latest_version=None,
                 is_available=False,
                 error_message=str(err),
+                manifest_verified=False,
             )
 
         return status
+
+    def _notify_update_once(self, status: UpdateCheckStatus) -> None:
+        """Dispatch the persistent update notification once per version.
+
+        Every check (startup + manual) used to fire a new persistent
+        notification for the same release — notification spam on each
+        boot. The last notified version is persisted under
+        ``updates.notified_version``; a newer release notifies again.
+        """
+        try:
+            from core.config import load_config, save_config
+            config = load_config()
+            updates = config.setdefault("updates", {})
+            if updates.get("notified_version") == status.latest_version:
+                return
+            notification_service.notify(
+                title="MarwanaOS Update Available",
+                message=f"Version {status.latest_version} is ready (current: {status.current_version}).",
+                source_app="System Update",
+                priority=NotificationPriority.HIGH,
+                category=NotificationCategory.UPDATE,
+                persistent=True,
+            )
+            updates["notified_version"] = status.latest_version
+            save_config(config)
+        except Exception as err:
+            logger.debug("Update notification dedup failed: %s", err)
+            # Never lose the alert over a config-write problem.
+            try:
+                notification_service.notify(
+                    title="MarwanaOS Update Available",
+                    message=f"Version {status.latest_version} is ready (current: {status.current_version}).",
+                    source_app="System Update",
+                    priority=NotificationPriority.HIGH,
+                    category=NotificationCategory.UPDATE,
+                    persistent=True,
+                )
+            except Exception:
+                pass
 
     # ------------------------------------------------------------------
     # Update installation hand-off to the standalone updater process
@@ -256,6 +302,14 @@ class AutoUpdateService:
         if status is None or not status.is_available or not status.latest_version:
             logger.warning("install_update called without a verified available update.")
             return False
+
+        with self._lock:
+            if self._installing:
+                # A hand-off is already underway — spawning a second
+                # updater process would race the file swap.
+                logger.info("install_update ignored: hand-off already in progress.")
+                return True
+            self._installing = True
 
         project_root = Path(__file__).resolve().parent.parent
         if getattr(sys, "frozen", False):
@@ -283,10 +337,22 @@ class AutoUpdateService:
                     cwd=str(app_dir),
                 )
             logger.info("Update hand-off to MarwanaOS-Updater started for v%s.", status.latest_version)
+            # The app normally exits right after hand-off; if the updater
+            # fails and the app survives, allow a retry after a cooldown
+            # instead of blocking installs for the rest of the session.
+            timer = threading.Timer(120.0, self._reset_installing)
+            timer.daemon = True
+            timer.start()
             return True
         except Exception as err:
+            with self._lock:
+                self._installing = False
             logger.error("Could not launch updater process: %s", err, exc_info=True)
             return False
+
+    def _reset_installing(self) -> None:
+        with self._lock:
+            self._installing = False
 
     @staticmethod
     def _launch_elevated_if_needed(updater_exe: Path, args: list, install_dir: Path) -> None:

@@ -1,4 +1,4 @@
-"""Tests for MARWANA AI Conversation Intelligence and Intent Recognition."""
+"""Tests for MarwanAI Conversation Intelligence and Intent Recognition."""
 from pathlib import Path
 import sys
 
@@ -74,7 +74,7 @@ def test_supported_social_intents():
         match = classify_social_intent(text)
         assert match is not None, f"Expected identity query for '{text}'"
         assert match.intent == SocialIntent.IDENTITY_QUERY
-        assert "MARWANA AI" in match.response
+        assert "MarwanAI" in match.response
 
     # Creator Query
     for text in ["Wie heeft jou gemaakt?", "Wie is je maker?", "Wie is jouw maker?", "Wie is Marwan Meftah?", "Wie is Marwana20?"]:

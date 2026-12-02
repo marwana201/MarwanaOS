@@ -259,7 +259,7 @@ def session_preview(session: dict) -> dict:
 def export_session(session, target, markdown=False):
     lines = [f"# {session.get('title', 'MARWANA CHAT')}" if markdown else session.get("title", "MARWANA CHAT"), ""]
     for message in session.get("messages", []):
-        role = "Jij" if message.get("role") == "user" else "MARWANA AI"
+        role = "Jij" if message.get("role") == "user" else "MarwanAI"
         stamp = message.get("at", "")[:19].replace("T", " ")
         lines.extend(([f"## {role} — {stamp}", message.get("content", ""), ""] if markdown else
                       [f"{role} — {stamp}", message.get("content", ""), ""]))
@@ -294,7 +294,7 @@ def export_session_advanced(session: dict, target: str | Path, format_type: str 
     if fmt == "html":
         rows = []
         for m in messages:
-            role = "Jij" if m.get("role") == "user" else "MARWANA AI"
+            role = "Jij" if m.get("role") == "user" else "MarwanAI"
             stamp = (m.get("at", "")[:19]).replace("T", " ")
             cls = "user" if m.get("role") == "user" else "assistant"
             content = _escape_html(m.get("content", "")).replace("\n", "<br>")
@@ -333,7 +333,7 @@ def export_session_advanced(session: dict, target: str | Path, format_type: str 
     if fmt == "txt":
         lines = [title, "=" * len(title), ""]
         for m in messages:
-            role = "Jij" if m.get("role") == "user" else "MARWANA AI"
+            role = "Jij" if m.get("role") == "user" else "MarwanAI"
             stamp = (m.get("at", "")[:19]).replace("T", " ")
             lines.append(f"{role} [{stamp}]:")
             lines.append(m.get("content", ""))
@@ -369,7 +369,9 @@ def import_session(file_path: str | Path) -> dict:
                     messages.append({"role": current_role, "content": "\n".join(current_lines).strip()})
                     current_lines = []
                 current_role = "user"
-            elif line.startswith("## MARWANA AI") or line.startswith("MARWANA AI [") or line.startswith("MARWANA AI —"):
+            elif (line.startswith("## MarwanAI") or line.startswith("## MARWANA AI")
+                    or line.startswith("MarwanAI [") or line.startswith("MARWANA AI [")
+                    or line.startswith("MarwanAI —") or line.startswith("MARWANA AI —")):
                 if current_role and current_lines:
                     messages.append({"role": current_role, "content": "\n".join(current_lines).strip()})
                     current_lines = []

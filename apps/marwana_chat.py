@@ -22,18 +22,19 @@ from core.chat_sessions import (archive_session, cleanup_empty_sessions, delete_
                                 get_session, import_session, new_session, pin_session,
                                 save_session, session_preview, sessions)
 from core.config import load_config, save_config
-from core.window_manager import register_window
+from core.window_manager import (clear_window_content, maximize_window,
+                                 register_window)
 from ui.chat_formatting import configure_tags, render_messages, render_transcript
-from ui.design import NAVY, PANEL, PANEL_ACTIVE, CYAN, TEXT, MUTED, primary
+from ui.design import BG, BG_ALT, BG_DEEPEST, CYAN, MUTED, NAVY, PANEL, PANEL_ACTIVE, TEXT, primary
 
 # ─── Theme Definitions ───────────────────────────────────────────────────────
 
 THEMES = {
     "scientific_dark": {
         "label": "Scientific Dark",
-        "bg": "#070E17", "sidebar": "#0B121B", "header": "#0D1621", "chat_bg": "#07101B",
+        "bg": BG_DEEPEST, "sidebar": BG, "header": BG_ALT, "chat_bg": "#080E16",
         "input_bg": PANEL, "accent": CYAN, "text": TEXT, "muted": MUTED,
-        "user_msg_bg": "#0E1A27", "ai_msg_bg": "#0A1420", "selected": PANEL_ACTIVE,
+        "user_msg_bg": "#10202E", "ai_msg_bg": "#0C1622", "selected": PANEL_ACTIVE,
     },
     "midnight": {
         "label": "Midnight",
@@ -207,6 +208,43 @@ _MATH_NL = {
     "unsupported": "Buiten bereik van de controle",
     "failed": "Controle mislukt",
     "not_checked": "Niet gecontroleerd",
+}
+# Fase 6.6: task-metadata labels (classifications, never judgements)
+_TASK_INTENT_NL = {
+    "lesson_plan_create": "lesplan maken",
+    "lesson_plan_review": "lesplan beoordelen",
+    "lesson_plan_grade": "lesplan becijferen",
+    "lesson_plan_improve": "lesplan verbeteren",
+    "math_calculation": "wiskundige berekening",
+    "math_explanation": "wiskundige uitleg",
+    "general_question": "algemene vraag",
+}
+_TASK_RESPONSE_NL = {
+    "lesson_plan": "lesplan",
+    "didactic_review": "didactische beoordeling",
+    "grade_report": "cijferbeoordeling",
+    "improvement_proposal": "verbeteringsvoorstel",
+    "worked_math": "uitgewerkte berekening",
+    "general_explanation": "algemene uitleg",
+}
+_TASK_CONF_NL = {"high": "hoog", "medium": "gemiddeld", "low": "laag"}
+_TASK_WARN_NL = {
+    "response_type_mismatch": "Antwoordtype wijkt af van de gevraagde "
+                               "taak — het antwoord is anders ingedeeld "
+                               "dan de vraag suggereert.",
+    "missing_referent": "Geen eenduidige bron in de conversatie "
+                        "gevonden voor deze verwijzing.",
+    "fallback_referent_kind": "De referentie is een tussenbericht "
+                               "(bijv. een beoordeling), niet het "
+                               "oorspronkelijke bronmateriaal.",
+    "combined_intent": "De vraag combineerde meerdere handelingen; "
+                       "alleen de eerste is als hoofddoel geregistreerd.",
+    "low_intent_confidence": "De herkende taak is onzeker.",
+    "low_response_confidence": "De indeling van het antwoord is onzeker.",
+    "unknown_intent": "De gebruikersintentie kon niet betrouwbaar "
+                      "worden herkend.",
+    "unknown_response_type": "Het antwoordtype kon niet betrouwbaar "
+                              "worden herkend.",
 }
 _STRUCT_STATE_NL = {
     "present": "Aanwezig",
@@ -494,24 +532,149 @@ def _quality_report_model(q) -> list[dict]:
     improved = bool(q.get("improved"))
     rounds = int(q.get("rounds") or 0)
     vrows = []
-    if improved:
+    compare = None
+    imp = q.get("improvement")
+    if isinstance(imp, dict) and imp.get("decision"):
+        # Fase 5B.8D: explicit attempt record — decision + reason + (for
+        # rejected only) the proposed text, capped upstream.
+        decision = str(imp.get("decision"))
+        reason = str(imp.get("reason") or "")
+        prop_text = imp.get("text")
+        if decision == "accepted":
+            vrows.append(("Resultaat", "Voorgestelde verbetering "
+                                       "toegepast — het oorspronkelijke "
+                                       "antwoord blijft beschikbaar via "
+                                       "‹ ›", "good"))
+        elif decision == "rejected":
+            vrows.append(("Resultaat", "Voorgestelde verbetering "
+                                       "afgewezen — origineel antwoord "
+                                       "blijft actief", "warn"))
+            if isinstance(prop_text, str) and prop_text.strip():
+                compare = {"kind": "rejected",
+                           "label": "Voorgestelde (niet-toegepaste) versie",
+                           "text": prop_text,
+                           "note": ("Deze tekst is alleen ter inzage — "
+                                    "deze is NIET via ‹ › te selecteren.")}
+        else:  # failed — technical, never a content verdict
+            vrows.append(("Resultaat", "Verbeterpoging technisch "
+                                       "mislukt — origineel antwoord "
+                                       "ongewijzigd", "warn"))
+        if reason:
+            vrows.append(("Reden", reason[:300], "muted"))
+        if imp.get("truncated"):
+            vrows.append(("Let op", "Voorgestelde tekst is afgekapt "
+                                    "weergegeven.", "muted"))
+    elif improved:
         vrows.append(("Resultaat", "Verbeterde versie toegepast — het "
                                    "oorspronkelijke antwoord blijft "
                                    "herleidbaar via ‹ ›", "good"))
+        inote = str(q.get("improvement_note") or "")
+        if inote:
+            vrows.append(("Reden", inote[:300], "muted"))
     elif rounds:
         vrows.append(("Resultaat", "Verbetering uitgevoerd maar niet "
                                    "toegepast", "warn"))
+        inote = str(q.get("improvement_note") or "")
+        if inote:
+            vrows.append(("Reden", inote[:300], "muted"))
     elif str(q.get("improvement_note") or ""):
         vrows.append(("Resultaat", "Geen verbetering toegepast", "muted"))
+        vrows.append(("Reden", str(q.get("improvement_note"))[:300],
+                      "muted"))
     else:
         vrows.append(("Resultaat", "Geen verbetering nodig of "
                                    "uitgevoerd", "muted"))
-    inote = str(q.get("improvement_note") or "")
-    if inote:
-        vrows.append(("Reden", inote[:300], "muted"))
-    sections.append({"title": "Verbetering", "rows": vrows})
+    sec = {"title": "Verbetering", "rows": vrows}
+    if compare:
+        sec["compare"] = compare
+    sections.append(sec)
+
+    # ---- Fase 6.6: taakcontext & classificatie (collapsible, last) ----
+    task = q.get("task")
+    if isinstance(task, dict) and task:
+        sections.append(_task_metadata_section(task))
 
     return sections
+
+
+def _task_metadata_section(task: dict) -> dict:
+    """Display model for QualityReport.task (Fase 6.4/6.5 metadata).
+
+    Presentational labels only — classifications, never judgements.
+    Missing/invalid fields are simply omitted; nothing is invented.
+    """
+    rows: list[tuple] = []
+
+    def sval(key):
+        v = task.get(key)
+        return str(v).strip() if v is not None else ""
+
+    intent = sval("intent")
+    if intent:
+        nl = _TASK_INTENT_NL.get(intent, intent)
+        conf = _TASK_CONF_NL.get(sval("intent_confidence"), "")
+        rows.append(("Taak", nl + (f" ({conf})" if conf else ""), ""))
+
+    rtype = sval("response_type")
+    if rtype:
+        nl = _TASK_RESPONSE_NL.get(rtype, rtype)
+        conf = _TASK_CONF_NL.get(sval("response_confidence"), "")
+        rows.append(("Antwoordtype",
+                     nl + (f" ({conf})" if conf else ""), ""))
+
+    confs = []
+    for key, label in (("intent_confidence", "intent"),
+                       ("response_confidence", "antwoord"),
+                       ("strategy_confidence", "strategie")):
+        c = _TASK_CONF_NL.get(sval(key))
+        if c:
+            confs.append(f"{label}: {c}")
+    if confs:
+        rows.append(("Betrouwbaarheid", " · ".join(confs), "muted"))
+
+    ref = task.get("referent")
+    if isinstance(ref, dict):
+        kind_nl = {"lesson_plan": "lesplan",
+                   "didactic_review": "didactische beoordeling",
+                   "grade_report": "cijferbeoordeling",
+                   "improvement_proposal": "verbeteringsvoorstel",
+                   "math_answer": "wiskundig antwoord"}.get(
+                       str(ref.get("kind") or ""),
+                       str(ref.get("kind") or "onbekend"))
+        role_nl = {"user": "jouw bericht",
+                   "assistant": "MarwanAI-antwoord"}.get(
+                       str(ref.get("role") or ""), "onbekend")
+        rows.append(("Bronreferentie", f"{kind_nl} uit {role_nl}", "muted"))
+
+    sec_intents = task.get("secondary_intents")
+    sec_responses = task.get("secondary_response_types")
+    extra = []
+    if isinstance(sec_intents, (list, tuple)) and sec_intents:
+        extra.append("intenties: " + ", ".join(
+            _TASK_INTENT_NL.get(str(i), str(i)) for i in sec_intents[:4]))
+    if isinstance(sec_responses, (list, tuple)) and sec_responses:
+        extra.append("antwoordtypen: " + ", ".join(
+            _TASK_RESPONSE_NL.get(str(r), str(r))
+            for r in sec_responses[:4]))
+    if extra:
+        rows.append(("Aanvullend", " · ".join(extra), "muted"))
+
+    warnings = task.get("strategy_warnings")
+    if isinstance(warnings, (list, tuple)):
+        for w in warnings[:6]:
+            wnl = _TASK_WARN_NL.get(str(w))
+            if wnl:
+                rows.append(("Waarschuwing", wnl, "warn"))
+            elif str(w).strip():
+                rows.append(("Waarschuwing", str(w)[:200], "warn"))
+
+    rows.append(("Toelichting",
+                 "Classificaties zijn inschattingen van taak en antwoord, "
+                 "geen kwaliteitslabels. Waarschuwingen zijn geen "
+                 "inhoudelijke foutstatus; strategische controles zijn "
+                 "nog niet uitgevoerd.", "muted"))
+    return {"title": "Taakcontext en classificatie", "rows": rows,
+            "collapsible": True}
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -527,6 +690,9 @@ class MarwanaChat:
         self.window.minsize(860, 560)
         self.window.configure(fg_color=NAVY)
         register_window(self.window, "MARWANA CHAT")
+        # Open maximized via the custom WindowManager so the maximize/restore
+        # chrome state stays consistent; 1200x780 remains the restore size.
+        self.window.after_idle(lambda: maximize_window(self.window))
 
         # State
         self.session = None
@@ -536,6 +702,8 @@ class MarwanaChat:
         self._poll_job = None
         self._answer = ""
         self._diagnostics = {}
+        self._tool_executor = None
+        self._tool_results = []
         # Active-generation binding: which session owns the running stream.
         # Navigation is allowed mid-generation; all stream writes go to
         # _gen_sid, never to whatever chat happens to be displayed.
@@ -543,6 +711,16 @@ class MarwanaChat:
         self._gen_user_message = None
         self._gen_attachments: list = []
         self._gen_model_message = None
+        self._gen_vision = False
+        # Live-progress state (G2.5 ext): real backend phases only —
+        # thinking fragments are counted/timed, never displayed raw.
+        self._gen_started = 0.0
+        self._first_event_at = None
+        self._thinking_active = False
+        self._think_start = 0.0
+        self._think_chars = 0
+        self._content_started = False
+        self._last_progress = ""
         self._active_model = None
         self._attached_files: list[Path] = []
         self._multi_select_mode = False
@@ -621,6 +799,11 @@ class MarwanaChat:
         self.search = ctk.CTkEntry(search_row, placeholder_text="🔍 Zoeken...", height=32,
                                     fg_color=t["input_bg"], border_width=0)
         self.search.pack(side="left", fill="x", expand=True)
+        try:
+            from core import text_limits
+            text_limits.guard_paste(self.search, "search")
+        except Exception:
+            pass
         self.search.bind("<KeyRelease>", self._on_search_key)
 
         # Sort/filter row
@@ -700,6 +883,11 @@ class MarwanaChat:
                                          height=26, fg_color=t["input_bg"], border_width=0,
                                          font=(t["font_family"], t["font_size"]))
         self.search_entry.pack(side="left", fill="x", expand=True, padx=(10, 6), pady=4)
+        try:
+            from core import text_limits
+            text_limits.guard_paste(self.search_entry, "search")
+        except Exception:
+            pass
         self.search_entry.bind("<Return>", lambda _e: self._search_step(1))
         self.search_entry.bind("<Shift-Return>", lambda _e: self._search_step(-1))
         self.search_entry.bind("<Escape>", lambda _e: self._toggle_transcript_search())
@@ -767,6 +955,12 @@ class MarwanaChat:
         ctk.CTkButton(input_btns, text="📎", command=self._attach_file, **ibtn_cfg).pack(side="left", padx=1)
         ctk.CTkButton(input_btns, text="😊", command=self._open_emoji_picker, **ibtn_cfg).pack(side="left", padx=1)
         ctk.CTkButton(input_btns, text="∑", command=self._open_math_input, **ibtn_cfg).pack(side="left", padx=1)
+        # G3.5: explicit per-message "prefer cloud" toggle — only ever
+        # honoured when every consent/budget/key gate also passes.
+        self.cloud_btn = ctk.CTkButton(
+            input_btns, text="☁", command=self._toggle_prefer_cloud,
+            **ibtn_cfg)
+        self.cloud_btn.pack(side="left", padx=1)
 
         self.input = ctk.CTkTextbox(input_frame, height=68, fg_color="transparent",
                                      text_color=t["text"], wrap="word", border_width=0,
@@ -776,20 +970,60 @@ class MarwanaChat:
         # Bind enter/shift+enter
         self.input.bind("<Return>", self._handle_enter)
         self.input.bind("<Shift-Return>", self._handle_shift_enter)
+        try:
+            from core import text_limits
+            text_limits.guard_paste(self.input, "ai_prompt")
+        except Exception:
+            pass
 
         # Right column: mode + send/stop
         right_col = ctk.CTkFrame(compose, fg_color="transparent", width=170)
         right_col.pack(side="right", fill="y")
 
+        # G3.5.2: provider selector — writes ai.provider_mode directly,
+        # the SAME source of truth Settings uses. "Cloud" maps to
+        # cloud_only: Gemini or a clear gate error, never a silent
+        # local answer. "Automatisch" keeps hybrid_auto routing.
+        self.provider_var = ctk.StringVar(
+            value=self._provider_choice_label())
+        self.provider_menu = ctk.CTkOptionMenu(
+            right_col, values=["Lokaal", "Cloud", "Automatisch"],
+            variable=self.provider_var, width=155, height=30,
+            command=self._on_provider_pick)
+        self.provider_menu.pack(pady=(0, 4))
+
         self.mode = ctk.CTkOptionMenu(right_col, values=["Balanced+ Mode"], width=155, height=30,
                                        command=self.mode_changed)
         self.mode.pack(pady=(0, 4))
+
+        # G3.5.2: cloud model picker — meaningful for Cloud & Automatisch.
+        self.cloud_model_var = ctk.StringVar(value="")
+        self.cloud_model_menu = ctk.CTkOptionMenu(
+            right_col, values=["— geen —"],
+            variable=self.cloud_model_var, width=155, height=30,
+            command=self._on_cloud_model_pick)
+        self.cloud_model_menu.pack(pady=(0, 4))
+        self._cloud_model_names = {}
+        self._cloud_discovered = None
+        self._cloud_models_requested = False
+        self._actual_provider = None
+        self._sync_selector_state()
         self.send_button = primary(right_col, "Versturen ➤", self.send, width=155, height=34)
         self.send_button.pack(pady=(0, 4))
         self.stop_button = ctk.CTkButton(right_col, text="■ Stop", width=155, height=30,
                                           state="disabled", command=self.stop,
                                           fg_color="#4D3035", hover_color="#69363E")
         self.stop_button.pack()
+        # G3.5.1: compact provider indicator — shows the CONFIGURED
+        # route (selected/preferred), never claims an actual connection.
+        # The real provider used per request appears in the status line
+        # during generation and in diagnostics afterwards.
+        self.provider_badge = ctk.CTkLabel(
+            right_col, text="", font=("Segoe UI", 9),
+            text_color=t["muted"], anchor="e", justify="right",
+            wraplength=160)
+        self.provider_badge.pack(pady=(4, 0))
+        self._update_provider_badge()
 
         # Footer
         footer_text = "Ctrl+Enter verstuurt · /onthoud & /geheugen voor geheugen · Markdown, wiskunde en code lokaal gerenderd"
@@ -941,10 +1175,11 @@ class MarwanaChat:
         rec = self._last_answer_record()
         if not rec:
             return None
-        title = (self.session.get("title") or "MARWANA AI-antwoord")[:80]
-        doc = {"id": uuid4().hex, "title": title,
-               "subtitle": "Gegenereerd door MARWANA AI", "level": "Standaard",
-               "blocks": []}
+        title = (self.session.get("title") or "MarwanAI-antwoord")[:80]
+        doc = {"schema_version": 2, "id": uuid4().hex, "kind": "worksheet",
+               "title": title,
+               "subtitle": "Gegenereerd door MarwanAI", "level": "Standaard",
+               "curriculum": {}, "meta": {}, "blocks": []}
         paragraphs = [p.strip() for p in rec.get("content", "").split("\n\n") if p.strip()]
         for para in paragraphs[:60]:
             doc["blocks"].append(new_block("text", para))
@@ -989,7 +1224,10 @@ class MarwanaChat:
     def refresh_runtime(self):
         available, models, message = ollama_status()
         modes = available_model_modes(models)
-        labels = [mode["name"] + ("" if mode["available"] else " · ontbreekt") for mode in modes]
+        labels = [mode["name"]
+                  + ("" if mode["available"] else " · ontbreekt")
+                  + (" · beeld" if mode.get("vision") and mode["available"] else "")
+                  for mode in modes]
         self.mode.configure(values=labels)
         config = load_config().get("ai", {})
         selected = config.get("last_mode", "Balanced+ Mode")
@@ -1144,6 +1382,11 @@ class MarwanaChat:
         value = simpledialog.askstring("Gesprek hernoemen", "Naam:", initialvalue=sess["title"],
                                         parent=self.window)
         if value and value.strip():
+            from core import text_limits
+            checked = text_limits.validate_text(value.strip(), "title")
+            if not checked.ok:
+                messagebox.showerror("Naam te lang", checked.message)
+                return
             sess["title"] = value.strip()
             save_session(sess)
             if self.session and self.session["id"] == session_id:
@@ -1304,7 +1547,7 @@ class MarwanaChat:
             raw.insert("end", "📎 " + ", ".join(self._gen_attachments) + "\n",
                        "user_stamp")
         raw.insert("end", "\n", "user")
-        raw.insert("end", "MARWANA AI\n", "assistant")
+        raw.insert("end", "MarwanAI\n", "assistant")
         if self._answer:
             raw.insert("end", self._answer)
         if self._theme_config.get("auto_scroll", True):
@@ -1446,7 +1689,8 @@ class MarwanaChat:
     # ─── File Attachments ─────────────────────────────────────────────────
 
     def _attach_file(self):
-        filetypes = [("Ondersteunde bestanden", " ".join(f"*{ext}" for ext in SUPPORTED_FILE_TYPES)),
+        filetypes = [("Afbeeldingen", "*.png *.jpg *.jpeg *.webp"),
+                     ("Ondersteunde bestanden", " ".join(f"*{ext}" for ext in SUPPORTED_FILE_TYPES)),
                      ("Alle bestanden", "*.*")]
         paths = filedialog.askopenfilenames(parent=self.window, title="Bestanden toevoegen",
                                              filetypes=filetypes)
@@ -1471,6 +1715,7 @@ class MarwanaChat:
             return
 
         self.attachment_bar.pack(fill="x", padx=12, pady=(4, 0))
+        from core.ai_vision import VISION_EXTENSIONS
         for fp in self._attached_files:
             ext = fp.suffix.lower()
             icon = "📄"
@@ -1482,6 +1727,11 @@ class MarwanaChat:
 
             frame = ctk.CTkFrame(self.attachment_bar, fg_color="#15212E", corner_radius=6)
             frame.pack(side="left", padx=3, pady=4)
+            if ext in VISION_EXTENSIONS:
+                photo = self._attachment_photo(fp)
+                if photo is not None:
+                    ctk.CTkLabel(frame, image=photo, text="").pack(
+                        side="left", padx=(6, 1))
             ctk.CTkLabel(frame, text=f"{icon} {fp.name}", text_color=TEXT,
                           font=("Segoe UI", 10)).pack(side="left", padx=6)
             ctk.CTkButton(frame, text="✕", width=20, height=20, fg_color="transparent",
@@ -1492,7 +1742,27 @@ class MarwanaChat:
     def _remove_attachment(self, fp: Path):
         if fp in self._attached_files:
             self._attached_files.remove(fp)
+            cache = getattr(self, "_attachment_photos", None)
+            if cache is not None:
+                cache.pop(fp, None)
         self._update_attachment_bar()
+
+    def _attachment_photo(self, fp: Path):
+        """Cached 28px thumbnail for an image attachment (CTkImage)."""
+        cache = getattr(self, "_attachment_photos", None)
+        if cache is None:
+            cache = self._attachment_photos = {}
+        if fp in cache:
+            return cache[fp]
+        try:
+            from PIL import Image
+            img = Image.open(fp)
+            img.thumbnail((28, 28))
+            photo = ctk.CTkImage(light_image=img, dark_image=img, size=(28, 28))
+            cache[fp] = photo
+            return photo
+        except Exception:
+            return None
 
     def _build_attachment_context(self) -> str:
         """Build text context from attached files to prepend to user message."""
@@ -1513,10 +1783,15 @@ class MarwanaChat:
                 total += len(content)
                 parts.append(f"[Bijlage: {fp.name}]\n```{ext.lstrip('.')}\n{content}\n```")
             elif ext in IMAGE_EXTENSIONS:
-                parts.append(f"[Afbeelding bijgevoegd: {fp.name} — beeldverwerking is niet ondersteund door het huidige model]")
+                from core.ai_vision import VISION_EXTENSIONS
+                if ext in VISION_EXTENSIONS:
+                    # Vision-capable images travel in the Ollama payload,
+                    # not as text — no note needed in the message body.
+                    continue
+                parts.append(f"[Afbeelding bijgevoegd: {fp.name} — dit format wordt niet door de vision-pipeline ondersteund]")
             else:
                 parts.append(f"[Bijlage: {fp.name} — bestandstype niet ondersteund voor verwerking]")
-        return "\n\n".join(parts) + "\n\n"
+        return ("\n\n".join(parts) + "\n\n") if parts else ""
 
     def _retrieval_context(self, message: str) -> str:
         """Surface relevant snippets from the user's own question bank and
@@ -1529,17 +1804,20 @@ class MarwanaChat:
 
         try:
             from core.math_studio import load_question_bank
+            from core.math_content import model as _mc
             for item in load_question_bank() or []:
                 if not isinstance(item, dict):
                     continue
-                hay = " ".join(str(item.get(k, "")) for k in
-                               ("prompt", "answer", "topic", "level")).casefold()
+                hay = " ".join([_mc.block_prompt_text(item),
+                               _mc.block_answer_text(item),
+                               str(item.get("topic", "")),
+                               str(item.get("level", ""))]).casefold()
                 score = len(words & set(re.findall(r"[a-zà-ÿ]{4,}", hay)))
                 if score >= 2:
                     topic = item.get("topic") or item.get("level") or ""
                     label = "Vragenbank" + (f" · {topic}" if topic else "")
-                    snippet = str(item.get("prompt", ""))
-                    answer = str(item.get("answer", "")).strip()
+                    snippet = _mc.block_prompt_text(item)
+                    answer = _mc.block_answer_text(item).strip()
                     if answer:
                         snippet += f" → {answer[:120]}"
                     hits.append((score, label, snippet[:220]))
@@ -1825,6 +2103,15 @@ class MarwanaChat:
         message = self.input.get("1.0", "end-1c").strip()
         if not message:
             return
+        try:
+            from core import text_limits
+            _chk = text_limits.validate_text(message, "ai_prompt")
+            if not _chk.ok:
+                self.connection.configure(
+                    text=_chk.message, text_color="#FF6B6B")
+                return
+        except Exception:
+            pass
 
         # Slash commands (/onthoud, /vergeet, /geheugen, /help) are handled
         # locally — they manage the cross-session user memory, not the model.
@@ -1834,6 +2121,18 @@ class MarwanaChat:
                 self.input.delete("1.0", "end")
                 self._handle_local_response(message, reply, "commando")
                 return
+
+        # G4.7.5: lesworkflow — deterministische pipeline
+        # (plan → content → preview → confirm → whiteboard.add_lesson).
+        # Grepit VÓÓR social-intent en provider-routing: "ja" of
+        # "annuleer" zijn conversație-reacties, geen modelvragen, en
+        # de pipeline is provider-onafhankelijk (Ollama én Gemini
+        # identiek, offline bruikbaar, geen betaalde calls).
+        try:
+            if self._lesson_workflow_step(message):
+                return
+        except Exception:
+            pass
 
         # Check intent first — allow local response even without Ollama.
         # The classifier gets the clean display history: model_message can
@@ -1880,18 +2179,167 @@ class MarwanaChat:
 
         mode_label = (mode_override or self.mode.get()).split(" ·")[0]
         mode = resolve_model_mode(mode_label)
+        # Config is the single source of truth — refresh the badge so a
+        # provider switch made in Settings is reflected immediately.
+        self._update_provider_badge()
+
+        # G4.2: deterministic task understanding + capability profile.
+        # Advisory metadata only — the provider architecture below
+        # (ai_model_router + chat_bridge.plan_for_chat) still decides
+        # the actual route and all G3 gates apply unchanged.
+        self._gen_intel = None
+        self._gen_math_plan = None
+        try:
+            from core import intelligent_routing as _intel
+            self._gen_intel = _intel.analyze_request(
+                message,
+                attachments=[p.name for p in self._attached_files],
+                conversation=clean_history[-12:])
+            # G4.5: math response plan (advisory) + eventuele
+            # gevalideerde visualisatie-spec.
+            from core.math_intelligence import plan_for_message
+            self._gen_math_plan = plan_for_message(
+                message, self._gen_intel)
+        except Exception:
+            self._gen_intel = None
+            self._gen_math_plan = None
+
+        # G4.5: als een gevalideerde visualisatie is gegenereerd,
+        # laat de modeldat weten (compact, geen spec-dump) en bied
+        # Whiteboard-export wanneer de gebruiker erom vraagt.
+        _viz = getattr(self._gen_math_plan, "visualization", None) \
+            if self._gen_math_plan else None
+        if _viz is not None:
+            full_message += (
+                "\n\n[Systeemnotitie: voor deze vraag is een "
+                f"geverifieerde visualisatie gegenereerd "
+                f"({getattr(_viz, 'visualization_type', 'grafiek')}: "
+                f"{getattr(_viz, 'title', '')}). Verwijs er "
+                "kort naar in je antwoord; beschrijf de grafiek "
+                "niet alsof hij er niet is.]")
+            if re.search(r"whiteboard|bord", message, re.I):
+                try:
+                    from core.math_visualizer import \
+                        to_whiteboard_items
+                    from apps.whiteboard import open_whiteboard
+                    open_whiteboard(None,
+                                    objects=to_whiteboard_items(_viz))
+                except Exception:
+                    pass
+
+        # G4.6: tool-laag — deterministische intentie→toolmapping.
+        # Alle executie loopt via ToolExecutor (registry→schema→
+        # policy→confirm); muterende tools tonen een dialog.
+        self._tool_results = []
+        try:
+            from core.ai_tools.chat_bridge import (execute_plan,
+                                                   select_tools,
+                                                   summarize_results)
+            from core.ai_tools.catalog import build_catalog
+            from core.ai_tools.executor import ToolExecutor
+            if self._tool_executor is None:
+                self._tool_executor = ToolExecutor(build_catalog({
+                    "app_registry":
+                        getattr(getattr(self, "app", None),
+                                "registry", None)}))
+            _plan = select_tools(message, self._tool_executor)
+            if _plan.requests:
+                self._tool_results = execute_plan(
+                    _plan, self._tool_executor,
+                    on_confirm=self._confirm_tool_request)
+                _note = summarize_results(self._tool_results)
+                if _note:
+                    full_message += ("\n\n[Systeemnotitie: "
+                                     + _note + "]")
+        except Exception:
+            self._tool_results = []
+
+        # Vision path: image attachments are validated/prepared locally and
+        # routed to a vision-capable model. Preparation is fast (in-memory
+        # decode + resize); inference itself stays on the worker thread.
+        from core.ai_vision import VISION_EXTENSIONS, prepare_images
+        image_paths = [fp for fp in self._attached_files
+                       if fp.suffix.lower() in VISION_EXTENSIONS]
+        prepared_images = []
+        if image_paths:
+            prepared_images, image_errors = prepare_images(image_paths)
+            for err in image_errors:
+                self.connection.configure(text=err, text_color="#D99A9A")
+            if not prepared_images:
+                return
+            from core import ai_model_router
+            decision = ai_model_router.route(
+                message, prepared_images, mode_label=mode_label,
+                config=load_config())
+            if decision.error:
+                # G3.6: no local vision model — cloud vision may still
+                # serve this request, but only through the provider path
+                # (consent/budget/key gates re-checked downstream).
+                try:
+                    from core.ai_providers import chat_bridge as _vb
+                    cloud_ok = _vb.vision_cloud_possible(load_config())
+                except Exception:
+                    cloud_ok = False
+                if not cloud_ok:
+                    self.connection.configure(text=decision.error,
+                                              text_color="#D99A9A")
+                    return
+                mode = None
+            else:
+                if decision.warning:
+                    self.connection.configure(
+                        text=decision.warning, text_color="#C6B895")
+                mode = resolve_model_mode(decision.mode_name)
+                if mode is None or not mode.get("available"):
+                    # The router already verified installation via
+                    # /api/tags; keep a minimal mode dict so the stream
+                    # can proceed.
+                    mode = {"model": decision.model, "available": True,
+                            "mode": decision.mode_name}
+            # G2.5: uncertainty-aware math-vision instruction on image
+            # requests; persisted as model_message so regenerates keep it.
+            # Applies to BOTH local and cloud vision paths (G3.6).
+            from core import ai_math_vision
+            full_message = ai_math_vision.apply_vision_instruction(full_message)
+            self._record_model_message = full_message
 
         # Remember which files were attached so they stay visible in the transcript
         self._pending_attachments = [fp.name for fp in self._attached_files]
 
-        # Try local intent first (works even if Ollama is offline)
-        social = classify_social_intent(message, clean_history)
+        # Try local intent first (works even if Ollama is offline). Image
+        # requests are always substantive — never shortcut them socially.
+        social = None if image_paths else classify_social_intent(message, clean_history)
         if social is not None:
             self._handle_local_response(message, social.response, social.intent.value)
             return
 
-        # Ollama required from here
-        if not mode or not mode["available"]:
+        # ── G3.5: provider routing ──────────────────────────────────────
+        provider_plan = None
+        provider_active = False
+        try:
+            from core.ai_providers import chat_bridge as _bridge
+            provider_plan, _consent = _bridge.plan_for_chat(
+                message, images=prepared_images or None,
+                prefer_cloud=getattr(self, "_prefer_cloud", False),
+                ask_consent=lambda: self._ask_cloud_consent(
+                    has_images=bool(prepared_images)),
+                config=load_config())
+            provider_active = bool(
+                provider_plan is not None and provider_plan.primary
+                and _bridge.plan_involves_cloud(provider_plan))
+        except Exception:
+            provider_plan = None
+            provider_active = False
+
+        if provider_plan is not None and provider_plan.primary is None:
+            from core.ai_providers import chat_bridge as _bridge
+            self.connection.configure(
+                text=_bridge.route_error_text(provider_plan),
+                text_color="#D99A9A")
+            return
+
+        # Ollama required from here — unless the provider path handles it
+        if not provider_active and (not mode or not mode["available"]):
             self.refresh_runtime()
             return
 
@@ -1903,6 +2351,8 @@ class MarwanaChat:
         self.stream_queue = Queue()
         self._answer = ""
         self._diagnostics = {}
+        self._provider_metrics = None
+        self._actual_provider = None
         self.input.configure(state="disabled")
         self.send_button.configure(state="disabled")
         self.stop_button.configure(state="normal")
@@ -1911,6 +2361,14 @@ class MarwanaChat:
         self._gen_user_message = message
         self._gen_attachments = list(self._pending_attachments)
         self._gen_model_message = self._record_model_message
+        self._gen_vision = bool(prepared_images)
+        self._gen_started = time.time()
+        self._first_event_at = None
+        self._thinking_active = False
+        self._think_start = 0.0
+        self._think_chars = 0
+        self._content_started = False
+        self._last_progress = ""
 
         # Insert user message into display.  Remember where the raw streamed
         # tail begins so finish() can re-render only this exchange instead of
@@ -1923,7 +2381,7 @@ class MarwanaChat:
         if self._pending_attachments:
             raw.insert("end", "📎 " + ", ".join(self._pending_attachments) + "\n", "user_stamp")
         raw.insert("end", "\n", "user")
-        raw.insert("end", "MARWANA AI\n", "assistant")
+        raw.insert("end", "MarwanAI\n", "assistant")
         self.messages.see("end")
         self.messages.configure(state="disabled")
 
@@ -1931,11 +2389,29 @@ class MarwanaChat:
         self._attached_files.clear()
         self._update_attachment_bar()
 
+        def _think_sink(fragment):
+            try:
+                self.stream_queue.put(("think", fragment))
+            except Exception:
+                pass
+
         def work():
             try:
-                for fragment in ollama_chat_stream(mode["model"], history, full_message,
-                                                    self.cancel_event, self._diagnostics, mode,
-                                                    check_intent=False):
+                if provider_active:
+                    self._work_provider(
+                        provider_plan, history, full_message,
+                        prepared_images, mode)
+                    return
+                if prepared_images:
+                    self.stream_queue.put(
+                        ("status", "Vision-model wordt geladen… "
+                                   "beeld wordt geanalyseerd…"))
+                for fragment in ollama_chat_stream(
+                        mode["model"], history, full_message,
+                        self.cancel_event, self._diagnostics, mode,
+                        check_intent=False, images=prepared_images or None,
+                        timeout=900 if prepared_images else 180,
+                        thinking_sink=_think_sink):
                     if self.cancel_event.is_set():
                         self.stream_queue.put(("stopped", None))
                         return
@@ -1959,7 +2435,7 @@ class MarwanaChat:
         if self._pending_attachments:
             raw.insert("end", "📎 " + ", ".join(self._pending_attachments) + "\n", "user_stamp")
         raw.insert("end", "\n", "user")
-        raw.insert("end", "MARWANA AI\n", "assistant")
+        raw.insert("end", "MarwanAI\n", "assistant")
         raw.insert("end", response + "\n\n")
         self.messages.see("end")
         self.messages.configure(state="disabled")
@@ -2007,6 +2483,22 @@ class MarwanaChat:
                 event, value = self.stream_queue.get_nowait()
                 if event == "chunk":
                     parts.append(value)
+                elif event == "think":
+                    # Raw reasoning fragments: counted and timed only —
+                    # never rendered (internal chain-of-thought).
+                    if self._first_event_at is None:
+                        self._first_event_at = time.time()
+                    if not self._thinking_active:
+                        self._thinking_active = True
+                        self._think_start = time.time()
+                        self._think_chars = 0
+                    self._think_chars += len(value or "")
+                elif event == "status":
+                    try:
+                        self.connection.configure(text=value,
+                                                  text_color=MUTED)
+                    except Exception:
+                        pass
                 else:
                     terminal = (event, value)
                     break
@@ -2014,6 +2506,8 @@ class MarwanaChat:
             pass
 
         if parts:
+            if not self._content_started:
+                self._content_started = True
             self._answer += "".join(parts)
             # Streamed text may only be painted into the chat that owns the
             # generation — never into a different session the user opened.
@@ -2026,6 +2520,8 @@ class MarwanaChat:
 
         if terminal:
             if terminal[0] == "done":
+                if isinstance(terminal[1], dict):
+                    self._provider_metrics = terminal[1]
                 self.finish(user_message)
             elif terminal[0] == "stopped":
                 self.finish_stopped()
@@ -2033,7 +2529,41 @@ class MarwanaChat:
                 self.finish_error(terminal[1])
             return
 
+        self._update_progress()
         self._poll_job = self.window.after(30, lambda: self.poll(user_message))
+
+    def _live_progress_enabled(self):
+        try:
+            return bool(load_config().get("ai", {}).get("live_progress", True))
+        except Exception:
+            return True
+
+    def _update_progress(self):
+        """Refresh the header status line with the REAL current phase.
+
+        Only backend-observed transitions are shown: waiting for the first
+        event, thinking (measured from `thinking` stream fragments) and
+        answer streaming. No fabricated steps or percentages.
+        """
+        if not self._live_progress_enabled() or self._gen_started <= 0:
+            return
+        now = time.time()
+        if self._first_event_at is None:
+            elapsed = int(now - self._gen_started)
+            text = f"Verbinding maken… {elapsed}s" if elapsed else "Verbinding maken…"
+        elif self._thinking_active and not self._content_started:
+            elapsed = int(now - self._think_start)
+            text = f"Model denkt na… {elapsed}s"
+        elif self._content_started:
+            text = "Antwoord wordt geformuleerd…"
+        else:
+            return
+        if text != self._last_progress:
+            self._last_progress = text
+            try:
+                self.connection.configure(text=text, text_color=MUTED)
+            except Exception:
+                pass
 
     def finish(self, user_message):
         # The answer belongs to the session that started the generation —
@@ -2044,6 +2574,27 @@ class MarwanaChat:
         owner = self.session if displayed else get_session(gen_sid)
         if owner is None:
             owner = {"id": gen_sid, "messages": []}
+        # G3.6: cloud (Gemini) answers bypass the inline Math Verifier
+        # inside ollama_chat_stream — run the SAME independent check
+        # here, before the answer is persisted. A Gemini answer is never
+        # assumed mathematically correct.
+        try:
+            pm0 = getattr(self, "_provider_metrics", None) or {}
+            prov0 = (pm0.get("router") or {}).get("provider")
+            if prov0 == "gemini" and self._answer:
+                from core.ai_providers import chat_bridge as _bridge
+                check = _bridge.verify_math_answer(
+                    self._gen_user_message or user_message,
+                    self._answer, prov0)
+                if check:
+                    if check.get("badge"):
+                        self._answer += check["badge"]
+                    self._diagnostics["math_verifier"] = \
+                        check.get("diagnostics", "")
+                    self._diagnostics["math_verifier_status"] = \
+                        check.get("status", "")
+        except Exception:
+            pass
         user_record = {"role": "user", "content": user_message}
         if self._gen_attachments:
             user_record["attachments"] = list(self._gen_attachments)
@@ -2052,6 +2603,22 @@ class MarwanaChat:
             user_record["model_message"] = self._gen_model_message
         self._gen_model_message = None
         assistant_record = {"role": "assistant", "content": self._answer}
+        if self._gen_vision:
+            assistant_record["vision"] = True
+            try:
+                # G2.5: bounded structured record of what the model claimed
+                # to see — observational metadata, never a verification.
+                from core import ai_math_vision
+                assistant_record["math_vision"] = \
+                    ai_math_vision.analyze_response(self._answer).to_dict()
+            except Exception:
+                pass
+        # G2.5 ext: measured thinking stats for diagnostics (counts only —
+        # raw reasoning is never persisted).
+        if self._thinking_active:
+            self._diagnostics["thinking_seconds"] = round(
+                time.time() - self._think_start, 1)
+            self._diagnostics["thinking_chars"] = self._think_chars
         if self._pending_variants:
             assistant_record["variants"] = self._pending_variants + [self._answer]
             assistant_record["active_variant"] = len(assistant_record["variants"]) - 1
@@ -2061,7 +2628,90 @@ class MarwanaChat:
         self._gen_sid = None
         self._gen_user_message = None
         self._gen_attachments = []
+        self._gen_vision = False
+        self._gen_started = 0.0
+        self._first_event_at = None
+        self._thinking_active = False
+        self._think_start = 0.0
+        self._think_chars = 0
+        self._content_started = False
+        self._last_progress = ""
         self._record_model_message = None
+        # G3.5: merge provider-router metrics (provider/model/fallback +
+        # token timings) into diagnostics — counts only, no content.
+        pm = getattr(self, "_provider_metrics", None)
+        if pm:
+            rt = pm.get("router") or {}
+            prov = rt.get("provider") or pm.get("provider")
+            model = rt.get("model") or pm.get("model")
+            if prov:
+                self._diagnostics["provider"] = prov
+            if model:
+                self._diagnostics["provider_model"] = model
+            # G3.5.2: badge shows the ACTUAL provider/model used.
+            if prov:
+                self._actual_provider = {"provider": prov,
+                                         "model": model}
+                self._update_provider_badge()
+            if rt.get("fallback"):
+                self._diagnostics["provider_fallback"] = True
+            for key in ("prompt_tokens", "generation_tokens",
+                        "total_tokens", "prompt_seconds",
+                        "generation_seconds", "total_seconds",
+                        "time_to_first_token_seconds",
+                        "generation_tokens_per_second", "context_size",
+                        "estimated_prompt_tokens", "backend",
+                        "math_verifier", "math_verifier_status"):
+                if key in pm and key not in self._diagnostics:
+                    self._diagnostics[key] = pm[key]
+            self._provider_metrics = None
+        # G4.2: task-understanding metadata (counts/labels only —
+        # never message content).
+        _intel = getattr(self, "_gen_intel", None)
+        if _intel is not None:
+            _u = getattr(_intel, "understanding", None)
+            _mp = getattr(_intel, "math_profile", None)
+            if _u is not None and getattr(_u, "primary_task", None):
+                self._diagnostics["task_type"] = _u.primary_task
+            if _mp is not None and getattr(_mp, "math_task", None):
+                self._diagnostics["math_task"] = _mp.math_task
+            if getattr(_intel, "capabilities", None):
+                self._diagnostics["task_capabilities"] = \
+                    ",".join(_intel.capabilities)
+            _ec = getattr(_intel, "educational_context", None)
+            if _ec is not None:
+                _parts = []
+                for _k in ("education_level", "topic", "audience",
+                           "lesson_phase"):
+                    _v = getattr(_ec, _k, None)
+                    if _v:
+                        _parts.append(f"{_k}={_v}")
+                if _parts:
+                    self._diagnostics["edu_context"] = \
+                        "; ".join(_parts)[:120]
+                if getattr(_ec, "clarification", None):
+                    self._diagnostics["edu_clarification"] = "yes"
+            _mp = getattr(self, "_gen_math_plan", None)
+            if _mp is not None:
+                if getattr(_mp, "math_task", None):
+                    self._diagnostics["math_task"] = _mp.math_task
+                if getattr(_mp, "visualization", None) is not None:
+                    self._diagnostics["visualization"] = \
+                        _mp.visualization.visualization_type
+                if getattr(_mp, "explanation_strategy", None):
+                    self._diagnostics["explanation_strategy"] = \
+                        _mp.explanation_strategy
+                if getattr(_mp, "verification_targets", None):
+                    self._diagnostics["verification_targets"] = \
+                        ",".join(_mp.verification_targets)
+            # G4.6: toolresultaten in diagnostics (alleen statussen).
+            _trs = getattr(self, "_tool_results", None) or []
+            if _trs:
+                self._diagnostics["tools"] = ",".join(
+                    f"{r.tool_id}:{r.status}" for r in _trs)[:160]
+            self._gen_intel = None
+            self._gen_math_plan = None
+            self._tool_results = []
         self.sending = False
         if displayed:
             self.session = saved
@@ -2082,6 +2732,249 @@ class MarwanaChat:
             # done above; just free the UI for the current chat.
             self._sync_generation_ui()
         self.refresh_sessions()
+
+    # ---------------- G4.7.5: lesworkflow ----------------
+
+    def _lesson_workflows(self) -> dict:
+        wfs = getattr(self, "_lesson_wf_map", None)
+        if wfs is None:
+            wfs = self._lesson_wf_map = {}
+        return wfs
+
+    def _lesson_workflow_step(self, message: str) -> bool:
+        """Verwerk een bericht binnen de lesworkflow.
+
+        Retourneert True als het bericht is afgehandeld (preview,
+        bevestiging, annulering of leswijziging). De plaatsing loopt
+        via ``whiteboard.add_lesson`` — dezelfde G4.6
+        ConfirmationBroker/policy-laag als andere muterende tools.
+        """
+        from core import lesson_workflow as lw
+
+        sid = self.session.get("id") if self.session else "?"
+        wfs = self._lesson_workflows()
+        wf = wfs.get(sid)
+
+        # Nieuw lesverzoek → altijd een verse workflow (vervangt
+        # een eventuele lopende; de/topic-expliciete asks winnen).
+        if lw.is_request(message):
+            try:
+                wf = lw.start(message)
+            except lw.WorkflowClarify as c:
+                wfs.pop(sid, None)
+                self._handle_local_response(
+                    message, str(c), "les-clarificatie")
+                return True
+            if wf is None:
+                return False
+            # begrens geheugengebruik: max 8 workflows; evict de
+            # oudste ANDERE sessie — nooit de huidige preview
+            if len(wfs) >= 8:
+                for k in list(wfs):
+                    if k != sid:
+                        wfs.pop(k, None)
+                        break
+            wfs[sid] = wf
+            self._handle_local_response(
+                message, lw.preview_message(wf), "les-voorbeeld")
+            return True
+
+        if wf is None:
+            return False
+
+        # Verlopen preview → niet meer bevestigbaar; vraag opnieuw.
+        if lw.is_expired(wf):
+            wfs.pop(sid, None)
+            self._handle_local_response(
+                message,
+                "Deze lespreview is verlopen. Vraag de les opnieuw "
+                "aan om een verse preview te krijgen.",
+                "les")
+            return True
+
+        action = lw.classify(message)
+        if action == "other":
+            # Onverwacht bericht — workflow blijft bewaard,-ga
+            # door naar de normale chatroute.
+            return False
+
+        if action == "cancel":
+            if wf.status == "done":
+                reply = ("Deze les is al op het whiteboard geplaatst; "
+                         "annuleren is niet meer mogelijk. Open het "
+                         "document en verwijder het indien nodig.")
+            else:
+                wfs.pop(sid, None)
+                reply = ("Les geannuleerd — er is geen whiteboard-"
+                         "document aangemaakt.")
+            self._handle_local_response(message, reply, "les")
+            return True
+
+        if action == "edit":
+            ok, note = lw.apply_edit(wf, message)
+            if ok:
+                reply = ("LES AANGEPAST — nieuwe preview\n\n"
+                         + note + "\n\n" + lw.preview_message(wf))
+            else:
+                reply = note
+            self._handle_local_response(message, reply, "les-bewerking")
+            return True
+
+        # confirm
+        if wf.status == "done":
+            self._handle_local_response(
+                message,
+                "Deze les is al geplaatst (" +
+                (wf.placed or {}).get("document_id", "") + "). "
+                "Er wordt geen tweede document aangemaakt.",
+                "les")
+            return True
+        if wf.status != "preview":
+            self._handle_local_response(
+                message, "Deze lesworkflow is niet meer actief.",
+                "les")
+            return True
+
+        # Plaatsing via de bestaande tool-laag: policy + confirmation
+        # + idempotency + audit identiek aan elke andere L2-tool.
+        req = lw.to_tool_request(wf)
+        if getattr(self, "_tool_executor", None) is None:
+            try:
+                from core.ai_tools.catalog import build_catalog
+                from core.ai_tools.executor import ToolExecutor
+                self._tool_executor = ToolExecutor(build_catalog({
+                    "app_registry":
+                        getattr(getattr(self, "app", None),
+                                "registry", None)}))
+            except Exception as e:
+                self._handle_local_response(
+                    message,
+                    f"De tool-laag kon niet worden initialiseerd "
+                    f"({type(e).__name__}).",
+                    "les")
+                return True
+        # status-invariant: placing is niet onderhandelbaar — een
+        # edit of tweede confirm tijdens executie kan niet
+        # interfereren (UI-thread is blokkerend, maar de vlag maakt
+        # de lifecycle expliciet en dekt toekomstige async-paden).
+        wf.status = "placing"
+        try:
+            res = self._tool_executor.execute(
+                req, on_confirm=self._confirm_tool_request)
+        except Exception as e:
+            wf.status = "preview"
+            self._handle_local_response(
+                message,
+                f"Plaatsing afgebroken door een onverwachte fout "
+                f"({type(e).__name__}). De preview blijft bewaard.",
+                "les")
+            return True
+        out = res.output if isinstance(res.output, dict) else {}
+
+        if res.status == "completed" and out.get("ok"):
+            wf.status = "done"
+            wf.placed = out
+            reply = lw.placement_message(out)
+        elif res.status == "completed":
+            # Tool "slaagde" maar payload says ok:false — nooit
+            # rapporteren als geslaagd. Status terug naar preview:
+            # een mislukte plaatsing mag nooit als voltooid gelden,
+            # maar retry op dezelfde spec-versie is veilig
+            # (idempotente request_id + webapp-dedup).
+            wf.status = "preview"
+            reply = lw.placement_message(
+                out if out else {"ok": False,
+                                 "error": "onverwacht_resultaat"})
+        elif res.status == "confirmation_required":
+            wf.status = "preview"
+            reply = ("Plaatsing geannuleerd — er is geen document "
+                     "aangemaakt. De preview blijft bewaard.")
+        elif res.status == "denied":
+            wf.status = "preview"
+            reply = ("De plaatsing is geweigerd door het "
+                     "beveiligingsbeleid: "
+                     + (res.error or "onbekende reden") + ".")
+        else:
+            wf.status = "preview"
+            reply = (f"Plaatsing mislukt ({res.status}"
+                     + (f": {res.error}" if res.error else "")
+                     + "). " + lw.placement_message(
+                         {"ok": False, "error": res.status}))
+        self._handle_local_response(message, reply, "les")
+        return True
+
+    def _confirm_tool_request(self, tool, request) -> bool:
+        """G4.6 — compacte bevestigingsdialog voor muterende
+        toolacties. Toont exacte tool, argumenten en perm-level;
+        Bevestigen/Annuleren is single-use (de broker additionally
+        bindt aan request_id)."""
+        result = {"ok": False}
+        try:
+            dlg = ctk.CTkToplevel(self.window)
+            dlg.title("MarwanAI — Toolbevestiging")
+            dlg.geometry("460x240")
+            dlg.configure(fg_color=NAVY)
+            dlg.transient(self.window)
+            dlg.grab_set()
+            # Zorg dat de dialog BOVEN de chat staat — een modal
+            # grab op een onzichtbare/onderliggende window blokkeert
+            # alle invoer ("kan niet typen").
+            def _raise():
+                try:
+                    dlg.lift()
+                    dlg.attributes("-topmost", True)
+                    dlg.focus_force()
+                    self.window.after(
+                        400, lambda: dlg.attributes(
+                            "-topmost", False))
+                except Exception:
+                    pass
+            dlg.after(30, _raise)
+            lvl = getattr(tool, "permission_level", 0)
+            args = getattr(request, "arguments", {}) or {}
+            arg_txt = ", ".join(
+                f"{k}={str(v)[:60]}" for k, v in
+                list(args.items())[:6]) or "(geen argumenten)"
+            ctk.CTkLabel(
+                dlg, text="MarwanAI wil een actie uitvoeren",
+                font=("Segoe UI", 13, "bold"),
+                text_color="#EAF3F8").pack(pady=(16, 4))
+            ctk.CTkLabel(
+                dlg, text=f"Tool: {tool.tool_id}",
+                font=("Consolas", 11), text_color="#9FB3C8",
+                justify="left").pack(anchor="w", padx=20)
+            ctk.CTkLabel(
+                dlg, text=f"Permissie: niveau {lvl}"
+                          + (" (muteert document)"
+                             if lvl >= 2 else ""),
+                font=("Consolas", 10), text_color="#FBBF24",
+                justify="left").pack(anchor="w", padx=20)
+            ctk.CTkLabel(
+                dlg, text=f"Argumenten: {arg_txt[:220]}",
+                font=("Consolas", 10), text_color="#9FB3C8",
+                justify="left", wraplength=420).pack(
+                    anchor="w", padx=20, pady=(4, 0))
+            btns = ctk.CTkFrame(dlg, fg_color="transparent")
+            btns.pack(pady=14)
+
+            def _ok():
+                result["ok"] = True
+                dlg.destroy()
+
+            def _no():
+                dlg.destroy()
+
+            ctk.CTkButton(btns, text="Bevestigen", width=110,
+                          fg_color="#2563EB",
+                          command=_ok).pack(side="left", padx=8)
+            ctk.CTkButton(btns, text="Annuleren", width=110,
+                          fg_color="#3A1E24",
+                          command=_no).pack(side="left", padx=8)
+            dlg.protocol("WM_DELETE_WINDOW", _no)
+            dlg.wait_window()
+        except Exception:
+            result["ok"] = False
+        return bool(result["ok"])
 
     def _render_stream_tail(self):
         """Replace the raw streamed tail with formatted messages — only the
@@ -2273,6 +3166,14 @@ class MarwanaChat:
         self._gen_user_message = None
         self._gen_attachments = []
         self._gen_model_message = None
+        self._gen_vision = False
+        self._gen_started = 0.0
+        self._first_event_at = None
+        self._thinking_active = False
+        self._think_start = 0.0
+        self._think_chars = 0
+        self._content_started = False
+        self._last_progress = ""
         self.connection.configure(text="Generatie gestopt; onvolledig antwoord niet opgeslagen.", text_color=MUTED)
         if displayed:
             self.input.configure(state="normal")
@@ -2292,6 +3193,14 @@ class MarwanaChat:
         self._gen_user_message = None
         self._gen_attachments = []
         self._gen_model_message = None
+        self._gen_vision = False
+        self._gen_started = 0.0
+        self._first_event_at = None
+        self._thinking_active = False
+        self._think_start = 0.0
+        self._think_chars = 0
+        self._content_started = False
+        self._last_progress = ""
         self.connection.configure(text=f"AI niet bereikbaar: {error}", text_color="#D99A9A")
         if displayed:
             self.input.configure(state="normal")
@@ -2305,6 +3214,308 @@ class MarwanaChat:
         if self.cancel_event:
             self.cancel_event.set()
             self.connection.configure(text="Generatie wordt gestopt…", text_color=MUTED)
+
+    # ─── G3.5: provider consent & execution ─────────────────────────────
+
+    # ─── G3.5.2: provider & model selection ────────────────────────────
+
+    def _provider_choice_label(self):
+        try:
+            from core.ai_providers import chat_bridge as _b
+            return _b.provider_choice_label(
+                load_config().get("ai", {}).get("provider_mode"))
+        except Exception:
+            return "Automatisch"
+
+    def _on_provider_pick(self, label):
+        """Persist the provider choice — affects the NEXT request only;
+        a running generation keeps its plan snapshot."""
+        try:
+            from core.ai_providers import chat_bridge as _b
+            from core.config import save_config
+            save_config(_b.apply_provider_choice(label))
+        except Exception:
+            pass
+        self._actual_provider = None
+        self._sync_selector_state()
+        self._update_provider_badge()
+        hint = {
+            "Lokaal": "Lokaal (Ollama) — geen cloudverkeer.",
+            "Cloud": "Cloud (Gemini) — gates en toestemming gelden; "
+                     "nooit stil overschakelen naar lokaal.",
+            "Automatisch": "Automatisch — de router kiest per vraag.",
+        }.get(label, "")
+        self.connection.configure(text=hint, text_color=MUTED)
+
+    def _sync_selector_state(self):
+        """G3.5.3: toolbar follows the provider choice — the cloud-model
+        picker is HIDDEN under Lokaal (not just disabled) and shown for
+        Cloud/Automatisch. A running request keeps its plan snapshot."""
+        try:
+            from core.ai_providers import chat_bridge as _b
+            show = _b.cloud_picker_visible(self.provider_var.get())
+        except Exception:
+            show = self.provider_var.get() != "Lokaal"
+        try:
+            if show:
+                kwargs = {"pady": (0, 4)}
+                before = getattr(self, "send_button", None)
+                if before is not None:
+                    kwargs["before"] = before
+                self.cloud_model_menu.pack(**kwargs)
+                self._refresh_cloud_model_menu()
+            else:
+                self.cloud_model_menu.pack_forget()
+        except Exception:
+            pass
+        # Cloud selected but no model → explicit hint + catalog access.
+        try:
+            if self.provider_var.get() == "Cloud":
+                ai = load_config().get("ai", {})
+                if not (ai.get("cloud_model") or "").strip():
+                    self.connection.configure(
+                        text="Cloud geselecteerd — kies een Gemini-model "
+                             "of open 'Meer modellen…'.",
+                        text_color=MUTED)
+        except Exception:
+            pass
+
+    def _refresh_cloud_model_menu(self):
+        try:
+            from core.ai_providers import chat_bridge as _b
+            ai = load_config().get("ai", {})
+            values, names = _b.cloud_model_menu_values(
+                ai, discovered=self._cloud_discovered,
+                names=self._cloud_model_names)
+            self._cloud_model_names = names
+            self.cloud_model_menu.configure(values=values)
+            stored = (ai.get("cloud_model_display")
+                      or ai.get("cloud_model") or "")
+            cur = self.cloud_model_var.get()
+            if cur not in values:
+                self.cloud_model_var.set(
+                    stored if stored in values else values[0])
+            self._maybe_fetch_cloud_models()
+        except Exception:
+            pass
+
+    def _maybe_fetch_cloud_models(self):
+        """Lazy discovery — only once, only when cloud may be used."""
+        if self._cloud_models_requested:
+            return
+        self._cloud_models_requested = True
+
+        def work():
+            try:
+                from core.ai_providers.gemini import GeminiProvider
+                models = GeminiProvider().list_models()
+                self._cloud_discovered = models
+                caps = {m.name: {
+                    "vision": bool(m.supports_vision),
+                    "streaming": bool(m.supports_streaming)}
+                    for m in models}
+                cfg = load_config()
+                cfg.setdefault("ai", {})["cloud_model_caps"] = caps
+                save_config(cfg)
+            except Exception:
+                self._cloud_discovered = []
+            try:
+                self.window.after(0, self._refresh_cloud_model_menu)
+            except Exception:
+                pass
+
+        threading.Thread(target=work, daemon=True,
+                         name="chat-cloud-models").start()
+
+    def _on_cloud_model_pick(self, display):
+        if display == "Meer modellen…":
+            try:
+                from apps.model_catalog import open_model_catalog
+                open_model_catalog(self.window)
+            except Exception:
+                pass
+            ai = load_config().get("ai", {})
+            stored = (ai.get("cloud_model_display")
+                      or ai.get("cloud_model") or "— geen —")
+            self.cloud_model_var.set(stored or "— geen —")
+            return
+        try:
+            from core import ai_catalog
+            api, disp = ai_catalog.cloud_model_choice(
+                display, self._cloud_model_names,
+                empty_labels=("— geen —", "Automatisch"))
+            cfg = load_config()
+            a = cfg.setdefault("ai", {})
+            a["cloud_model"] = api
+            a["cloud_model_display"] = disp
+            save_config(cfg)
+            self._actual_provider = None
+            self._update_provider_badge()
+        except Exception:
+            pass
+
+    def _update_provider_badge(self):
+        """Refresh the compact provider indicator. Shows the CONFIGURED
+        route, or — after a finished generation — the ACTUAL provider
+        and model the router really used (G3.5.2)."""
+        try:
+            from core.ai_catalog import provider_status_snapshot
+            ai = load_config().get("ai", {})
+            snap = provider_status_snapshot(ai)
+            mode_lbl = {"local_only": "Lokaal", "cloud_only": "Cloud",
+                        "hybrid_auto": "Automatisch"}.get(
+                snap["mode"], "Automatisch")
+            actual = getattr(self, "_actual_provider", None)
+            if actual:
+                prov = ("Ollama" if actual.get("provider") == "ollama"
+                        else "Gemini")
+                model = actual.get("model") or ""
+                txt = f"{mode_lbl} · {prov}" + (
+                    f" · {model}" if model else "")
+            elif snap["mode"] == "local_only":
+                txt = f"Lokaal · Ollama · {snap['local_mode'] or 'auto'}"
+            elif snap["mode"] == "cloud_only":
+                m = snap["cloud_model_display"] or snap["cloud_model"]
+                txt = (f"Cloud · Gemini · {m}" if m
+                       else "Cloud · Gemini · geen model")
+            else:
+                txt = "Automatisch · router beslist"
+                if getattr(self, "_prefer_cloud", False):
+                    txt += " · ☁"
+            self.provider_badge.configure(text=txt)
+        except Exception:
+            pass
+
+    def _toggle_prefer_cloud(self):
+        self._prefer_cloud = not getattr(self, "_prefer_cloud", False)
+        self._update_provider_badge()
+        try:
+            self.cloud_btn.configure(
+                text_color=CYAN if self._prefer_cloud else MUTED)
+        except Exception:
+            pass
+        self.connection.configure(
+            text=("☁ Cloud aangevraagd — toestemming volgt"
+                  if self._prefer_cloud else ""),
+            text_color=MUTED)
+
+    def _ask_cloud_consent(self, has_images=False):
+        """Modal per-request consent before data may reach Gemini.
+        ``has_images`` makes the dialog state explicitly that attached
+        images will be uploaded (G3.6)."""
+        result = {"ok": False}
+        try:
+            dlg = ctk.CTkToplevel(self.window)
+        except Exception:
+            return False
+        dlg.title("Cloud-toestemming")
+        dlg.geometry("460x260")
+        dlg.configure(fg_color=self._theme_config.get("sidebar", BG))
+        try:
+            dlg.transient(self.window)
+            dlg.grab_set()
+        except Exception:
+            pass
+        try:
+            from core.ai_providers import chat_bridge as _bridge
+            body = _bridge.cloud_consent_text(has_images=has_images)
+        except Exception:
+            body = ("Deze request kan via Google Gemini (cloud) lopen."
+                    "\n\nLokaal (Ollama) blijft altijd beschikbaar.")
+        ctk.CTkLabel(
+            dlg, text=body,
+            justify="left", wraplength=400,
+            font=("Segoe UI", 12)).pack(anchor="w", padx=18, pady=(16, 10))
+        # G3.5.3: explicit opt-in for STANDING consent — one click per
+        # request otherwise. Revocable via Settings → AI Providers.
+        remember = ctk.CTkCheckBox(
+            dlg, text="Onthouden — niet opnieuw vragen",
+            font=("Segoe UI", 11))
+        remember.pack(anchor="w", padx=18)
+        btns = ctk.CTkFrame(dlg, fg_color="transparent")
+        btns.pack(pady=10)
+
+        def _yes():
+            result["ok"] = True
+            if remember.get():
+                try:
+                    cfg = load_config()
+                    cfg.setdefault("ai", {})[
+                        "cloud_consent_persistent"] = True
+                    save_config(cfg)
+                except Exception:
+                    pass
+            dlg.destroy()
+
+        def _no():
+            dlg.destroy()
+
+        ctk.CTkButton(btns, text="Naar Gemini toestaan", width=180,
+                      command=_yes).pack(side="left", padx=8)
+        ctk.CTkButton(btns, text="Alleen lokaal", width=140,
+                      fg_color="transparent",
+                      hover_color=self._theme_config.get("selected", PANEL),
+                      command=_no).pack(side="left", padx=8)
+        try:
+            self.window.wait_window(dlg)
+        except Exception:
+            pass
+        return result["ok"]
+
+    def _work_provider(self, plan, history, full_message,
+                       prepared_images, mode):
+        """Run the provider router stream and translate events into the
+        existing stream_queue contract (chunk/think/status/done/error)."""
+        from core.ai_providers import router as _pr
+        from core.ai_providers import chat_bridge as _bridge
+        request = _bridge.build_provider_request(
+            history, full_message,
+            images=prepared_images or None,
+            metadata={"cloud_consent": True},
+            generation_options=mode,
+            timeout=900 if prepared_images else 180)
+        target = plan.primary
+        try:
+            self.stream_queue.put(("status", _bridge.provider_label(
+                target.provider, target.model)))
+        except Exception:
+            pass
+        terminal = False
+        try:
+            for kind, payload in _pr.stream(
+                    plan, request, cancel_event=self.cancel_event):
+                if self.cancel_event.is_set() and kind != "error":
+                    self.stream_queue.put(("stopped", None))
+                    return
+                if kind == "chunk":
+                    self.stream_queue.put(("chunk", payload))
+                elif kind == "think":
+                    self.stream_queue.put(("think", payload))
+                elif kind == "status":
+                    self.stream_queue.put(("status", payload))
+                elif kind == "fallback":
+                    self.stream_queue.put(("status",
+                                           _bridge.fallback_label(payload)
+                                           or "↻ Provider gewisseld"))
+                elif kind == "done":
+                    terminal = True
+                    self._provider_metrics = payload
+                    self.stream_queue.put(("done", payload))
+                    return
+                elif kind == "error":
+                    terminal = True
+                    msg = getattr(payload, "message", None) or str(payload)
+                    self.stream_queue.put(("error", msg))
+                    return
+        except Exception as error:
+            self.stream_queue.put(("error", str(error)))
+            return
+        if not terminal:
+            if self.cancel_event.is_set():
+                self.stream_queue.put(("stopped", None))
+            else:
+                self.stream_queue.put(
+                    ("error", "Onvolledige provider-response."))
 
     # ─── Regenerate ───────────────────────────────────────────────────────
 
@@ -2552,6 +3763,15 @@ class MarwanaChat:
         session_id = self.session["id"]
         msg_id = last.get("id")
         model = mode["model"]
+        # Fase 6.5: bounded context snapshot for task-intent classification.
+        # Everything before the produced answer (user + assistant turns);
+        # primitives only — no widget/session objects cross the thread.
+        context = [
+            {"role": m.get("role"), "content": m.get("content", "")}
+            for m in msgs[:-1]
+            if m.get("role") in {"user", "assistant"}
+            and isinstance(m.get("content"), str)
+        ][-24:]
         self._quality_running = True
         self._quality_session_id = session_id
         self._quality_cancel = threading.Event()
@@ -2559,12 +3779,31 @@ class MarwanaChat:
         threading.Thread(
             target=self._quality_worker,
             args=(session_id, msg_id, user_message, answer, model, max_rounds,
-                  self._quality_cancel),
+                  self._quality_cancel, context),
             daemon=True,
         ).start()
 
+    @staticmethod
+    def _task_metadata(question, answer, context):
+        """Fase 6.5: classify intent/response/strategy -> compact dict.
+
+        Advisory metadata only; classification failure returns None and
+        must never break the quality pipeline.
+        """
+        try:
+            from core.task_intent import classify_task_intent
+            from core.response_classifier import classify_response
+            from core.quality_strategy import (
+                build_quality_strategy, task_metadata)
+            intent = classify_task_intent(question, context)
+            response = classify_response(answer)
+            strategy = build_quality_strategy(intent, response)
+            return task_metadata(intent, response, strategy)
+        except Exception:
+            return None
+
     def _quality_worker(self, session_id, msg_id, question, answer, model,
-                        max_rounds, cancel_event=None):
+                        max_rounds, cancel_event=None, context=None):
         report = None
         try:
             self._wait_for_idle()
@@ -2579,6 +3818,9 @@ class MarwanaChat:
             report = run_quality_pipeline(model, question, answer,
                                           max_rounds=max_rounds,
                                           cancel_event=cancel_event)
+            # Fase 6.5: attach compact task metadata — separate guard so a
+            # classification failure can never discard a good report.
+            report.task = self._task_metadata(question, answer, context)
         except Exception as exc:
             from core.teacher_intel import QualityReport
             report = QualityReport(error=f"Kwaliteitscontrole mislukt: {exc}")
@@ -2617,7 +3859,11 @@ class MarwanaChat:
                 else:
                     self._update_quality_ui()
                 self.refresh_sessions()
-        self.window.after(0, apply)
+        try:
+            self.window.after(0, apply)
+        except Exception:
+            # Chat window closed while the worker ran — nothing to update.
+            pass
 
     _QUALITY_COMPACT_NL = {
         "approved": "✓ goedgekeurd",
@@ -2678,7 +3924,7 @@ class MarwanaChat:
                 text="Nog geen kwaliteitscontrole voor dit antwoord.", text_color=MUTED)
             return
         win = ctk.CTkToplevel(self.window)
-        win.title("Kwaliteitscontrole — MARWANA AI")
+        win.title("Kwaliteitscontrole — MarwanAI")
         win.geometry("560x640")
         win.configure(fg_color=self._theme_config["sidebar"])
         win.attributes("-topmost", True)
@@ -2696,22 +3942,72 @@ class MarwanaChat:
             ctk.CTkLabel(content, text=title, text_color=CYAN,
                           font=("Segoe UI", 13, "bold")).pack(anchor="w", pady=(12, 4))
 
-        def row(label, value, tone=""):
-            frame = ctk.CTkFrame(content, fg_color="transparent")
+        def row(parent, label, value, tone=""):
+            frame = ctk.CTkFrame(parent, fg_color="transparent")
             frame.pack(fill="x", pady=2)
             ctk.CTkLabel(frame, text=label, text_color=t["muted"],
-                          font=("Segoe UI", 10), width=190, anchor="w").pack(side="left")
+                          font=("Segoe UI", 10), width=190,
+                          anchor="w").pack(side="left")
             ctk.CTkLabel(frame, text=value,
                           text_color=tone_colors.get(tone, t["text"]),
                           font=("Segoe UI", 10), anchor="w",
-                          wraplength=320, justify="left").pack(side="left", fill="x", expand=True)
+                          wraplength=320, justify="left").pack(
+                              side="left", fill="x", expand=True)
+
+        def render_section(sec, parent):
+            for label, value, tone in sec["rows"]:
+                row(parent, label, value, tone)
+            # Fase 5B.8D: rejected improvement proposal — read-only
+            # preview, never selectable via the ‹ › variant navigation.
+            cmp_ = sec.get("compare")
+            if cmp_:
+                ctk.CTkLabel(parent, text=cmp_["label"],
+                              text_color=t["muted"],
+                              font=("Segoe UI", 10, "bold")).pack(
+                                  anchor="w", pady=(6, 2))
+                box = ctk.CTkTextbox(parent, height=140, wrap="word",
+                                     font=("Segoe UI", 10),
+                                     fg_color=t["sidebar"])
+                box.pack(fill="x", pady=(0, 2))
+                box.insert("1.0", str(cmp_.get("text") or ""))
+                box.configure(state="disabled")
+                if cmp_.get("note"):
+                    ctk.CTkLabel(parent, text=cmp_["note"],
+                                  text_color=t["muted"],
+                                  font=("Segoe UI", 9), wraplength=500,
+                                  justify="left").pack(anchor="w",
+                                                      pady=(0, 4))
 
         # Fase 5B.8B: render the pure display model — robust against old
-        # or partial QualityReport dicts.
+        # or partial QualityReport dicts. Fase 6.6: collapsible sections
+        # render closed by default (metadata must not overshadow results).
         for sec in _quality_report_model(q):
+            if sec.get("collapsible"):
+                state = {"open": False}
+                body = ctk.CTkFrame(content, fg_color="transparent")
+                hdr = ctk.CTkButton(
+                    content, text="▸ " + sec["title"], anchor="w",
+                    fg_color="transparent", hover_color=t["sidebar"],
+                    text_color=CYAN, font=("Segoe UI", 12, "bold"))
+
+                def toggle(st=state, b=body, s=sec, h=hdr):
+                    if st["open"]:
+                        b.pack_forget()
+                        st["open"] = False
+                        h.configure(text="▸ " + s["title"])
+                    else:
+                        b.pack(fill="x", pady=(0, 4))
+                        st["open"] = True
+                        h.configure(text="▾ " + s["title"])
+                        if not getattr(b, "_rendered", False):
+                            render_section(s, b)
+                            b._rendered = True
+
+                hdr.configure(command=toggle)
+                hdr.pack(anchor="w", pady=(12, 2), fill="x")
+                continue
             section(sec["title"])
-            for label, value, tone in sec["rows"]:
-                row(label, value, tone)
+            render_section(sec, content)
         ctk.CTkLabel(content,
                      text="Het oorspronkelijke antwoord blijft bewaard als variant — "
                           "gebruik ‹ › om te wisselen.",
@@ -2732,7 +4028,7 @@ class MarwanaChat:
 
         if data.get("prompt_tokens") == 0 and data.get("backend") == "Conversation Intelligence (geen model)":
             self.diagnostics.configure(
-                text="MARWANA AI (Lokaal) · sociaal antwoord · 0 prompttokens · <0.01s (geen model)"
+                text="MarwanAI (Lokaal) · sociaal antwoord · 0 prompttokens · <0.01s (geen model)"
             )
             return
 
@@ -2741,12 +4037,26 @@ class MarwanaChat:
         speed_text = f"{speed} tok/s" if speed is not None else "—"
         first = data.get("time_to_first_token_seconds")
         first_text = f"{first}s" if first is not None else "—"
+        think_s = data.get("thinking_seconds")
+        think_text = f" · denk {think_s}s" if think_s is not None else ""
 
         diag = (f"{data.get('model', '')} · context {data.get('context_size', '?')} · "
-                f"prompt {prompt} tokens · TTFT {first_text} · {speed_text}")
+                f"prompt {prompt} tokens · TTFT {first_text}{think_text} · {speed_text}")
+
+        # G3.5: compact provider badge — cloud usage is always visible.
+        prov = data.get("provider")
+        if prov == "gemini":
+            diag = f"☁ Gemini{(' · ' + data['provider_model']) if data.get('provider_model') else ''} · " + diag
+        elif data.get("provider_fallback"):
+            diag = "↻ " + diag
 
         if data.get("math_verifier"):
             diag += f" · {data.get('math_verifier')}"
+
+        # G4.2: compact task label — only when it adds information.
+        _task = data.get("math_task") or data.get("task_type")
+        if _task and _task not in ("general_chat", "unknown"):
+            diag += f" · {_task}"
 
         if self.session and self.session.get("digest"):
             diag += " · oud deel samengevat"
@@ -2755,8 +4065,7 @@ class MarwanaChat:
 
     def _rebuild_ui(self):
         """Rebuild all widgets so theme/font changes apply everywhere, not just the transcript."""
-        for child in self.window.winfo_children():
-            child.destroy()
+        clear_window_content(self.window)
         self._build()
         self.refresh_runtime()
         self.refresh_sessions()
@@ -2891,7 +4200,7 @@ class MarwanaChat:
             p, values=["0", "1", "2"], variable=rounds_var, width=80))
 
         # ── Geheugen ──
-        section("Geheugen (wat MARWANA AI over je weet)")
+        section("Geheugen (wat MarwanAI over je weet)")
         from core.ai_lab import load_user_memory, forget_memory
         memories = load_user_memory()
         if not memories:
@@ -2913,7 +4222,7 @@ class MarwanaChat:
                               command=lambda idx=i: self._forget_memory_from_settings(idx, settings_win)).pack(side="right")
             def wipe_memory():
                 if messagebox.askyesno("Geheugen wissen",
-                                       "Weet MARWANA AI echt alles over je vergeten?",
+                                       "Weet MarwanAI echt alles over je vergeten?",
                                        parent=settings_win):
                     forget_memory("alles")
                     settings_win.destroy()

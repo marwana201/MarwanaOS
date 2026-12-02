@@ -1,4 +1,4 @@
-"""Non-GUI checks for the lightweight MARWANA AI math formatter."""
+"""Non-GUI checks for the lightweight MarwanAI math formatter."""
 from pathlib import Path
 import sys
 

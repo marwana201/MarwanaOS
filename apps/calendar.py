@@ -6,10 +6,17 @@ from core.app_contract import AppContract
 from core.data_store import read_json, write_json
 from core.event_catalog import CalendarEvents, SystemEvents
 from core.window_manager import register_window
-from ui.design import (
-    ACCENT, BG, BORDER, MUTED, PANEL, PANEL_ACTIVE, PANEL_HOVER, TEXT,
-    font, primary,
-)
+from ui.design import (ACCENT,
+    BG,
+    BG_DEEPEST,
+    BORDER,
+    MUTED,
+    PANEL,
+    PANEL_ACTIVE,
+    PANEL_HOVER,
+    TEXT,
+    font,
+    primary)
 
 MONTHS_NL = ["", "januari", "februari", "maart", "april", "mei", "juni",
              "juli", "augustus", "september", "oktober", "november", "december"]
@@ -27,6 +34,7 @@ def open_calendar(app):
     w = ctk.CTkToplevel(app)
     w.title("MarwanaOS // AGENDA")
     w.geometry("880x640")
+    w.minsize(720, 540)
     w.configure(fg_color=BG)
     register_window(w, "AGENDA")
 
@@ -35,7 +43,7 @@ def open_calendar(app):
 
     events = read_json("calendar.json", [])
     state = {"year": date.today().year, "month": date.today().month}
-    header = ctk.CTkFrame(w, fg_color="#0B1420", corner_radius=12,
+    header = ctk.CTkFrame(w, fg_color=BG_DEEPEST, corner_radius=12,
                           border_width=1, border_color=BORDER)
     header.pack(fill="x", padx=18, pady=(18, 12))
     ctk.CTkLabel(header, text="▦", font=font("heading", "bold"),
@@ -67,6 +75,8 @@ def open_calendar(app):
     def add(day):
         stamp = f"{state['year']}-{state['month']:02d}-{day:02d}"
         dialog = ctk.CTkInputDialog(text=f"Afspraak voor {stamp}", title="Nieuwe afspraak")
+        from core import text_limits
+        text_limits.guard_paste(dialog.entry, "title")
         text = dialog.get_input()
         if text:
             entry = {"date": stamp, "title": text, "created": datetime.now().isoformat()}
@@ -115,6 +125,8 @@ def open_calendar(app):
 
         def edit_event(event, done):
             prompt = ctk.CTkInputDialog(text=f"Nieuwe titel voor '{event['title']}'", title="Afspraak wijzigen")
+            from core import text_limits
+            text_limits.guard_paste(prompt.entry, "title")
             new_title = prompt.get_input()
             if new_title:
                 event["title"] = new_title.strip()
@@ -180,5 +192,10 @@ def open_calendar(app):
     primary(nav, "›", lambda: change(1), width=40, height=34,
             font=font("body", "bold"), fg_color="transparent",
             hover_color=PANEL_HOVER, text_color=MUTED).pack(side="left", padx=2)
+    primary(nav, "Vandaag", lambda: state.update(
+        year=date.today().year, month=date.today().month) or render(),
+        width=76, height=34, fg_color="transparent", hover_color=PANEL_HOVER,
+        border_width=1, border_color=BORDER, text_color=TEXT,
+        font=font("small", "bold")).pack(side="left", padx=(6, 2))
     render()
     return w

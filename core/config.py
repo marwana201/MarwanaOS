@@ -1,6 +1,7 @@
 from pathlib import Path
 import copy
 import json
+import os
 import threading
 
 
@@ -8,7 +9,11 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 # Data must never be written next to the executable: a normal Windows install
 # lives in Program Files, where the user does not have write access.
-APP_DATA_DIR = Path.home() / "AppData" / "Local" / "MarwanaOS"
+# MARWANAOS_DATA_DIR allows tests/sandboxed runs to use an isolated profile.
+APP_DATA_DIR = Path(
+    os.environ.get("MARWANAOS_DATA_DIR",
+                   str(Path.home() / "AppData" / "Local" / "MarwanaOS"))
+)
 CONFIG_DIR = APP_DATA_DIR
 CONFIG_FILE = CONFIG_DIR / "marwanaos.json"
 
@@ -48,8 +53,28 @@ DEFAULT_CONFIG = {
         "ollama_path": "",
         "preload_model": False,
         "last_mode": "Balanced+ Mode",
+        "vision_model": "",
+        "vision_think": None,
+        "live_progress": True,
         "chat_font_size": 13,
         "chat_diagnostics": True,
+        # G3.2 — cloud provider (all defaults fail-closed / local-only)
+        "cloud_enabled": False,
+        "provider_mode": "local_only",
+        "cloud_provider": "gemini",
+        "cloud_model": "",
+        "cloud_ask_before": True,
+        "cloud_consent_persistent": False,
+        "cloud_free_tier_only": False,
+        "cloud_allow_fallback": True,
+        "cloud_include_identity": False,
+        "cloud_vision": False,
+        "cloud_max_tokens_per_request": 1024,
+        "cloud_daily_request_limit": 50,
+        "cloud_monthly_budget_usd": 0.0,
+        "cloud_price_in_per_mtok": 0.10,
+        "cloud_price_out_per_mtok": 0.40,
+        "cloud_max_context_messages": 12,
     },
     "chat": {
         "theme": "scientific_dark",
@@ -71,8 +96,14 @@ DEFAULT_CONFIG = {
     "personalization": {
         "wallpaper_path": "",
         "wallpaper_mode": "fill",
-        "accent_color": "#58D6E8",
+        "accent_color": "#568DD1",
+        "ambient_light": {
+            "enabled": False,
+            "style": "horizon",
+            "intensity": 0.35,
+        },
     },
+    "taskbar": {"acrylic_glass": True},
 
     "notifications": {
         "enabled": True,
@@ -112,7 +143,7 @@ def last_config_error():
 
 def accent_color():
     """Return the configured UI accent color (applies on next app start)."""
-    return load_config().get("personalization", {}).get("accent_color", "#58D6E8")
+    return load_config().get("personalization", {}).get("accent_color", "#568DD1")
 
 
 def _merge_config(data):
@@ -164,7 +195,10 @@ def load_config():
                 encoding="utf-8"
             ) as file:
                 data = json.load(file)
-            _cached_config = _merge_config(data)
+            if not isinstance(data, dict):
+                raise ValueError("config root is not a JSON object")
+            merged = _merge_config(data)
+            _cached_config = merged
             _cached_mtime_ns = mtime_ns
             _last_load_error = None
             return copy.deepcopy(_cached_config)
@@ -172,7 +206,36 @@ def load_config():
             from core.logger import get_logger
             get_logger("Config").error("Config load error: %s", error)
             _last_load_error = str(error)
-            # Keep retrying a damaged file instead of caching the fallback.
+            # Quarantine the corrupt file ONCE and heal it, instead of
+            # re-parsing + re-logging on every load_config() call (the
+            # retry-storm that filled the log and silently reset all
+            # settings to defaults — PERFORMANCE_AUDIT_PHASE_0 B2).
+            # The last-good in-memory config (if any) is written back so
+            # user settings survive the repair.
+            try:
+                import time as _time
+                quarantine = CONFIG_FILE.with_name(
+                    f"marwanaos.corrupt-{int(_time.time())}.json")
+                CONFIG_FILE.replace(quarantine)
+                from core.storage import atomic_write
+                atomic_write(
+                    CONFIG_FILE,
+                    json.dumps(_cached_config or DEFAULT_CONFIG,
+                               ensure_ascii=False, indent=2))
+                _cached_mtime_ns = CONFIG_FILE.stat().st_mtime_ns
+                get_logger("Config").warning(
+                    "Corrupt config quarantined to %s; restored %s",
+                    quarantine.name,
+                    "last-good settings" if _cached_config
+                    else "factory defaults")
+            except Exception as heal_error:
+                get_logger("Config").error(
+                    "Config quarantine failed: %s", heal_error)
+                # Keep retrying a damaged file instead of caching the
+                # fallback when the repair itself failed.
+                return copy.deepcopy(DEFAULT_CONFIG)
+            if _cached_config is not None:
+                return copy.deepcopy(_cached_config)
             return copy.deepcopy(DEFAULT_CONFIG)
 
 
