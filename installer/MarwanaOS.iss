@@ -3,8 +3,8 @@
 ; User data in %LOCALAPPDATA%\MarwanaOS is NEVER touched by install/uninstall.
 
 #define AppName "MarwanaOS"
-#define AppVersion "1.0.0-beta.3"
-#define AppVersionNumeric "1.0.0.3"
+#define AppVersion "1.0.0-beta.4"
+#define AppVersionNumeric "1.0.0.4"
 #define AppPublisher "Marwana"
 #define AppExeName "MarwanaOS.exe"
 #define AppId "{{8F3B7C2E-4D5A-4E6B-9C1D-2A7F5E8B3D4C}"

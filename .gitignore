@@ -36,8 +36,9 @@ Backmainup.py
 main - backup.py
 test_import.py
 
-# Locally built release artifacts
-release/
+# Locally built release artifacts (root build output only —
+# docs/release/ holds the audit trail and IS tracked)
+/release/
 installer/output/
 *.zip
 *.sha256

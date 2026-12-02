@@ -6,6 +6,24 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [1.0.0-beta.4] — 2026-12-02
+
+### Second Public Beta
+
+- Math Studio: inline formula chips — click any LaTeX formula inside a
+  block to edit exactly that segment; token-level formula highlighting.
+- Math Studio: formula-accurate PDF export via local browser rendering,
+  with automatic Pillow fallback (no data loss).
+- Release metadata aligned to beta.4 (version, notes, installer).
+
+### Known Limitations
+
+- Connected accounts remain preview-only; no public backend is hosted.
+- Quickdraw rich-text engine work in progress (not in this build).
+- Physically validated on Snapdragon X Plus (ARM64/x64 emulation) only.
+
+---
+
 ## [1.0.0-beta.3] — 2026-12-02
 
 ### Public Beta Candidate

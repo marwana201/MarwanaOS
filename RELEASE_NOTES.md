@@ -1,19 +1,29 @@
-# MarwanaOS 1.0.0-beta.3 Release Notes
+# MarwanaOS 1.0.0-beta.4 Release Notes
 
 **Release Date:** December 2026
-**Platform:** Windows x64 (portable, no installation required)
+**Platform:** Windows x64 (installer available)
 **License:** Proprietary
 
 ---
 
 ## About This Release
 
-Public-beta candidate built from the current source tree. This is the
-first beta to include the full Connected account system, Math Studio,
-Teacher Workspace and the interactive Whiteboard with persistent
-documents.
+Second public beta, building on beta.3. The focus of this release is
+more precise formula editing and professional PDF export in Math
+Studio.
 
 ## Highlights
+
+### Math Studio
+- **Inline formula chips** — every LaTeX formula inside a question,
+  answer or explanation block is now shown as a clickable chip. Click
+  it to edit exactly that formula segment in the MathLive editor
+  without touching the surrounding text.
+- **Formula-accurate PDF export** — worksheets and answer sheets can be
+  exported to PDF with properly typeset formulas, rendered through the
+  local browser engine. If formula rendering is unavailable, export
+  automatically falls back to the standard renderer — no data is ever
+  lost.
 
 ### Desktop Environment
 - Custom Windows shell: animated boot sequence, draggable desktop,
@@ -26,7 +36,7 @@ documents.
 ### For Mathematics Teachers
 - **Whiteboard** — interactive canvas with pages, zoom/pan, object
   selection, magnetic alignment, rich text, MathLive formula editing,
-  lesson mode and persistent documents across restarts.
+  lesson mode and documents that persist across restarts.
 - **Math Studio** — structured worksheet blocks (questions, answers,
   explanations, points), LaTeX segments, undo/redo, autosave, PDF
   export, exam and grading mode.
@@ -39,8 +49,8 @@ documents.
 ### Connected Accounts (Preview)
 - Account sign-in, workspaces, chat, share and owner broadcasts are
   implemented and security-reviewed, but the Connect backend is **not
-  publicly hosted yet**. In this build Connected shows an explicit
-  preview notice and all local features keep working without it.
+  publicly hosted yet**. Connected shows an explicit preview notice and
+  all local features keep working without it.
 - Administrator sign-in for school/owner deployments is included.
 
 ### Updates & Reliability
@@ -53,14 +63,14 @@ documents.
 
 - Windows 10 (64-bit, version 1903+) or Windows 11 (64-bit)
 - x64 processor (Intel or AMD). Windows on ARM64 runs MarwanaOS via
-  x64 emulation — tested on Snapdragon X Plus.
+  x64 emulation — physically tested on Snapdragon X Plus only.
 - 4 GB RAM
 - 300 MB disk space
 
 ## Getting Started
 
-1. Download the latest `MarwanaOS-*-win-x64.zip` (or the installer)
-   from Releases.
+1. Download `MarwanaOS-1.0.0-beta.4-win-x64.zip` or
+   `MarwanaOS-Setup-1.0.0-beta.4-win-x64.exe` from Releases.
 2. Extract the ZIP to any folder, or run the installer.
 3. Run `MarwanaOS.exe`.
 
@@ -73,7 +83,11 @@ documents.
 - AI-powered features (MARWANA AI, Marwana Chat assistant) require a
   local [Ollama](https://ollama.com) installation or a configured API
   key, and are entirely optional.
-- Tested on Windows 11 ARM64 (x64 emulation); other hardware may vary.
+- Physical validation was performed on a Samsung Galaxy Book4 Edge
+  (Snapdragon X Plus, Windows 11 ARM64 via x64 emulation) only; other
+  hardware may vary.
+- Whiteboard rich-text engine work is still in progress and is not part
+  of this build.
 - Whiteboard documents persist locally; cloud sync is not available.
 
 ## Reporting Bugs

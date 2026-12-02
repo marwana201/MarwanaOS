@@ -5,7 +5,7 @@
 Download the latest release from the
 [GitHub Releases](https://github.com/marwana20/MarwanaOS/releases) page:
 
-**`MarwanaOS-1.0.0-beta.3-win-x64.zip`**
+**`MarwanaOS-1.0.0-beta.4-win-x64.zip`**
 
 ## System Requirements
 
@@ -20,7 +20,7 @@ Download the latest release from the
 
 ### Option A: Installer (recommended)
 
-Run `MarwanaOS-Setup-1.0.0-beta.3-win-x64.exe` and follow the wizard.
+Run `MarwanaOS-Setup-1.0.0-beta.4-win-x64.exe` and follow the wizard.
 MarwanaOS installs to `C:\Program Files\MarwanaOS` (admin) or offers a
 per-user install. Start Menu and optional desktop shortcuts are created.
 
