@@ -1,4 +1,4 @@
-# MarwanaOS 1.0.0-beta.4 Release Notes
+# MarwanaOS 1.0.0-beta.5 Release Notes
 
 **Release Date:** December 2026
 **Platform:** Windows x64 (installer available)
@@ -8,22 +8,35 @@
 
 ## About This Release
 
-Second public beta, building on beta.3. The focus of this release is
-more precise formula editing and professional PDF export in Math
-Studio.
+Third public beta. This release hardens the in-app updater end-to-end
+and fixes taskbar feedback in the lesson assistant.
 
-## Highlights
+## What's New in beta.5
 
-### Math Studio
-- **Inline formula chips** — every LaTeX formula inside a question,
-  answer or explanation block is now shown as a clickable chip. Click
-  it to edit exactly that formula segment in the MathLive editor
-  without touching the surrounding text.
-- **Formula-accurate PDF export** — worksheets and answer sheets can be
-  exported to PDF with properly typeset formulas, rendered through the
-  local browser engine. If formula rendering is unavailable, export
-  automatically falls back to the standard renderer — no data is ever
-  lost.
+### Updater reliability & security
+- **External updater runtime** — the updater is now staged outside the
+  installation directory (`%LOCALAPPDATA%\MarwanaOS\updater-runtime`)
+  before launch. Previously the updater ran from inside the folder it
+  was replacing, which could pin files and leave a broken installation
+  after a failed update.
+- **Staging integrity checks** — the staged updater executable is
+  verified by SHA-256 and the full `_internal` payload tree by a
+  deterministic signature (file count, sizes and paths). Any mismatch
+  aborts the hand-off safely and leaves the installation untouched.
+- **Failure cleanup** — if the updater fails to launch, its staged
+  runtime is removed automatically; stale runtimes are cleaned up on
+  startup. Cleanup never touches directories that may belong to a
+  running updater.
+- Signed updates (Ed25519 manifest + SHA-256 verified package,
+  automatic backup and rollback) remain unchanged.
+
+### Lesson Assistant
+- **Empty-state feedback** — clicking the taskbar lesson-assistant
+  button (◈) with no open suggestions now shows a transient toast
+  ("Er zijn nu geen suggesties.") instead of doing nothing.
+- **Visible error handling** — if the assistant panel cannot be opened,
+  the failure is logged and reported to the user instead of being
+  silently ignored.
 
 ### Desktop Environment
 - Custom Windows shell: animated boot sequence, draggable desktop,
@@ -37,9 +50,9 @@ Studio.
 - **Whiteboard** — interactive canvas with pages, zoom/pan, object
   selection, magnetic alignment, rich text, MathLive formula editing,
   lesson mode and documents that persist across restarts.
-- **Math Studio** — structured worksheet blocks (questions, answers,
-  explanations, points), LaTeX segments, undo/redo, autosave, PDF
-  export, exam and grading mode.
+- **Math Studio** — structured worksheet blocks, LaTeX segments,
+  step-by-step equation solving (linear, quadratic, inequalities),
+  undo/redo, autosave and PDF export.
 - **Teacher Workspace** — lesson presets, lesson controller with
   context-aware recommendations, lesson planner, classroom timer and
   classroom mode.
@@ -53,11 +66,15 @@ Studio.
   all local features keep working without it.
 - Administrator sign-in for school/owner deployments is included.
 
-### Updates & Reliability
-- Signed in-app updates (Ed25519 manifest + SHA-256 verified package,
-  automatic backup and rollback).
-- Atomic writes for settings and documents; DPAPI-protected local
-  credentials.
+## Upgrading to beta.5
+
+- **From `1.0.0-beta.3` or older:** install beta.5 manually — download
+  the ZIP, close MarwanaOS, extract and replace your installation
+  folder (or extract to a new folder and update your shortcut).
+- **From `1.0.0-beta.4`:** the in-app updater offers this release
+  normally once the beta.5 manifest is published.
+- From beta.5 onward, all updates use the hardened external-runtime
+  updater described above.
 
 ## System Requirements
 
@@ -69,8 +86,8 @@ Studio.
 
 ## Getting Started
 
-1. Download `MarwanaOS-1.0.0-beta.4-win-x64.zip` or
-   `MarwanaOS-Setup-1.0.0-beta.4-win-x64.exe` from Releases.
+1. Download `MarwanaOS-1.0.0-beta.5-win-x64.zip` or
+   `MarwanaOS-Setup-1.0.0-beta.5-win-x64.exe` from Releases.
 2. Extract the ZIP to any folder, or run the installer.
 3. Run `MarwanaOS.exe`.
 
@@ -86,8 +103,9 @@ Studio.
 - Physical validation was performed on a Samsung Galaxy Book4 Edge
   (Snapdragon X Plus, Windows 11 ARM64 via x64 emulation) only; other
   hardware may vary.
-- Whiteboard rich-text engine work is still in progress and is not part
-  of this build.
+- Dynamic construction geometry in the whiteboard (objects that stay
+  linked to their anchor points) is planned for a post-beta.5
+  enhancement and is not part of this build.
 - Whiteboard documents persist locally; cloud sync is not available.
 
 ## Reporting Bugs

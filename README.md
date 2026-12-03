@@ -7,7 +7,7 @@ experience designed for mathematics educators. It combines lesson planning tools
 an interactive whiteboard, a math studio, classroom utilities, and a full desktop
 shell into a single portable application.
 
-> **Current Release:** 1.0.0-beta.4 (Public Beta)
+> **Current Release:** 1.0.0-beta.5 (Public Beta)
 > **Platform:** Windows 10/11 x64
 > **License:** Proprietary — see [LICENSE](LICENSE)
 
@@ -57,7 +57,7 @@ shell into a single portable application.
 
 ### Download and Run (Recommended)
 
-1. Download `MarwanaOS-1.0.0-beta.4-win-x64.zip` from the
+1. Download `MarwanaOS-1.0.0-beta.5-win-x64.zip` from the
    [Releases](https://github.com/marwana20/MarwanaOS/releases) page.
 2. Extract the ZIP to any folder (e.g., Desktop, Documents, or Program Files).
 3. Run `MarwanaOS.exe`.

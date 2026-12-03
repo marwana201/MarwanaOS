@@ -6,6 +6,31 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [1.0.0-beta.5] — 2026-12-03
+
+### Third Public Beta
+
+- Updater: external-runtime staging — the updater exe and its `_internal`
+  payload are copied outside the installation before launch, eliminating
+  the pinned-install-dir failure that could leave a gutted installation.
+- Updater: staged-runtime integrity validation (SHA-256 for the exe,
+  deterministic tree signature for `_internal`); launch-failure cleanup
+  and stale-runtime cleanup on startup with a rename probe that never
+  touches a possibly-running updater.
+- Desktop: lesson-assistant taskbar button now shows a transient toast
+  when no suggestions are open and surfaces panel errors instead of
+  failing silently.
+- Release metadata aligned to beta.5 (version, notes, installer).
+
+### Known Limitations
+
+- Connected accounts remain preview-only; no public backend is hosted.
+- Dynamic construction geometry in the whiteboard is deferred to a
+  post-beta.5 enhancement.
+- Physically validated on Snapdragon X Plus (ARM64/x64 emulation) only.
+
+---
+
 ## [1.0.0-beta.4] — 2026-12-02
 
 ### Second Public Beta
