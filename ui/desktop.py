@@ -23,7 +23,10 @@ from core.taskbar_style import (
 from core.event_bus import event_bus
 from core.event_catalog import SystemEvents
 from core.greeting import display_name_for, greeting_text
-from core.notification_service import notification_service
+from core.notification_service import (
+    Notification, NotificationCategory, NotificationPriority,
+    notification_service,
+)
 from core.window_manager import go_home, set_taskbar
 from ui import glass
 from ui.design import (
@@ -1145,13 +1148,43 @@ class Desktop:
 
     def toggle_lesson_assistant(self) -> None:
         rp = getattr(self, "recommendation_panel", None)
-        if rp is not None:
+        if rp is None:
+            self._lesson_assistant_toast(
+                "Lesassistent is niet beschikbaar.")
+            return
+        try:
+            if not rp.has_open_items():
+                self._lesson_assistant_toast(
+                    "Er zijn nu geen suggesties.")
+                return
+            if not rp.is_open():
+                self._close_sibling_panels("lesson")
+            rp.toggle_taskbar()
+        except Exception as exc:
             try:
-                if not rp.is_open():
-                    self._close_sibling_panels("lesson")
-                rp.toggle_taskbar()
+                from core.logger import get_logger
+                get_logger("desktop").warning(
+                    "Lesson assistant toggle failed: %s", exc)
             except Exception:
                 pass
+            self._lesson_assistant_toast(
+                "Lesassistent kon niet worden geopend.")
+
+    def _lesson_assistant_toast(self, message: str) -> None:
+        """Transient taskbar-assistant feedback — never enters history."""
+        try:
+            import uuid
+            self.toast_manager.show_toast(Notification(
+                id=uuid.uuid4().hex[:12],
+                title="Lesassistent",
+                message=message,
+                source_app="Lesassistent",
+                priority=NotificationPriority.LOW.value,
+                category=NotificationCategory.SYSTEM.value,
+                persistent=False,
+            ))
+        except Exception:
+            pass
 
     def _update_lesson_badge(self, count: int) -> None:
         btn = getattr(self, "lesson_button", None)

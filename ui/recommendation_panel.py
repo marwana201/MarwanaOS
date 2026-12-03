@@ -140,6 +140,10 @@ class RecommendationPanel:
     def is_open(self) -> bool:
         return bool(self._taskbar_open)
 
+    def has_open_items(self) -> bool:
+        """True while the controller has open recommendations."""
+        return bool(self._items())
+
     # ------------------------------------------------------- taskbar mode
 
     def toggle_taskbar(self) -> None:
