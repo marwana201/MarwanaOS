@@ -65,6 +65,8 @@ class OwnProfile(BaseModel):
     status: str
     email_verified: bool
     pending_email: str | None = None
+    organization: str | None = None
+    discoverable: bool = True
     profile_completed: bool = False
     created_at: datetime
     last_login_at: datetime | None = None
@@ -76,6 +78,8 @@ class ProfileUpdateRequest(BaseModel):
     display_name: str | None = Field(default=None, min_length=1,
                                       max_length=80)
     age: int | None = Field(default=None, ge=1, le=120)
+    organization: str | None = Field(default=None, max_length=120)
+    discoverable: bool | None = None
 
 
 class UsernameCheckResponse(BaseModel):

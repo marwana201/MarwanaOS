@@ -235,3 +235,35 @@ def confirm_email_change(db: DbSession, token: str) -> tuple[bool, str]:
         db.rollback()
         return False, "email_taken"
     return True, "ok"
+
+
+def normalize_organization(name: str | None) -> str:
+    """Normalized org key for discovery matching (lower/strip)."""
+    return " ".join(str(name or "").strip().lower().split())
+
+
+def update_organization(db, user: User, name: str | None,
+                        discoverable: bool | None = None):
+    """Store self-declared org affiliation + discoverability opt-in/out.
+
+    Writes ONLY user.metadata_json — grants no privileges; directory
+    discovery still requires discoverable != False and matching org.
+    """
+    meta = dict(user.metadata_json or {})
+    org = (name or "").strip()[:120]
+    meta["organization"] = org or None
+    meta["organization_normalized"] = normalize_organization(org) or None
+    if discoverable is not None:
+        meta["discoverable"] = bool(discoverable)
+    user.metadata_json = meta
+    return True, "ok", ""
+
+
+def organization_of(user: User) -> str:
+    meta = user.metadata_json or {}
+    return str(meta.get("organization") or "").strip()
+
+
+def is_discoverable(user: User) -> bool:
+    meta = user.metadata_json or {}
+    return meta.get("discoverable", True) is not False

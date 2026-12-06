@@ -414,7 +414,8 @@ def send_message(conv_id: str, body: MessageSend, request: Request,
                                        client_key=body.client_key,
                                        reply_to_id=body.reply_to_id,
                                        ai_response=body.ai_response,
-                                       ai_model=body.ai_model)
+                                       ai_model=body.ai_model,
+                                       share_ref=body.share_ref)
     except cs.ChatError as e:
         _fail(e)
     msg_out = cm.serialize_page(db, conv, auth.user, [msg])[0]

@@ -67,6 +67,7 @@ def serialize_message(db: Session, msg: ChatMessage, *,
         "reactions": [],
         "ai": bool((msg.metadata_json or {}).get("ai")),
         "ai_model": (msg.metadata_json or {}).get("ai_model"),
+        "share_ref": (msg.metadata_json or {}).get("share_ref"),
     }
     if msg.reply_to_id:
         parent = (parents or {}).get(msg.reply_to_id)
@@ -181,7 +182,8 @@ def send_message(db: Session, conv: Conversation, user: User, *,
                  content: str, client_key: str | None = None,
                  reply_to_id: str | None = None,
                  ai_response: bool = False,
-                 ai_model: str | None = None
+                 ai_model: str | None = None,
+                 share_ref: dict | None = None
                  ) -> tuple[ChatMessage, bool]:
     """Returns (message, created). ``created=False`` means an
     idempotent replay of an earlier send with the same client_key."""
@@ -227,6 +229,17 @@ def send_message(db: Session, conv: Conversation, user: User, *,
         metadata = {"ai": True,
                     "ai_model": (ai_model or "")[:120] or None,
                     "ai_provider": "marwana-local"}
+    if share_ref:
+        # Connected resource card (WP-Connected-1): store only the
+        # whitelisted fields — never arbitrary client metadata. Access
+        # is still enforced by the Share service on every fetch.
+        doc_id = str(share_ref.get("doc_id") or "")[:64]
+        if doc_id:
+            metadata["share_ref"] = {
+                "doc_id": doc_id,
+                "title": str(share_ref.get("title") or "")[:200],
+                "doc_type": str(share_ref.get("doc_type") or "")[:40],
+            }
     msg = ChatMessage(
         conversation_id=conv.id, seq=seq, sender_user_id=user.id,
         msg_type=MessageType.TEXT.value, content=content,

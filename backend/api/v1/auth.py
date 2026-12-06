@@ -73,6 +73,8 @@ def _own_profile(user: User) -> OwnProfile:
         age_confirmed_at=user.age_confirmed_at, status=user.status,
         email_verified=user.email_verified,
         pending_email=user.pending_email,
+        organization=profile_service.organization_of(user) or None,
+        discoverable=profile_service.is_discoverable(user),
         profile_completed=bool(user.profile_completed),
         created_at=user.created_at, last_login_at=user.last_login_at,
     )
@@ -220,6 +222,9 @@ def update_own_profile(body: ProfileUpdateRequest, request: Request,
         ok, code, msg = profile_service.update_age(db, user, body.age, ip, ua)
         if not ok:
             _fail(auth_service.AuthResult(False, code, msg))
+    if body.organization is not None or body.discoverable is not None:
+        profile_service.update_organization(
+            db, user, body.organization, body.discoverable)
     profile_service.refresh_profile_completed(user)
     db.commit()
     db.refresh(user)

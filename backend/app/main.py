@@ -18,6 +18,7 @@ from api.v1 import chat as chat_router
 from api.v1 import invitations as inv_router
 from api.v1 import public_invitations as pub_inv_router
 from api.v1 import dev as dev_router
+from api.v1 import directory as directory_router
 from api.v1 import health as health_router
 from api.v1 import notifications as notif_router
 from api.v1 import public_share as public_share_router
@@ -86,6 +87,17 @@ def create_app() -> FastAPI:
             {"errors": exc.errors()},
         )
 
+    # WP-Connected-6: surface missing production config loudly at
+    # startup (never silently fall back to localhost/sqlite).
+    try:
+        from app import config as _cfg
+        import logging
+        for w in _cfg.get_settings().production_warnings():
+            logging.getLogger("marwanaos").error(
+                "CONFIG: %s", w)
+    except Exception:
+        pass
+
     v1_router.include_router(health_router.router)
     v1_router.include_router(auth_router.router)
     v1_router.include_router(admin_auth_router.router)
@@ -98,6 +110,7 @@ def create_app() -> FastAPI:
     v1_router.include_router(inv_router.router)
     v1_router.include_router(pub_inv_router.router)
     v1_router.include_router(admin_inv_router.router)
+    v1_router.include_router(directory_router.router)
     v1_router.include_router(chat_router.router)
     v1_router.include_router(admin_chat_router.router)
     v1_router.include_router(workspaces_router.router)

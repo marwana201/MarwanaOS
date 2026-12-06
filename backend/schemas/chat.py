@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -53,6 +53,11 @@ class MessageSend(BaseModel):
     # it as metadata; it grants no privileges.
     ai_response: bool = False
     ai_model: str | None = Field(default=None, max_length=120)
+    # Optional Connected resource reference (WP-Connected-1): lets a
+    # message carry a Share document card. Cosmetic only — access is
+    # still enforced by the Share service on every fetch; the field
+    # grants no privileges and is never trusted for authorization.
+    share_ref: dict[str, Any] | None = Field(default=None)
 
 
 class MessageEdit(BaseModel):

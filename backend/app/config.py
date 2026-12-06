@@ -46,6 +46,19 @@ class Settings(BaseSettings):
     # publicly served directory; keys are server-generated.
     share_storage_dir: str = "./data/share_storage"
     share_max_bytes: int = 25 * 1024 * 1024      # 25 MiB per document
+    # WP-Connected-6: storage backend selection. "local" (default,
+    # dev) or "supabase" (hosted object storage via REST API).
+    share_storage_backend: str = "local"
+    # Supabase project URL, e.g. https://<ref>.supabase.co — public,
+    # not a secret. Server-side only.
+    supabase_url: str = ""
+    # Supabase service-role key — SERVER-SIDE SECRET ONLY. Never
+    # ship to the desktop client.
+    supabase_service_key: str = ""
+    share_storage_bucket: str = "share-documents"
+    # Postgres pool tuning for hosted deployments (ignored on sqlite).
+    database_pool_size: int = 5
+    database_max_overflow: int = 10
     # Public base URL used when handing share links to users, e.g.
     # "http://127.0.0.1:8000". The /s/<token> page is served by the API.
     share_public_base_url: str = "http://127.0.0.1:8000"
@@ -76,6 +89,25 @@ class Settings(BaseSettings):
     workspace_max_members: int = 200
     workspace_max_projects: int = 100
     rate_limit_workspace_create_per_day: int = 10
+
+    def supabase_configured(self) -> bool:
+        return bool(self.supabase_url and self.supabase_service_key
+                    and self.share_storage_bucket)
+
+    def production_warnings(self) -> list[str]:
+        """Actionable config problems when running production-like."""
+        out = []
+        if self.is_production_like:
+            if self.database_url.startswith("sqlite"):
+                out.append("MARWANA_DATABASE_URL is still the SQLite "
+                           "dev default — set a PostgreSQL URL.")
+            if self.share_storage_backend == "supabase"                     and not self.supabase_configured():
+                out.append("share_storage_backend=supabase but "
+                           "supabase_url/service_key/bucket missing.")
+            if not str(self.share_public_base_url).startswith("https"):
+                out.append("share_public_base_url is not HTTPS — "
+                           "share links will be insecure/unreachable.")
+        return out
 
     @property
     def is_production_like(self) -> bool:

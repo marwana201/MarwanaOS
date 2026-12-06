@@ -1,0 +1,39 @@
+# MarwanaOS Connected backend — RENDER PRODUCTION image (WP-Connected-7A).
+#
+# Differences vs the dev Dockerfile:
+#   - NO MARWANA_DATABASE_URL default: the database MUST come from the
+#     environment (Supabase pooler URI). If unset, the app starts with
+#     the SQLite fallback ONLY to log CONFIG warnings — set the env var.
+#   - MARWANA_DEV_MODE defaults to false; registration stays disabled
+#     unless MARWANA_REGISTRATION_ENABLED=true is set explicitly.
+#   - NO secrets baked in — everything via Render env vars.
+#   - Migrations are NOT run on boot (run `alembic upgrade head` once,
+#     manually, before first deploy — see WP_CONNECTED_7A report).
+#   - Binds 0.0.0.0 and honours Render's $PORT.
+#
+# Render settings: Docker runtime, Dockerfile path = Dockerfile.render,
+# root directory = backend/ (service-level), health check /api/v1/health.
+
+FROM python:3.13-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    MARWANA_DEV_MODE=false \
+    MARWANA_REGISTRATION_ENABLED=false
+
+WORKDIR /srv/backend
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY . .
+
+# Non-root runtime user.
+RUN useradd --create-home --uid 10001 marwana \
+    && chown -R marwana:marwana /srv/backend
+USER marwana
+
+EXPOSE 8000
+
+# Render injects PORT; fall back to 8000 for local docker runs.
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]

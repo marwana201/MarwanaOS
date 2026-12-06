@@ -95,6 +95,83 @@ class LocalShareStorage:
             pass
 
 
+class SupabaseShareStorage:
+    """Supabase Storage provider (WP-Connected-6).
+
+    Uses the Storage REST API with the service-role key — SERVER SIDE
+    ONLY, never exposed to clients. The bucket must be PRIVATE; all
+    authorization stays in the Share service layer exactly as with
+    local storage. No new dependency: httpx is already required.
+    """
+
+    def __init__(self, base_url: str, service_key: str,
+                 bucket: str) -> None:
+        base = (base_url or "").rstrip("/")
+        if not base or not service_key or not bucket:
+            raise StorageError(
+                "supabase storage not configured "
+                "(supabase_url / supabase_service_key / "
+                "share_storage_bucket)")
+        self._base = base
+        self._bucket = bucket
+        self._key = service_key
+        self._client = None  # lazy httpx.Client
+
+    def _http(self):
+        if self._client is None:
+            import httpx
+            self._client = httpx.Client(
+                base_url=self._base,
+                headers={
+                    "apikey": self._key,
+                    "Authorization": f"Bearer {self._key}",
+                },
+                timeout=30.0)
+        return self._client
+
+    def _url(self, key: str) -> str:
+        return (f"/storage/v1/object/{self._bucket}/"
+                f"{validate_key(key)}")
+
+    def put(self, key: str, data: bytes) -> None:
+        try:
+            r = self._http().post(
+                self._url(key), content=data,
+                headers={"x-upsert": "true",
+                         "Content-Type": "application/octet-stream"})
+        except Exception as e:
+            raise StorageError(f"supabase put failed: {e}") from e
+        if r.status_code not in (200, 201):
+            raise StorageError(
+                f"supabase put HTTP {r.status_code}")
+
+    def get(self, key: str) -> bytes:
+        try:
+            r = self._http().get(self._url(key))
+        except Exception as e:
+            raise StorageError(f"supabase get failed: {e}") from e
+        if r.status_code == 404:
+            raise StorageError("object not found")
+        if r.status_code != 200:
+            raise StorageError(f"supabase get HTTP {r.status_code}")
+        return r.content
+
+    def exists(self, key: str) -> bool:
+        try:
+            r = self._http().head(self._url(key))
+            return r.status_code == 200
+        except Exception:
+            return False
+
+    def delete(self, key: str) -> None:
+        try:
+            self._http().delete(self._url(key))
+        except Exception as e:
+            raise StorageError(f"supabase delete failed: {e}") from e
+        # 404 is fine — deleting a missing object is a no-op, same as
+        # LocalShareStorage.
+
+
 _storage: ShareStorage | None = None
 
 
@@ -103,7 +180,13 @@ def get_storage() -> ShareStorage:
     global _storage
     if _storage is None:
         from app.config import get_settings
-        _storage = LocalShareStorage(get_settings().share_storage_dir)
+        st = get_settings()
+        if st.share_storage_backend == "supabase":
+            _storage = SupabaseShareStorage(
+                st.supabase_url, st.supabase_service_key,
+                st.share_storage_bucket)
+        else:
+            _storage = LocalShareStorage(st.share_storage_dir)
     return _storage
 
 
