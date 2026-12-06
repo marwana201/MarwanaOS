@@ -18,6 +18,9 @@ dist-*/
 
 # Local User Data, Logs & Security (NEVER commit user secrets)
 security/
+# ...but the backend's own `security` package (passwords/rate_limit/
+# usernames) is required application code, not user secrets.
+!backend/security/
 *.token
 *.tmp
 logs/
