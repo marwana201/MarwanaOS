@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import errno
 import logging
+import socket
+import ssl
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import text
@@ -43,14 +46,74 @@ _SQLSTATE_EXACT = {
     "42703": "missing_column",
 }
 
+# Transport-level failure classes, checked against every exception in
+# the chain (SQLAlchemy wrapper -> .orig DBAPI error -> __cause__ /
+# __context__ socket/ssl errors). Order matters: more specific classes
+# first. All matches are by exception TYPE only — never by message.
+_TRANSPORT_CHECKS = (
+    (socket.gaierror, "dns_failure"),
+    (ssl.SSLError, "tls_error"),
+    (ConnectionRefusedError, "connection_refused"),
+    (TimeoutError, "connect_timeout"),
+    (ConnectionResetError, "connection_reset"),
+    (ConnectionAbortedError, "connection_aborted"),
+)
 
-def _readiness_diagnostic(exc: BaseException) -> tuple[str, str]:
-    """Classify a readiness failure into ``(category, sqlstate)``.
+# OSError errnos for unreachable networks (values differ per platform,
+# so both the errno-module name and the common numeric values are used).
+_NET_UNREACHABLE_ERRNOS = {
+    getattr(errno, "ENETUNREACH", 101),
+    getattr(errno, "EHOSTUNREACH", 113),
+    getattr(errno, "ENETDOWN", 100),
+}
+
+_CHAIN_LIMIT = 16
+
+
+def _iter_chain(exc: BaseException):
+    """Yield exc plus its DBAPI ``orig``, ``__cause__`` and
+    ``__context__`` chain — bounded and cycle-safe."""
+    seen: set[int] = set()
+    stack = [exc]
+    while stack and len(seen) < _CHAIN_LIMIT:
+        cur = stack.pop()
+        if cur is None or id(cur) in seen:
+            continue
+        seen.add(id(cur))
+        yield cur
+        nxt = cur.__cause__ or cur.__context__
+        if nxt is not None:
+            stack.append(nxt)
+        orig = getattr(cur, "orig", None)
+        if orig is not None and orig is not cur:
+            stack.append(orig)
+
+
+def _transport_diagnostic(exc: BaseException) -> tuple[str, str]:
+    """Return ``(category, cause_class_name)`` for transport failures.
+
+    Walks the full exception chain for socket/SSL/OSError types. Returns
+    ``("", "")`` when nothing transport-specific is found. Class names
+    like ``gaierror`` or ``SSLError`` are safe to log; messages are not
+    inspected at all.
+    """
+    for node in _iter_chain(exc):
+        for cls, category in _TRANSPORT_CHECKS:
+            if isinstance(node, cls):
+                return category, type(node).__name__
+        if (isinstance(node, OSError)
+                and node.errno in _NET_UNREACHABLE_ERRNOS):
+            return "network_unreachable", type(node).__name__
+    return "", ""
+
+
+def _readiness_diagnostic(exc: BaseException) -> tuple[str, str, str]:
+    """Classify a readiness failure into ``(category, cause, sqlstate)``.
 
     Never inspects or returns the exception message — driver errors can
     embed the database URL (with credentials), hostnames or paths.
-    Only the exception class name and the SQLSTATE protocol code are
-    safe to log.
+    Only exception class names and the SQLSTATE protocol code are safe
+    to log.
     """
     orig = getattr(exc, "orig", None)
     sqlstate = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
@@ -58,17 +121,24 @@ def _readiness_diagnostic(exc: BaseException) -> tuple[str, str]:
         sqlstate if isinstance(sqlstate, str) and len(sqlstate) == 5 else "")
     if sqlstate:
         if sqlstate in _SQLSTATE_EXACT:
-            return _SQLSTATE_EXACT[sqlstate], sqlstate
-        return _SQLSTATE_CATEGORIES.get(sqlstate[:2], "database_error"), sqlstate
-    if isinstance(exc, SATimeoutError):
-        return "timeout", ""
+            return _SQLSTATE_EXACT[sqlstate], "-", sqlstate
+        return (_SQLSTATE_CATEGORIES.get(sqlstate[:2], "database_error"),
+                "-", sqlstate)
+    # No server response (no SQLSTATE): for connection-ish errors, dig
+    # into the chain for the transport-level cause (DNS/refused/TLS/...).
     if isinstance(exc, (OperationalError, InterfaceError)):
-        return "connection_failure", ""
+        category, cause = _transport_diagnostic(exc)
+        if category:
+            return category, cause, ""
+    if isinstance(exc, SATimeoutError):
+        return "timeout", "-", ""
+    if isinstance(exc, (OperationalError, InterfaceError)):
+        return "connection_failure", "-", ""
     if isinstance(exc, ProgrammingError):
-        return "schema_error", ""
+        return "schema_error", "-", ""
     if isinstance(exc, DBAPIError):
-        return "database_error", ""
-    return "unexpected_error", ""
+        return "database_error", "-", ""
+    return "unexpected_error", "-", ""
 
 
 @router.get("/ready")
@@ -84,8 +154,8 @@ def ready(db: DbSession = Depends(get_db)) -> dict:
         db.execute(text("SELECT 1 FROM users LIMIT 1"))
         return {"status": "ready"}
     except Exception as exc:  # noqa: BLE001 — readiness must not raise or leak
-        category, sqlstate = _readiness_diagnostic(exc)
+        category, cause, sqlstate = _readiness_diagnostic(exc)
         _log.warning(
-            "READINESS: probe failed category=%s exc=%s sqlstate=%s",
-            category, type(exc).__name__, sqlstate or "-")
+            "READINESS: probe failed category=%s exc=%s cause=%s sqlstate=%s",
+            category, type(exc).__name__, cause, sqlstate or "-")
         return {"status": "not_ready"}
