@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends
 from sqlalchemy import text
+from sqlalchemy.exc import (
+    DBAPIError, InterfaceError, OperationalError, ProgrammingError,
+    TimeoutError as SATimeoutError,
+)
 from sqlalchemy.orm import Session as DbSession
 
 from app.db import get_db
 
 router = APIRouter(tags=["health"])
+_log = logging.getLogger("marwanaos")
 
 
 @router.get("/health")
@@ -17,15 +24,68 @@ def health() -> dict:
     return {"status": "ok"}
 
 
+# Postgres SQLSTATE classes (first two chars of the 5-char code) mapped to
+# safe diagnostic categories. SQLSTATEs are fixed protocol identifiers —
+# they never contain hostnames, usernames, passwords or URLs.
+_SQLSTATE_CATEGORIES = {
+    "08": "connection_failure",      # connection exception
+    "28": "authentication_failure",  # invalid authorization
+    "3D": "database_unavailable",     # invalid catalog name
+    "42": "schema_error",             # undefined table/column etc.
+    "53": "permission_denied",
+    "55": "database_unavailable",     # object not in prerequisite state
+    "57": "database_unavailable",     # operator intervention / shutdown
+    "58": "system_error",
+}
+
+_SQLSTATE_EXACT = {
+    "42P01": "missing_relation",
+    "42703": "missing_column",
+}
+
+
+def _readiness_diagnostic(exc: BaseException) -> tuple[str, str]:
+    """Classify a readiness failure into ``(category, sqlstate)``.
+
+    Never inspects or returns the exception message — driver errors can
+    embed the database URL (with credentials), hostnames or paths.
+    Only the exception class name and the SQLSTATE protocol code are
+    safe to log.
+    """
+    orig = getattr(exc, "orig", None)
+    sqlstate = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+    sqlstate = (
+        sqlstate if isinstance(sqlstate, str) and len(sqlstate) == 5 else "")
+    if sqlstate:
+        if sqlstate in _SQLSTATE_EXACT:
+            return _SQLSTATE_EXACT[sqlstate], sqlstate
+        return _SQLSTATE_CATEGORIES.get(sqlstate[:2], "database_error"), sqlstate
+    if isinstance(exc, SATimeoutError):
+        return "timeout", ""
+    if isinstance(exc, (OperationalError, InterfaceError)):
+        return "connection_failure", ""
+    if isinstance(exc, ProgrammingError):
+        return "schema_error", ""
+    if isinstance(exc, DBAPIError):
+        return "database_error", ""
+    return "unexpected_error", ""
+
+
 @router.get("/ready")
 def ready(db: DbSession = Depends(get_db)) -> dict:
     """Readiness: database reachable and schema migrated.
 
     Never echoes exception details — driver errors can contain the
-    database URL (with credentials) or filesystem paths.
+    database URL (with credentials) or filesystem paths. Failures are
+    logged server-side as a safe category + exception class + SQLSTATE
+    only (see ``_readiness_diagnostic``).
     """
     try:
         db.execute(text("SELECT 1 FROM users LIMIT 1"))
         return {"status": "ready"}
-    except Exception:  # noqa: BLE001 — readiness must not raise or leak
+    except Exception as exc:  # noqa: BLE001 — readiness must not raise or leak
+        category, sqlstate = _readiness_diagnostic(exc)
+        _log.warning(
+            "READINESS: probe failed category=%s exc=%s sqlstate=%s",
+            category, type(exc).__name__, sqlstate or "-")
         return {"status": "not_ready"}
