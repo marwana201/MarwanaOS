@@ -33,6 +33,10 @@ import { isEditable } from './dom.js'
 import { uniPush } from './history.js'
 import { InstrumentLayer } from './instruments.js'
 import { LibraryStore, LibraryView } from './library.js'
+import { TemplateStore, documentFromTemplate } from './templates.js'
+import { LessonTimer } from './timer.js'
+import { Calculator } from './calculator.js'
+import { ImageTools } from './images.js'
 
 // Hex/naam → dichtstbijzijnde QD-palette-naam. De renderer crast op
 // onbekende kleur-id's (theme.colors[id] is undefined), dus QD-records
@@ -168,9 +172,13 @@ class App {
     // documentbibliotheek. Boeken/hoofdstukken leven in een eigen
     // localStorage-model; lessen zijn gewone document_id's.
     this.libraryStore = new LibraryStore()
+    // Les-sjablonen (WP-tools): documentsnapshots als startpunt voor
+    // nieuwe lessen — eigen localStorage-model, geen .mwbd-wijziging.
+    this.templateStore = new TemplateStore()
     this.library = new LibraryView({
       store: this.libraryStore,
       getDocs: () => this.docStore.backend.list(),
+      templates: this.templateStore,
       root: document.body,
       actions: {
         openLesson: (id) => this._libraryOpenLesson(id),
@@ -178,7 +186,19 @@ class App {
         renameLesson: (id, name) => this._renameDocById(id, name),
         deleteLesson: (id) => this._libraryDeleteLesson(id),
         isCurrent: (id) => id === this.doc?.document_id,
+        newFromTemplate: (tplId, target) => this._libraryNewFromTemplate(tplId, target),
+        saveLessonAsTemplate: (id) => this._librarySaveLessonAsTemplate(id),
       },
+    })
+    // Lesklok + rekenmachine (WP-tools): zwevende overlays, geen
+    // documentdata. Lesmodus-veilig: pure presentatielaag.
+    this.lessonTimer = new LessonTimer({ root: document.body })
+    this.calculator = new Calculator({ root: document.body })
+    // Afbeeldingstools (WP-tools): bijsnijden/draaien/spiegelen/
+    // vervangen van image-shapes; actiebalk volgt de selectie.
+    this.imageTools = new ImageTools({
+      getEditor: () => this.qd?.editor || null,
+      getBoard: () => this.boardEl,
     })
     this.sidebar = new Sidebar($('#sidebar-body'), {
       select: (p) => this.activatePage(p),
@@ -498,12 +518,14 @@ class App {
       item('Opslaan nu', () => this.docStore.flush())
       sep()
       item('Bibliotheek', () => this.library?.show())
+      item('Opslaan als sjabloon…', () => this._saveCurrentAsTemplate())
       sep()
       item('Instellingen…', () => this._openSettings())
       sep()
     }
     cap('Importeren')
     item('PDF openen…', () => this.openPdf())
+    item('Afbeelding invoegen…', () => this.qd?.editor.pickImage?.())
     if (!inLesson) {
       item('Document importeren (.mwbd)…', () => this.importDocument())
       sep()
@@ -517,6 +539,12 @@ class App {
       item('PDF exporteren…', () => this._openExportDialog())
       sep()
     }
+    // Les-gereedschap: ook in lesmodus beschikbaar (pure overlay,
+    // raakt document of pagina's niet).
+    cap('Les')
+    item('Lesklok', () => this.lessonTimer.toggle(), this.lessonTimer.visible ? 'verberg' : 'toon')
+    item('Rekenmachine', () => this.calculator.toggle(), this.calculator.visible ? 'verberg' : 'toon')
+    sep()
     if (!inLesson) {
       const recent = this.docStore.backend.list().slice(0, 8)
       if (recent.length) {
@@ -859,6 +887,45 @@ class App {
       return
     }
     try { this.docStore.backend.rename?.(id, name) } catch (e) { console.warn('Hernoemen mislukt:', e) }
+  }
+
+  // ---------- les-sjablonen (WP-tools) ----------
+  async _saveCurrentAsTemplate() {
+    await this._librarySaveLessonAsTemplate(this.doc?.document_id)
+  }
+
+  async _librarySaveLessonAsTemplate(id) {
+    if (!id) return
+    let docJson
+    if (id === this.doc?.document_id) {
+      docJson = this.doc.toJSON()
+    } else {
+      const raw = this.docStore.backend.load(id)
+      if (!raw) { this._toast('Document niet gevonden'); return }
+      try { docJson = WhiteboardDocument.fromJSON(raw).toJSON() }
+      catch (e) { this._toast(`Document kon niet gelezen worden: ${e.message}`); return }
+    }
+    const name = await this.library._prompt(
+      'Naam van het sjabloon', docJson.document_name, 'Bijv. Lesopbouw kwadraat')
+    if (!name) return
+    this.templateStore.add({ name, doc: docJson, source_name: docJson.document_name })
+    this._toast(`Sjabloon “${name}” opgeslagen`)
+  }
+
+  async _libraryNewFromTemplate(tplId, target) {
+    const tpl = this.templateStore.get(tplId)
+    if (!tpl) { this._toast('Sjabloon niet gevonden'); return }
+    let doc
+    try { doc = documentFromTemplate(tpl) }
+    catch (e) { this._toast(`Sjabloon kon niet laden: ${e.message}`); return }
+    await this.docStore.flush().catch(() => {})
+    await this.docStore.replace(doc)
+    await this.loadDocument(doc)
+    if (target?.chapter) {
+      const ch = this.libraryStore.chapterById(target.chapter.bookId, target.chapter.chapterId)
+      if (ch) this.libraryStore.moveLesson(doc.document_id, { chapter: ch })
+    }
+    this._toast(`Les aangemaakt vanaf “${tpl.name}”`)
   }
 
   async _libraryDeleteLesson(id) {
@@ -1354,7 +1421,8 @@ class App {
     this.qd.editor.snap = this.snapBridge
     // selection-observatie (3C.9U1-B): QD select-mutaties emitten
     // 'selection'; de listener sterft mee met de editor-instantie
-    this.qd.editor.on('selection', () => this.selCoord.notify())
+    this.qd.editor.on('selection', () => { this.selCoord.notify(); this.imageTools.sync() })
+    this.qd.editor.on('camera', () => this.imageTools.sync())
     // Ctrl+A zet de math-overlay in select-modus (die eist QD-tool
     // 'select'). Kiest de gebruiker daarna een andere QD-tool (pen,
     // gom, sneltoets), dan moet de overlay-modus — anders blijft

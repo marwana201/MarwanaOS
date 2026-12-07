@@ -1047,3 +1047,175 @@ body.lesson-mode #statusbar { display: none !important; }
 .btn.primary { background: var(--accent-dim); border-color: var(--accent-dim); color: #fff; }
 .btn.danger { background: transparent; border-color: var(--danger); color: #e08a8a; }
 .btn.danger:hover { background: rgba(192,91,91,0.15); }
+
+/* ---------- les-sjablonen (WP-tools) ---------- */
+.lib-tpl-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+.lib-tpl-empty { color: var(--text-dim); font-size: 12px; padding: 14px 4px; text-align: center; }
+.lib-tpl-row {
+  display: flex; align-items: center; gap: 10px;
+  border: 1px solid var(--border); border-radius: 8px;
+  padding: 8px 10px; background: rgba(255,255,255,0.03);
+}
+.lib-tpl-meta { flex: 1; min-width: 0; }
+.lib-tpl-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lib-tpl-sub { font-size: 11px; color: var(--text-dim); margin-top: 2px; }
+.lib-tpl-acts { display: flex; gap: 6px; flex: none; }
+.lib-tpl-acts .btn { padding: 4px 10px; }
+
+/* ---------- lesklok (WP-tools) ---------- */
+.lesson-timer {
+  position: fixed; right: 18px; bottom: 18px; z-index: 120;
+  width: 210px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 10px 30px rgba(0,0,0,0.45);
+  backdrop-filter: blur(10px);
+  color: var(--text);
+  font-family: inherit;
+  user-select: none;
+  animation: lib-in 0.15s ease;
+}
+.lt-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 7px 10px 0;
+  cursor: grab;
+}
+.lt-head:active { cursor: grabbing; }
+.lt-title { font-size: 11px; font-weight: 600; color: var(--text-dim); letter-spacing: 0.04em; text-transform: uppercase; }
+.lt-x {
+  border: none; background: transparent; color: var(--text-dim);
+  font-size: 13px; cursor: pointer; padding: 2px 6px; border-radius: 4px;
+}
+.lt-x:hover { color: var(--text); }
+.lt-display {
+  font-size: 34px; font-weight: 700; text-align: center;
+  font-variant-numeric: tabular-nums;
+  padding: 6px 10px 2px;
+  letter-spacing: 0.02em;
+}
+.lt-sub { text-align: center; font-size: 11px; color: var(--text-dim); padding-bottom: 6px; min-height: 14px; }
+.lt-controls { display: flex; gap: 6px; padding: 0 10px 10px; }
+.lt-btn {
+  flex: 1; border: 1px solid var(--border); background: rgba(255,255,255,0.04);
+  color: var(--text); border-radius: 7px; font: inherit; font-size: 12px;
+  padding: 6px 4px; cursor: pointer; min-width: 0;
+}
+.lt-btn:hover { border-color: var(--accent-dim); }
+.lt-btn.primary { background: var(--accent-dim); border-color: var(--accent-dim); color: #fff; }
+.lt-btn.lt-paused { border-color: var(--accent); }
+.lt-btn:disabled { opacity: 0.4; cursor: default; }
+.lesson-timer.lt-ended { border-color: #c05b5b; animation: lt-flash 0.8s ease infinite; }
+.lesson-timer.lt-ended .lt-display { color: #e08a8a; }
+@keyframes lt-flash {
+  0%, 100% { box-shadow: 0 10px 30px rgba(0,0,0,0.45), 0 0 0 0 rgba(192,91,91,0); }
+  50% { box-shadow: 0 10px 30px rgba(0,0,0,0.45), 0 0 0 6px rgba(192,91,91,0.25); }
+}
+
+/* ---------- rekenmachine (WP-tools) ---------- */
+.calc-overlay {
+  position: fixed; right: 18px; bottom: 18px; z-index: 121;
+  width: 240px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 10px 30px rgba(0,0,0,0.45);
+  backdrop-filter: blur(10px);
+  color: var(--text);
+  font-family: inherit;
+  user-select: none;
+  outline: none;
+  animation: lib-in 0.15s ease;
+}
+.calc-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border);
+  cursor: grab;
+}
+.calc-head:active { cursor: grabbing; }
+.calc-title { font-size: 11px; font-weight: 600; color: var(--text-dim); letter-spacing: 0.04em; text-transform: uppercase; }
+.calc-actions { display: flex; gap: 4px; }
+.calc-mini {
+  border: none; background: transparent; color: var(--text-dim);
+  font-size: 13px; cursor: pointer; padding: 2px 6px; border-radius: 4px;
+}
+.calc-mini:hover { color: var(--text); }
+.calc-display {
+  padding: 10px 12px 8px; text-align: right;
+  border-bottom: 1px solid var(--border);
+  min-height: 58px;
+}
+.calc-expr {
+  font-size: 15px; color: var(--text-dim);
+  min-height: 20px; word-break: break-all;
+  font-variant-numeric: tabular-nums;
+}
+.calc-res {
+  font-size: 24px; font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  min-height: 30px; color: var(--text);
+}
+.calc-res.calc-live { color: #fff; }
+.calc-res.calc-err { color: #e08a8a; }
+.calc-keys {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
+  padding: 10px;
+}
+.calc-key {
+  border: 1px solid var(--border); background: rgba(255,255,255,0.04);
+  color: var(--text); border-radius: 8px; font: inherit; font-size: 15px;
+  padding: 9px 0; cursor: pointer;
+}
+.calc-key:hover { border-color: var(--accent-dim); background: rgba(255,255,255,0.07); }
+.calc-key:active { background: var(--accent-dim); }
+.calc-key.eq { background: var(--accent-dim); border-color: var(--accent-dim); color: #fff; }
+.calc-key.eq:hover { background: var(--accent); }
+
+/* ---------- afbeeldingstools (WP-tools) ---------- */
+.img-bar {
+  position: absolute; z-index: 40; display: none;
+  gap: 4px; padding: 5px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  box-shadow: 0 8px 22px rgba(0,0,0,0.4);
+  backdrop-filter: blur(8px);
+}
+.img-bar button {
+  border: 1px solid var(--border); background: rgba(255,255,255,0.05);
+  color: var(--text); border-radius: 6px; font: inherit; font-size: 11.5px;
+  padding: 5px 9px; cursor: pointer; white-space: nowrap;
+}
+.img-bar button:hover { border-color: var(--accent-dim); }
+
+.img-crop-ov { position: absolute; inset: 0; z-index: 45; }
+.img-crop-dim {
+  position: absolute; inset: 0;
+  background: rgba(8,10,14,0.55);
+  /* de rect "knipt" visueel uit via box-shadow */
+}
+.img-crop-rect {
+  position: absolute; box-shadow: 0 0 0 9999px rgba(8,10,14,0.55);
+  border: 1.5px solid var(--accent);
+  cursor: move; touch-action: none;
+}
+.img-crop-h {
+  position: absolute; width: 12px; height: 12px;
+  background: #fff; border: 1.5px solid var(--accent);
+  border-radius: 3px;
+}
+.img-crop-h.nw { left: -7px; top: -7px; cursor: nwse-resize; }
+.img-crop-h.ne { right: -7px; top: -7px; cursor: nesw-resize; }
+.img-crop-h.sw { left: -7px; bottom: -7px; cursor: nesw-resize; }
+.img-crop-h.se { right: -7px; bottom: -7px; cursor: nwse-resize; }
+.img-crop-bar {
+  position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%);
+  display: flex; gap: 8px;
+}
+.img-crop-bar button {
+  border: 1px solid var(--border); background: var(--panel-2);
+  color: var(--text); border-radius: 8px; font: inherit; font-size: 13px;
+  padding: 7px 16px; cursor: pointer;
+}
+.img-crop-bar button.primary { background: var(--accent-dim); border-color: var(--accent-dim); color: #fff; }

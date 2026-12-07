@@ -317,10 +317,11 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
 
 export class LibraryView {
-  constructor({ store, getDocs, actions = {}, root = document.body }) {
+  constructor({ store, getDocs, actions = {}, root = document.body, templates = null }) {
     this.store = store
     this.getDocs = getDocs
     this.actions = actions
+    this.templates = templates // TemplateStore | null
     this.root = root
     this.el = null
     this.level = null        // null=home | {bookId} | {bookId,chapterId}
@@ -597,6 +598,9 @@ export class LibraryView {
         const n = await this._prompt('Naam van het nieuwe hoofdstuk')
         if (n) { this.store.addChapter(bookCtx.id, n); this.render() }
       }},
+      ...(this.templates && this.actions.newFromTemplate
+        ? [{ label: 'Vanaf sjabloon…', fn: () => this._templatePicker() }]
+        : []),
     ]
     const r = anchor.getBoundingClientRect()
     this._menuFor(r.left, r.bottom + 6, items)
@@ -915,6 +919,97 @@ export class LibraryView {
     document.body.appendChild(wrap)
   }
 
+  // ---------- les-sjablonen (WP-tools) ----------
+  // Picker voor '+ Nieuw → Vanaf sjabloon…': lijst met gebruiken /
+  // hernoemen / verwijderen. Het eigenlijke document wordt door de
+  // App-action newFromTemplate aangemaakt (documentstore + load).
+  _templatePicker() {
+    if (!this.templates) return
+    const items = this.templates.list()
+    const wrap = document.createElement('div')
+    wrap.className = 'modal-backdrop lib-modal-wrap'
+    const dlg = document.createElement('div')
+    dlg.className = 'modal lib-modal lib-modal-wide'
+    dlg.innerHTML = `<div class="modal-title">Les vanaf sjabloon</div>`
+    const list = document.createElement('div')
+    list.className = 'lib-tpl-list'
+    dlg.appendChild(list)
+    const foot = document.createElement('div')
+    foot.className = 'modal-actions'
+    const cancel = document.createElement('button')
+    cancel.className = 'btn lib-btn'; cancel.textContent = 'Sluiten'
+    cancel.onclick = () => wrap.remove()
+    foot.appendChild(cancel)
+    dlg.appendChild(foot)
+    wrap.appendChild(dlg)
+    const done = () => { wrap.remove(); if (this._modal === wrap) this._modal = null }
+    wrap.addEventListener('pointerdown', (e) => { if (e.target === wrap) done() })
+    document.body.appendChild(wrap)
+    this._modal = wrap
+
+    const render = () => {
+      list.innerHTML = ''
+      const cur = this.templates.list()
+      if (!cur.length) {
+        const e = document.createElement('div')
+        e.className = 'lib-tpl-empty'
+        e.textContent = 'Nog geen sjablonen. Sla een les op als sjabloon via het documentmenu of het les-menu.'
+        list.appendChild(e)
+        return
+      }
+      for (const t of cur) {
+        const row = document.createElement('div')
+        row.className = 'lib-tpl-row'
+        const meta = document.createElement('div')
+        meta.className = 'lib-tpl-meta'
+        const nm = document.createElement('div')
+        nm.className = 'lib-tpl-name'; nm.textContent = t.name
+        meta.appendChild(nm)
+        const sub = document.createElement('div')
+        sub.className = 'lib-tpl-sub'
+        sub.textContent = [
+          t.source_name ? `uit “${t.source_name}”` : '',
+          `${t.page_count} pagina${t.page_count === 1 ? '' : "'s"}`,
+        ].filter(Boolean).join(' · ')
+        meta.appendChild(sub)
+        row.appendChild(meta)
+        const acts = document.createElement('div')
+        acts.className = 'lib-tpl-acts'
+        const use = document.createElement('button')
+        use.className = 'btn lib-btn primary'; use.textContent = 'Gebruiken'
+        use.onclick = async () => {
+          const target = this.level?.chapterId
+            ? { chapter: { bookId: this.level.bookId, chapterId: this.level.chapterId } }
+            : null
+          done()
+          await this.actions.newFromTemplate?.(t.id, target)
+          this.render()
+        }
+        acts.appendChild(use)
+        const ren = document.createElement('button')
+        ren.className = 'btn lib-btn'; ren.textContent = 'Hernoem'
+        ren.onclick = async () => {
+          const n = await this._prompt('Naam van het sjabloon', t.name)
+          if (n) { this.templates.rename(t.id, n); render() }
+        }
+        acts.appendChild(ren)
+        const del = document.createElement('button')
+        del.className = 'btn lib-btn danger'; del.textContent = 'Verwijder'
+        del.onclick = async () => {
+          const ok = await this._confirm(
+            `Sjabloon "${t.name}" verwijderen?`,
+            'Het sjabloon verdwijnt uit de bibliotheek; lessen die ervan zijn gemaakt blijven onaangeroerd.',
+            'Verwijderen')
+          if (ok) { this.templates.remove(t.id); render() }
+        }
+        acts.appendChild(del)
+        row.appendChild(acts)
+        list.appendChild(row)
+      }
+    }
+    render()
+  }
+
   _lessonMenu(x, y, docId) {
     const loc = this.store.locate(docId)
     const items = [
@@ -923,6 +1018,9 @@ export class LibraryView {
         const n = await this._prompt('Naam van de les', this._docName(docId))
         if (n) { this.actions.renameLesson?.(docId, n); this.render() }
       }},
+      ...(this.templates && this.actions.saveLessonAsTemplate
+        ? [{ label: 'Opslaan als sjabloon', fn: () => this.actions.saveLessonAsTemplate?.(docId) }]
+        : []),
     ]
     if (loc) {
       items.push({ label: 'Haal uit boek (wordt losse les)', fn: () => { this.store.unorganize(docId); this.render() } })
