@@ -81,7 +81,8 @@ def _iter_chain(exc: BaseException):
             continue
         seen.add(id(cur))
         yield cur
-        nxt = cur.__cause__ or cur.__context__
+        nxt = (getattr(cur, "__cause__", None)
+               or getattr(cur, "__context__", None))
         if nxt is not None:
             stack.append(nxt)
         orig = getattr(cur, "orig", None)
@@ -107,6 +108,27 @@ def _transport_diagnostic(exc: BaseException) -> tuple[str, str]:
     return "", ""
 
 
+# psycopg3 raises this dedicated class (subclass of OperationalError)
+# only for connect-timeouts — CancellationTimeout is deliberately NOT
+# mapped here because it also covers query cancellation.
+_PSYCOPG_CONNECT_TIMEOUT = "ConnectionTimeout"
+
+_DRIVER_NAME_MAX = 80
+
+
+def _driver_name(exc: BaseException) -> str:
+    """``module.ClassName`` of the DBAPI original exception — the key
+    discriminator between e.g. ``sqlite3.OperationalError`` (fallback)
+    and ``psycopg.OperationalError`` / ``psycopg.errors.ConnectionTimeout``
+    (real Postgres attempt). Class metadata only; messages are never
+    inspected. Returns ``-`` when no usable orig exists."""
+    orig = getattr(exc, "orig", None)
+    if not isinstance(orig, BaseException):
+        return "-"
+    name = f"{type(orig).__module__}.{type(orig).__name__}"
+    return name[:_DRIVER_NAME_MAX]
+
+
 def _readiness_diagnostic(exc: BaseException) -> tuple[str, str, str]:
     """Classify a readiness failure into ``(category, cause, sqlstate)``.
 
@@ -127,6 +149,11 @@ def _readiness_diagnostic(exc: BaseException) -> tuple[str, str, str]:
     # No server response (no SQLSTATE): for connection-ish errors, dig
     # into the chain for the transport-level cause (DNS/refused/TLS/...).
     if isinstance(exc, (OperationalError, InterfaceError)):
+        orig = getattr(exc, "orig", None)
+        if (orig is not None
+                and type(orig).__name__ == _PSYCOPG_CONNECT_TIMEOUT
+                and type(orig).__module__.startswith("psycopg")):
+            return "connect_timeout", "-", ""
         category, cause = _transport_diagnostic(exc)
         if category:
             return category, cause, ""
@@ -156,6 +183,8 @@ def ready(db: DbSession = Depends(get_db)) -> dict:
     except Exception as exc:  # noqa: BLE001 — readiness must not raise or leak
         category, cause, sqlstate = _readiness_diagnostic(exc)
         _log.warning(
-            "READINESS: probe failed category=%s exc=%s cause=%s sqlstate=%s",
-            category, type(exc).__name__, cause, sqlstate or "-")
+            "READINESS: probe failed category=%s exc=%s cause=%s "
+            "driver=%s sqlstate=%s",
+            category, type(exc).__name__, cause, _driver_name(exc),
+            sqlstate or "-")
         return {"status": "not_ready"}
