@@ -3260,6 +3260,8 @@ class App {
     this._wire(page)
     this.activatePage(page)
     this.docStore.scheduleSave()
+    this.renderSidebar() // sidebar.render() zit niet in activatePage —
+                         // zonder deze call blijft de nieuwe pagina onzichtbaar
   }
 
   duplicate(page) {
