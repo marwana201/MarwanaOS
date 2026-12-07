@@ -131,7 +131,7 @@ export const FONTS = {
   mono: "'SF Mono', ui-monospace, Menlo, monospace",
 }
 
-export const GEO_IDS = ['rectangle', 'ellipse', 'triangle', 'diamond', 'hexagon', 'star', 'cloud']
+export const GEO_IDS = ['rectangle', 'ellipse', 'triangle', 'diamond', 'hexagon', 'star', 'cloud', 'rarrow', 'larrow', 'uarrow', 'darrow', 'xarrow', 'yarrow']
 
 // Highlighter: wide translucent band that multiplies into the paper.
 export const HIGHLIGHT_ALPHA = 0.55

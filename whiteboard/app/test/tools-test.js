@@ -7,6 +7,8 @@ import { TemplateStore, documentFromTemplate, sanitizeTemplates, TEMPLATE_KEY } 
 import { calcEval, fmtCalc } from '../src/calculator.js'
 import { LessonTimer, fmtDuration, parseDuration } from '../src/timer.js'
 import { buildPdf, pdfPageSize, pdfBlob, dataUrlBytes } from '../src/pdfDocument.js'
+import { geoPolygon } from '../../quickdraw/packages/core/src/geometry.js'
+import { GEO_IDS } from '../../quickdraw/packages/core/src/palette.js'
 
 const results = document.getElementById('results')
 const summary = document.getElementById('summary')
@@ -250,6 +252,30 @@ async function main() {
     report('block: cancel ruimt op', !app._blockArm && !document.querySelector('#block-dlg'))
     // opschonen
     for (const r of [...page.store.all()].slice(0)) page.store.remove(r.id)
+  }
+
+  // ===================== I. Pijl-vormen (geo) =====================
+  {
+    const arrows = ['rarrow', 'larrow', 'uarrow', 'darrow', 'xarrow', 'yarrow']
+    report('geo: pijlen in palette', arrows.every((a) => GEO_IDS.includes(a)),
+      `${GEO_IDS.length} geo-soorten`)
+    for (const a of arrows) {
+      const poly = geoPolygon(a, 200, 100)
+      report(`geo: ${a} polygoon`, poly.length >= 12 && poly.length % 2 === 0 &&
+        poly.every((v) => Number.isFinite(v)), `${poly.length / 2} punten`)
+    }
+    // smoke: echte shape op de pagina + hit-test
+    const page = app.active
+    const id = crypto.randomUUID?.() || `t${Date.now()}`
+    page.store.put({
+      id, typeName: 'shape', type: 'geo', x: 50, y: 50, rot: 0, z: page.store.maxZ() + 1,
+      props: { geo: 'rarrow', w: 200, h: 100, color: 'black', size: 'm',
+               dash: 'solid', fill: 'semi', font: 'sans' },
+    })
+    const ed = app.qd.editor
+    const hit = ed.hitTest?.(150, 100) // midden van de pijl
+    report('geo: rarrow hit-test', !!hit, hit ? hit.type : 'miss')
+    page.store.remove(id)
   }
 
   finish()
