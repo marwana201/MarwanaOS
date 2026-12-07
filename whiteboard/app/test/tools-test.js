@@ -221,6 +221,37 @@ async function main() {
     app._closeMathPopover()
   }
 
+  // ===================== H. Opdracht-blokken + default tool =====================
+  {
+    report('block: default tool is select', app.qd?.editor.tool === 'select', app.qd?.editor.tool)
+    const page = app.active
+    const before = page.store.all().length
+    app._placeBlock('opgave', { x: 300, y: 300 })
+    const recs = page.store.all().slice(before)
+    const geo = recs.find((r) => r.type === 'geo')
+    const texts = recs.filter((r) => r.type === 'text')
+    const lines = recs.filter((r) => r.type === 'line')
+    report('block: opgave zet frame+tekst+regel',
+      !!geo && texts.length >= 2 && lines.length === 1, `${recs.length} shapes`)
+    report('block: titel Opgave', texts[0]?.props?.text === 'Opgave', texts[0]?.props?.text)
+    const wbBefore = page.store.all().length
+    app._placeBlock('werkblad', { x: 100, y: 100 })
+    const wbRecs = page.store.all().slice(wbBefore)
+    report('block: werkblad naamveld+regels',
+      wbRecs.some((r) => r.props?.text?.includes('Naam:')) &&
+      wbRecs.filter((r) => r.type === 'line').length >= 8,
+      `${wbRecs.length} shapes`)
+    // dialog opent en plaatst via klik-arm
+    app._openBlockDialog()
+    report('block: dialog opent', !!document.querySelector('#block-dlg'))
+    document.querySelector('[data-k="vraag"]').click()
+    report('block: arm na keuze', app._blockArm === 'vraag')
+    app._cancelBlock()
+    report('block: cancel ruimt op', !app._blockArm && !document.querySelector('#block-dlg'))
+    // opschonen
+    for (const r of [...page.store.all()].slice(0)) page.store.remove(r.id)
+  }
+
   finish()
 }
 

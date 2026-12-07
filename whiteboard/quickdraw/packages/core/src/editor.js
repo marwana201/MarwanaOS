@@ -44,7 +44,7 @@ export class Editor {
     this.camera = camera || { x: 0, y: 0, z: 1 }
     this.styles = { ...DEFAULT_STYLES, ...(styles || {}) }
     this.geoKind = geoKind || 'rectangle'
-    this.tool = 'draw'
+    this.tool = 'select' // WP: selecteren is de ruststand; pen is één klik weg
     this.selection = new Set()
     this.session = null
     // 3C.9S2: door de host-app geïnjecteerde snap-resolver

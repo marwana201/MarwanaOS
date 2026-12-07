@@ -545,6 +545,7 @@ class App {
     // Les-gereedschap: ook in lesmodus beschikbaar (pure overlay,
     // raakt document of pagina's niet).
     cap('Les')
+    item('Opdrachtblok invoegen…', () => this._openBlockDialog())
     item('Lesklok', () => this.lessonTimer.toggle(), this.lessonTimer.visible ? 'verberg' : 'toon')
     item('Rekenmachine', () => this.calculator.toggle(), this.calculator.visible ? 'verberg' : 'toon')
     sep()
@@ -1319,6 +1320,7 @@ class App {
       if (document.querySelector('#fn-ctx')) return esc(() => this._closeFuncMenu())
       if (document.querySelector('#math-pop')) return esc(() => this._closeMathPopover())
       if (document.querySelector('#bg-pop')) return esc(() => this._closeBgPopover())
+      if (this._blockArm) return esc(() => this._cancelBlock())
       // G0-E2: Escape annuleert eerst een instrument-handeling, dan
       // verbergt het het instrument (laag 2 van de Escape-hiërarchie)
       if (this.instruments?.active) {
@@ -2457,6 +2459,154 @@ class App {
       this.mathOverlay.armInsert(type)
       this._toast(`${def.label}: klik op het canvas (${def.clicks || '≥3'} punten, Esc = annuleren)`)
     }
+  }
+
+  // ---------- opdracht-blokken (Les) ----------
+  // Kant-en-klare frame-notities als sleep-in object: frame (geo-rect)
+  // + titelregel + optionele antwoordlijnen. Alles in één transact
+  // → één undo-stap. Presets dekken de dagelijkse lesflow:
+  // opgave/vraag/opdracht én het werkblad met naamveld.
+  _openBlockDialog() {
+    this._closeBlockDialog()
+    const dlg = document.createElement('div')
+    dlg.id = 'block-dlg'
+    dlg.className = 'modal-backdrop'
+    const cards = [
+      ['opgave',   'Opgave',    'met antwoordregel'],
+      ['vraag',    'Vraag',     'met antwoordregel'],
+      ['opdracht', 'Opdracht',  'met inlever-regel'],
+      ['werkblad', 'Werkblad',  'naamveld + answerregels'],
+    ]
+    dlg.innerHTML = `
+      <div class="modal export-modal">
+        <div class="modal-title">Opdrachtblok invoegen</div>
+        <div class="block-grid">${cards.map(([k, t, s]) =>
+          `<button class="bg-opt block-opt" data-k="${k}">
+             <span class="bg-opt-label">${t}</span>
+             <span class="bg-opt-sub">${s}</span>
+           </button>`).join('')}
+        </div>
+        <div class="modal-actions">
+          <button class="btn ghost" data-a="cancel">Annuleren</button>
+        </div>
+      </div>`
+    document.body.appendChild(dlg)
+    dlg.querySelectorAll('.block-opt').forEach((b) =>
+      b.addEventListener('click', () => {
+        const k = b.dataset.k
+        dlg.remove()
+        this._armBlock(k)
+      }))
+    dlg.querySelector('[data-a="cancel"]').onclick = () => dlg.remove()
+    dlg.addEventListener('pointerdown', (e) => { if (e.target === dlg) dlg.remove() })
+    this._blockDlg = dlg
+  }
+
+  _closeBlockDialog() {
+    const d = $('#block-dlg')
+    if (d) d.remove()
+    this._blockDlg = null
+  }
+
+  // armed: volgende linkermuisklik op het bord plaatst het blok
+  _armBlock(kind) {
+    if (this._blockArm) this._cancelBlock()
+    this._blockArm = kind
+    const board = this.boardEl
+    board.style.cursor = 'crosshair'
+    this._toast('Klik op het canvas waar het blok moet komen — Esc annuleert')
+    const onDown = (e) => {
+      if (e.button !== 0) return
+      e.preventDefault(); e.stopPropagation()
+      const ed = this.qd?.editor
+      if (!ed || !this.active) { this._cancelBlock(); return }
+      const r = board.getBoundingClientRect()
+      const p = ed.screenToPage(e.clientX - r.left, e.clientY - r.top)
+      this._cancelBlock()
+      this._placeBlock(kind, p)
+    }
+    const onKey = (ev) => { if (ev.key === 'Escape') this._cancelBlock() }
+    board.addEventListener('pointerdown', onDown, true)
+    window.addEventListener('keydown', onKey, true)
+    this._blockArmCleanup = () => {
+      board.removeEventListener('pointerdown', onDown, true)
+      window.removeEventListener('keydown', onKey, true)
+      board.style.cursor = ''
+      this._blockArm = null
+      this._blockArmCleanup = null
+    }
+  }
+
+  _cancelBlock() { this._blockArmCleanup?.() }
+
+  // relatieve element-specs per preset; origin = linkerboven van het frame
+  _blockSpecs(kind) {
+    const T = (text, x, y, size = 'm', color = 'black') =>
+      ({ kind: 'text', text, x, y, size, color })
+    const DLINE = (x, y, w) =>
+      ({ kind: 'line', x, y, dx: w, dy: 0 })
+    switch (kind) {
+      case 'vraag':
+        return { w: 560, h: 200, els: [
+          T('Vraag', 24, 22),
+          DLINE(24, 140, 512),
+        ] }
+      case 'opdracht':
+        return { w: 560, h: 260, els: [
+          T('Opdracht', 24, 22),
+          T('Inleveren: ______________________', 24, 74),
+          DLINE(24, 200, 512),
+        ] }
+      case 'werkblad': {
+        const els = [T('Werkblad', 24, 22),
+          T('Naam: ______________________________________', 24, 76),
+          T('Klas: ____________    Datum: ____________', 24, 110)]
+        for (let y = 180; y <= 930; y += 95) els.push(DLINE(24, y, 712))
+        return { w: 760, h: 1000, els }
+      }
+      case 'opgave':
+      default:
+        return { w: 560, h: 240, els: [
+          T('Opgave', 24, 22),
+          T('Toon je werkwijze.', 24, 70),
+          DLINE(24, 176, 512),
+        ] }
+    }
+  }
+
+  _placeBlock(kind, p) {
+    const page = this.active
+    const spec = this._blockSpecs(kind)
+    const ox = Math.round(p.x - spec.w / 2), oy = Math.round(p.y - spec.h / 2)
+    const base = {
+      typeName: 'shape', rot: 0,
+      props: { color: 'grey', size: 's', dash: 'solid' },
+    }
+    let z = page.store.maxZ()
+    page.store.transact(() => {
+      page.store.put({
+        ...base, id: newId(), type: 'geo', x: ox, y: oy, z: ++z,
+        props: { ...base.props, geo: 'rectangle', w: spec.w, h: spec.h, fill: 'semi' },
+      })
+      for (const el of spec.els) {
+        if (el.kind === 'text') {
+          page.store.put({
+            ...base, id: newId(), type: 'text',
+            x: ox + el.x, y: oy + el.y, z: ++z,
+            props: { text: el.text, color: el.color, size: el.size,
+                     font: 'sans', autosize: true, scale: 1 },
+          })
+        } else {
+          page.store.put({
+            ...base, id: newId(), type: 'line',
+            x: ox + el.x, y: oy + el.y, z: ++z,
+            props: { ...base.props, dx: el.dx, dy: el.dy, bend: 0, dash: 'dotted' },
+          })
+        }
+      }
+    })
+    this.qd?.editor.requestRender()
+    this._toast(`${kind === 'werkblad' ? 'Werkblad' : kind[0].toUpperCase() + kind.slice(1)} geplaatst`)
   }
 
   // ---------- meetinstrumenten (G0-E2) ----------
