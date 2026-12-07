@@ -44,6 +44,7 @@ _SQLSTATE_CATEGORIES = {
 _SQLSTATE_EXACT = {
     "42P01": "missing_relation",
     "42703": "missing_column",
+    "3D000": "database_not_found",
 }
 
 # Transport-level failure classes, checked against every exception in
@@ -129,6 +130,55 @@ def _driver_name(exc: BaseException) -> str:
     return name[:_DRIVER_NAME_MAX]
 
 
+# Startup-phase rejections (pooler FATAL / auth) carry NO SQLSTATE in
+# psycopg3 — the only carrier is the exception text. The text is
+# inspected IN MEMORY ONLY and matched against this strict allowlist of
+# fixed protocol phrases; the message itself is never logged, returned,
+# or included in any output.
+_STARTUP_SIGNATURES = (
+    # Supabase pooler / pgbouncer tenant routing rejection.
+    ("pooler_missing_tenant", ("enoidentifier", "no tenant identifier")),
+    # PostgreSQL authentication rejection without a SQLSTATE.
+    ("authentication_failure",
+     ("password authentication failed", "authentication failed")),
+    # Database named in the startup packet does not exist.
+    ("database_not_found", ('database "', "does not exist")),
+)
+
+# Any startup FATAL that reached the server but matched no specific
+# signature above.
+_STARTUP_FATAL_MARKER = "fatal"
+
+
+def _startup_signature(exc: BaseException) -> str:
+    """Return a safe category for a recognized server startup rejection.
+
+    Inspects ``str()`` of the DBAPI original (and the wrapper) purely in
+    memory against fixed allowlisted phrases. Returns ``""`` when no
+    signature matches. The message text is never propagated.
+    """
+    orig = getattr(exc, "orig", None)
+    text = ""
+    for candidate in (orig, exc):
+        if candidate is None:
+            continue
+        try:
+            text = str(candidate)
+        except Exception:  # noqa: BLE001 — str() must never break logging
+            text = ""
+        if text:
+            break
+    if not text:
+        return ""
+    low = text.lower()
+    for category, needles in _STARTUP_SIGNATURES:
+        if all(n in low for n in needles):
+            return category
+    if _STARTUP_FATAL_MARKER in low:
+        return "pooler_startup_rejected"
+    return ""
+
+
 def _readiness_diagnostic(exc: BaseException) -> tuple[str, str, str]:
     """Classify a readiness failure into ``(category, cause, sqlstate)``.
 
@@ -154,6 +204,12 @@ def _readiness_diagnostic(exc: BaseException) -> tuple[str, str, str]:
                 and type(orig).__name__ == _PSYCOPG_CONNECT_TIMEOUT
                 and type(orig).__module__.startswith("psycopg")):
             return "connect_timeout", "-", ""
+        # Server responded during startup (FATAL/auth) but sent no
+        # SQLSTATE — recognize allowlisted rejection signatures before
+        # falling back to transport classification.
+        signature = _startup_signature(exc)
+        if signature:
+            return signature, "-", ""
         category, cause = _transport_diagnostic(exc)
         if category:
             return category, cause, ""

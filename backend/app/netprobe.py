@@ -111,7 +111,7 @@ def _run_probe() -> None:
         try:
             ctx = ssl.create_default_context()
             tls_sock = ctx.wrap_socket(
-                sock, server_hostname=host, do_handshake_on_wrap=True)
+                sock, server_hostname=host)
         except (ssl.SSLError, OSError) as exc:
             _emit("tls", "fail", errno_class=type(exc).__name__)
             sock = None  # wrap_socket owns/closes on failure paths vary

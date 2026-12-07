@@ -57,8 +57,13 @@ class FakeCtx:
     def __init__(self, sock):
         self._sock = sock
 
-    def wrap_socket(self, sock, server_hostname=None,
-                    do_handshake_on_wrap=True):
+    def wrap_socket(self, sock, server_side=False,
+                    do_handshake_on_connect=True,
+                    suppress_ragged_eofs=True,
+                    server_hostname=None, session=None):
+        # Mirrors the real ssl.SSLContext.wrap_socket signature — a
+        # wrong kwarg (e.g. do_handshake_on_wrap) raises TypeError.
+        assert server_side is False
         assert server_hostname == HOST  # SNI uses real hostname
         if self._sock.wrap_exc:
             raise self._sock.wrap_exc
