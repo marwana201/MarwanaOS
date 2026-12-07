@@ -13,7 +13,7 @@
 //                          krijgt `pattern`, page.format voor papierformaten.
 // fromJSON migreert v1→v2 in geheugen; toJSON schrijft altijd v2.
 
-import { Store, COLOR_IDS, SIZE_IDS, DASH_IDS } from '../../quickdraw/packages/core/src/index.js'
+import { Store, COLOR_IDS, SIZE_IDS, DASH_IDS, THEMES } from '../../quickdraw/packages/core/src/index.js'
 import { normalizePattern } from './backgrounds.js'
 import { uniPush, uniUndo, uniRedo, uniCanUndo, uniCanRedo } from './history.js'
 
@@ -49,7 +49,10 @@ export function normalizeCamera(cam) {
 }
 
 const cleanPattern = (p) => normalizePattern(p)
-const cleanTheme = (t) => (t === 'light' ? 'light' : t === 'dark' ? 'dark' : null)
+// elke geregistreerde paper/thema-id (light, dark, cream, sage, aqua)
+// is geldig; onbekende ids vallen terug op de documentdefault (null).
+const cleanTheme = (t) =>
+  (typeof t === 'string' && Object.prototype.hasOwnProperty.call(THEMES, t) ? t : null)
 
 export function normalizeFormat(f) {
   if (!f || typeof f !== 'object') return { preset: 'infinite' }
@@ -162,7 +165,10 @@ export class WhiteboardDocument {
     this.created_at = fields.created_at || nowIso()
     this.modified_at = fields.modified_at || nowIso()
     this.settings = {
-      theme: fields.settings?.theme === 'light' ? 'light' : 'dark',  // standaard: donkere modus
+      // documentdefault-thema; alleen geregistreerde ids, anders 'dark'
+      theme: (typeof fields.settings?.theme === 'string' &&
+        Object.prototype.hasOwnProperty.call(THEMES, fields.settings.theme))
+        ? fields.settings.theme : 'dark',
       grid: cleanPattern(fields.settings?.grid) || 'blank',
       // document-defaults (⋮-menu "Instellingen"): rasterafstand in
       // pagina-px (null = patrondefault), standaard penkleur/-dikte voor

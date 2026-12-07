@@ -162,6 +162,12 @@ async function main() {
 
   // --- G: fout tijdens documentopbouw → origen document intact ---
   const docIdPreFail = app.doc.document_id
+  // R1: backend is localStorage-persistent over runs — legacy
+  // 'Les: testles'-docs van eerdere runs zijn legitim; de assert
+  // geldt voor NIEUWE ids sinds vóór deze falende insert.
+  const lessonIdsBefore = new Set(app.docStore.backend.list()
+    .filter((d) => d.document_name === 'Les: testles')
+    .map((d) => d.document_id))
   const origCommit = app._commitExternalParts
   let calls = 0
   app._commitExternalParts = function (page, q, m, opts) {
@@ -180,15 +186,151 @@ async function main() {
   const docsAfterFail = app.docStore.backend.list()
   const lessonDocs = docsAfterFail.filter(
     (d) => d.document_name === 'Les: testles')
+  const newLessonDocs = lessonDocs.filter(
+    (d) => !lessonIdsBefore.has(d.document_id))
   report('geen half document in bibliotheek',
-    lessonDocs.length === 1 && lessonDocs[0].document_id === res.document_id,
-    `lesdocs=${lessonDocs.length}`)
+    newLessonDocs.length === 0 &&
+    lessonDocs.some((d) => d.document_id === res.document_id),
+    `new=${newLessonDocs.length} total=${lessonDocs.length}`)
 
   // --- _reportState / _postLessonResult zijn fire-and-forget ---
   let threw = false
   try { app._reportState(); app._postLessonResult('x', { ok: true }) }
   catch { threw = true }
   report('state/report hooks niet-fataal', !threw)
+
+  // ================= M6-4: durable request_id dedup =================
+  // De host is in-memory; na hostherstart kent hij een rid niet meer.
+  // De webapp moet een herhaalde les-job met een bekende rid NOOIT
+  // opnieuw inserten — het opgeslagen resultaat wordt her-POSTt.
+  localStorage.removeItem('marwanaos.whiteboard.lesson_results')
+
+  // store roundtrip + corruptie-bestendigheid
+  app._lessonResultPut('m64-a', { ok: true, document_id: 'd1' })
+  report('M6-4 result store roundtrip',
+    app._lessonResultGet('m64-a')?.document_id === 'd1')
+  localStorage.setItem('marwanaos.whiteboard.lesson_results', '{{{')
+  report('M6-4 corrupte store → graceful',
+    app._lessonResultGet('m64-a') === null &&
+    Object.keys(app._lessonResultsRead()).length === 0)
+  localStorage.removeItem('marwanaos.whiteboard.lesson_results')
+
+  // FIFO-grens: 105 rids → oudste verdwijnt, nieuwste blijft
+  for (let i = 0; i < 105; i++) {
+    app._lessonResultPut(`m64-fifo-${i}`, { ok: true, i })
+  }
+  report('M6-4 result store FIFO ≤100',
+    app._lessonResultGet('m64-fifo-0') === null &&
+    app._lessonResultGet('m64-fifo-104')?.i === 104)
+  localStorage.removeItem('marwanaos.whiteboard.lesson_results')
+
+  // end-to-end via drainQueue: zelfde rid twee keer → één document,
+  // resultaat twee keer ge-POSTt (tweede keer = replay na "herstart")
+  const docsBeforeDedup = app.docStore.backend.list().length
+  const posted = []
+  const origFetch = window.fetch
+  window.fetch = (url, opts) => {
+    if (typeof url === 'string' && url.includes('__wb_lesson_result')) {
+      try { posted.push(JSON.parse(opts && opts.body)) } catch {}
+      return Promise.resolve({ ok: true })
+    }
+    return origFetch(url, opts)
+  }
+  const dedupRid = 'm64-dedup-e2e'
+  window.__wbDrainQueue([{ __lesson__: true, request_id: dedupRid,
+                           payload: GOOD_SPEC }])
+  await sleep(400)
+  const docsAfterFirst = app.docStore.backend.list().length
+  window.__wbDrainQueue([{ __lesson__: true, request_id: dedupRid,
+                           payload: GOOD_SPEC }])
+  await sleep(400)
+  const docsAfterSecond = app.docStore.backend.list().length
+  window.fetch = origFetch
+  localStorage.removeItem('marwanaos.whiteboard.lesson_results')
+  report('M6-4 dedup: geen dubbel document',
+    docsAfterFirst === docsBeforeDedup + 1 &&
+    docsAfterSecond === docsAfterFirst,
+    `docs ${docsBeforeDedup}→${docsAfterFirst}→${docsAfterSecond}`)
+  report('M6-4 dedup: resultaat her-POSTt',
+    posted.filter((p) => p && p.request_id === dedupRid).length >= 2,
+    `posts=${posted.filter((p) => p && p.request_id === dedupRid).length}`)
+
+  // ================= M6-5: lesprofiel-payload (thema/dia-eigenschappen) =====
+  localStorage.removeItem('marwanaos.whiteboard.lesson_results')
+
+  const PROFILE_SPEC = {
+    spec_version: '1.0',
+    profile: 'personalized_nine_slide',
+    title: 'Les: profilettest',
+    theme: 'light',
+    pages: [
+      { name: '01 — Welkom',
+        background: { theme: 'light', pattern: 'blank' },
+        format: { preset: 'free', width: 1280, height: 720 },
+        items: [{ kind: 'text', x: 56, y: 56, text: 'Welkom! 👋',
+                  size: 30, color: '#111827' }] },
+      { name: '02 — Quiz',
+        background: { theme: 'light', pattern: 'blank' },
+        format: { preset: 'free', width: 1280, height: 720 },
+        items: [{ kind: 'text', x: 56, y: 52,
+                  text: 'Weten jullie het nog?', size: 30 }] },
+    ],
+  }
+
+  // validatie accepteert_profiel/thema/background/format
+  const pv = app._validateLessonPayload(PROFILE_SPEC)
+  report('M6-5 profiel-spec geaccepteerd',
+    pv.ok === true && pv.theme === 'light' && pv.profile ===
+      'personalized_nine_slide' &&
+    pv.pages[0].background?.theme === 'light' &&
+    pv.pages[0].format?.preset === 'free',
+    JSON.stringify(pv).slice(0, 140))
+
+  // ongeldige varianten worden geweigerd
+  const badTheme = { ...PROFILE_SPEC, theme: 'sepia' }
+  report('M6-5 reject: ongeldig thema',
+    app._validateLessonPayload(badTheme).ok === false)
+  const badBg = JSON.parse(JSON.stringify(PROFILE_SPEC))
+  badBg.pages[0].background.theme = 'neon'
+  report('M6-5 reject: ongeldige background.theme',
+    app._validateLessonPayload(badBg).ok === false)
+  const badFmt = JSON.parse(JSON.stringify(PROFILE_SPEC))
+  badFmt.pages[0].format.width = -5
+  report('M6-5 reject: ongeldige format.width',
+    app._validateLessonPayload(badFmt).ok === false)
+  const badProf = { ...PROFILE_SPEC, profile: 42 }
+  report('M6-5 reject: ongeldig profile-type',
+    app._validateLessonPayload(badProf).ok === false)
+
+  // generieke spec zonder de nieuwe velden blijft werken
+  const gv = app._validateLessonPayload(GOOD_SPEC)
+  report('M6-5 generieke spec nog geldig',
+    gv.ok === true && gv.theme === null && gv.profile === null)
+
+  // insertLesson passt theme/background/format toe op het document
+  const profRes = await app.insertLesson(PROFILE_SPEC)
+  report('M6-5 insertLesson ok + profile-echo',
+    profRes.ok === true &&
+    profRes.profile === 'personalized_nine_slide' &&
+    profRes.theme === 'light',
+    JSON.stringify(profRes).slice(0, 160))
+  if (profRes.ok) {
+    const p0 = app.doc.pages[0]
+    report('M6-5 doc-thema light + dia-achtergrond light/blank',
+      app.doc.settings.theme === 'light' &&
+      p0.background.theme === 'light' &&
+      p0.background.pattern === 'blank',
+      `theme=${app.doc.settings.theme} bg=${p0.background.theme}/` +
+      `${p0.background.pattern}`)
+    report('M6-5 dia-formaat 1280x720',
+      p0.format?.preset === 'free' && p0.format?.width === 1280 &&
+      p0.format?.height === 720,
+      JSON.stringify(p0.format))
+    report('M6-5 pagina-namen van profieldia\'s',
+      app.doc.pages[0].page_name === '01 — Welkom' &&
+      app.doc.pages[1].page_name === '02 — Quiz',
+      app.doc.pages.map((p) => p.page_name).join(' | '))
+  }
 
   summary.textContent = `${passed} passed, ${failed} failed`
   summary.className = failed ? 'fail' : 'pass'

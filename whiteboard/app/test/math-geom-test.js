@@ -148,7 +148,7 @@ async function main() {
   const dragObjs = []
   for (const [name, pts, idx, np, check] of dragCases) {
     const type = name === 'circle-mid' ? 'circle' : name === 'point' ? 'point' : name
-    const before = JSON.stringify(page.extensions.math.objects.map((o) => o.id))
+    const before = JSON.stringify(mathObjects(page).map((o) => o.id))
     const o = addMath(type, pts)
     dragObjs.push(o)
     mo.selection.clear(); mo.selection.add(o.id)

@@ -4,7 +4,15 @@
 // waardoor Quickdraw-traits ongewijzigd blijven.
 // Tekent: selectieranden, sleep-preview en lopende invoer (rubberlijn).
 
-import { OBJECT_TYPES, createObject, translateObject, hitTestObject, mathObjects, mutateMath, beginMathGesture, commitMathGesture, abortMathGesture, editablePtIndices, recomputeDerived, objectMathBounds, restoreMathObjects } from './objects.js'
+import { OBJECT_TYPES, createObject, translateObject, hitTestObject, mathObjects, mutateMath, beginMathGesture, commitMathGesture, abortMathGesture, editablePtIndices, recomputeDerived, objectMathBounds, restoreMathObjects, isDerivedObject, resolveDependencies, propagateMath, createConstructObject, solveConstructObject, anchorGeomOf, CONSTRUCT_TYPES } from './objects.js'
+import { GEO_STATUS } from './solve.js'
+import { resolveAnchors } from './deps.js'
+import { clipInfinite } from './objectRender.js'
+
+// G0-C.1: teller voor tests/benchmarks — bewijst dat graph+rep
+// één× per gebaar worden opgebouwd en subtree-propagatie per
+// pointermove draait zonder full rebuild.
+export const geoGestureStats = { builds: 0, propagates: 0 }
 import { uniPush, uniUndo, uniRedo } from '../history.js'
 import { mathToPage, pageToMath, mathViewportBounds } from './transform.js'
 import { buildSnapData, snapResolve } from './snap.js'
@@ -50,6 +58,7 @@ export class MathOverlay {
     this._qHold = null   // {id,handle,shift,sx,sy,moved} mixed-selectie quarantine
     this._marquee = null // {additive,active,rect,x0,y0,sx,sy,baseQ,baseM}
     this._prevQdTool = null // QD-tool voor select-modus (wordt hersteld)
+    this._geo = null      // G0-C: resolveAnchors-resultaat van lopende drag
     this._bind()
   }
 
@@ -106,6 +115,7 @@ export class MathOverlay {
     this._qdFwd = null
     this._qHold = null
     this._marquee = null
+    this._geo = null
     // unified select (3C.9U2-A): select-modus bedient QD shapes via
     // doorzetting — dat vereist QD's eigen 'select'-tool.
     // De vorige tool wordt bij verlaten van de modus hersteld.
@@ -134,6 +144,393 @@ export class MathOverlay {
     this.render()
     this._state()
   }
+
+  // ---------- constructiegeometrie (G0-C) ----------
+  // Anker-objecten aanklikken i.p.v. vrije punten plaatsen.
+  // armed.construct = {anchors:[id…], viaPoints:bool, cursor:{x,y}}
+  armConstruct(type, opts = {}) {
+    if (!CONSTRUCT_TYPES.has(type)) return
+    this.setMode('insert')
+    // G0-D3: branch-optie (alleen angleBisector gebruikt hem);
+    // typeLabel maakt de gekozen variant vóór creatie zichtbaar
+    const branch = opts.branch === 'external' ? 'external' : null
+    const base = OBJECT_TYPES[type]?.label || type
+    this.armed = {
+      type, construct: true,
+      anchors: [], viaPoints: false, cursor: null,
+      branch,
+      typeLabel: type === 'angleBisector'
+        ? `${base} (${branch === 'external' ? 'extern' : 'intern'})`
+        : base,
+      // G0-D2: linedef-tellers — ldone = voltooide lijndefinities,
+      // ptBuf = 0/1/2 punten in de lopende punte-gedefineerde
+      // lijn, ptPicked = punt voor perpFoot, keepN = anchors.length
+      // na de eerste linedef (terugval bij ongeldig snijpunt)
+      ldone: 0, ptBuf: 0, ptPicked: false, keepN: 0,
+      // G0-D4: lineCircleIntersection — cirkel stap + branch-pick
+      circlePicked: false, pickMode: false,
+      need: OBJECT_TYPES[type]?.label || type,
+    }
+    this._constructHint()
+    this.render()
+    this._state()
+  }
+
+  // hint-tekst voor chip/render — status van het ankerscherm
+  _constructHint() {
+    const a = this.armed
+    if (!a?.construct) return
+    const n = a.anchors.length
+    if (a.type === 'midpoint' || a.type === 'perpBisector' || a.type === 'lineThrough'
+        || a.type === 'angleBisector' || a.type === 'circle3pts'
+        || a.type === 'centroid' || a.type === 'incenter' || a.type === 'circumcenter') {
+      // G0-D5: lineThrough = 2 punten; circle3pts/G0-D7-centra = 3 punten
+      const steps = a.type === 'angleBisector'
+        ? ['kies punt A', 'kies hoekpunt V', 'kies punt B']
+        : (a.type === 'circle3pts' || a.type === 'centroid' || a.type === 'incenter' || a.type === 'circumcenter')
+          ? ['kies punt A', 'kies punt B', 'kies punt C']
+          : ['kies punt A', 'kies punt B']
+      a.hint = steps[Math.min(n, steps.length - 1)]
+    } else if (a.type === 'lineIntersection') {
+      // twee lijndefinities (elk: lijn-object of punt+punt)
+      if ((a.ldone || 0) === 0) {
+        a.hint = (a.ptBuf || 0) === 1
+          ? 'kies punt B (einde eerste lijndefinitie)'
+          : 'kies eerste lijn of punt A'
+      } else if ((a.ptBuf || 0) === 1) {
+        a.hint = 'kies punt B (einde tweede lijndefinitie)'
+      } else {
+        a.hint = 'kies tweede lijn of punt'
+      }
+    } else if (a.type === 'perpFoot') {
+      // eerst het punt, daarna één lijndefinitie
+      if (!a.ptPicked) a.hint = 'kies punt P'
+      else if ((a.ptBuf || 0) === 1) a.hint = 'kies punt B (lijndefinitie)'
+      else if ((a.ldone || 0) === 0) a.hint = 'kies lijn of punt A'
+      else a.hint = 'klik om af te ronden'
+    } else if (a.type === 'lineCircleIntersection') {
+      // G0-D4: lijndefinitie → cirkel → vrije tak-keuze
+      if (a.pickMode) a.hint = 'klik bij snijpunt 1 of 2'
+      else if ((a.ldone || 0) === 0) {
+        a.hint = (a.ptBuf || 0) === 1
+          ? 'kies punt B (einde lijndefinitie)'
+          : 'kies lijn of punt A'
+      } else {
+        a.hint = 'kies cirkel'
+      }
+    } else if (a.type === 'tangentAt') {
+      // G0-D6: één cirkel-klik volstaat
+      a.hint = 'kies cirkel'
+    } else if (a.type === 'tangentFromPoint') {
+      // G0-D6: punt → cirkel → vrije tak-keuze (pickMode)
+      if (a.pickMode) a.hint = 'klik bij de gewenste raaklijn'
+      else if (a.anchors.length === 0) a.hint = 'kies punt P'
+      else a.hint = 'kies cirkel'
+    } else {
+      // parLine/perpLine: linedef (lijn-object of 2 punten) + door-punt
+      if (!a.viaPoints && n === 0) a.hint = 'kies lijn of punt A'
+      else if (a.viaPoints && n === 1) a.hint = 'kies punt B (lijndefinitie)'
+      else if (n === (a.viaPoints ? 2 : 1)) a.hint = 'kies punt P (lijn door P)'
+      else a.hint = 'kies punt'
+    }
+  }
+
+  // Geeft 'point' of 'line' terug als `o` hier als anker mag dienen,
+  // anders null. Wiskunde-ruimte-hit via hitTestObject.
+  _constructPickKind(o) {
+    const g = anchorGeomOf(o)
+    return g ? g.kind : null
+  }
+
+  // Verwachte anker-soort voor de HUIDIGE stap.
+  // points-types (midpoint/perpBisector/angleBisector/lineThrough/
+  // circle3pts): altijd 'point'.
+  _constructWantKind() {
+    const a = this.armed
+    if (!a?.construct) return null
+    if (a.type === 'midpoint' || a.type === 'perpBisector' || a.type === 'angleBisector'
+        || a.type === 'lineThrough' || a.type === 'circle3pts'
+        || a.type === 'centroid' || a.type === 'incenter' || a.type === 'circumcenter') return 'point'
+    if (a.type === 'lineIntersection') {
+      // linedef-stap: lijn-object of punt; halve punte-lijn →
+      // alleen nog punt B
+      return (a.ptBuf || 0) === 1 ? 'point' : 'any'
+    }
+    if (a.type === 'perpFoot') {
+      if (!a.ptPicked) return 'point'             // eerst het punt
+      return (a.ptBuf || 0) === 1 ? 'point' : 'any'
+    }
+    if (a.type === 'lineCircleIntersection') {
+      // G0-D4: linedef-stap (lijn of punt; cirkel wordt in de
+      // hit-loop sowieso uitgesloten), dan cirkel, dan vrije pick
+      if (a.pickMode) return null
+      if ((a.ldone || 0) >= 1) return 'circle'
+      return (a.ptBuf || 0) === 1 ? 'point' : 'any'
+    }
+    if (a.type === 'tangentAt') return 'circle' // G0-D6
+    if (a.type === 'tangentFromPoint') {        // G0-D6
+      if (a.pickMode) return null
+      return a.anchors.length === 0 ? 'point' : 'circle'
+    }
+    const n = a.anchors.length
+    if (!a.viaPoints && n === 0) return 'any'      // lijn-object of punt
+    return 'point'                                  // door-punt of 2e linedef-punt
+  }
+
+  _constructClick(e) {
+    const a = this.armed
+    const objs = this._objects()
+    const m = this._toMath(e)
+    // G0-D4/D6: pickMode = vrije klik die de branch kiest —
+    // geen object-hit vereist
+    if (a.pickMode && a.type === 'lineCircleIntersection') {
+      this._pickCircleBranch(m)
+      return
+    }
+    if (a.pickMode && a.type === 'tangentFromPoint') {
+      this._pickTangentBranch(m)
+      return
+    }
+    const { sx, sy } = this._evPos(e)
+    const env = this._hitEnv(sx, sy)
+    const want = this._constructWantKind()
+    // topmost = laatste in array; eerste Treffer in omgekeerde
+    // rendervolgorde wint ("wat je ziet is wat je krijgt")
+    let hit = null
+    for (let i = objs.length - 1; i >= 0; i--) {
+      const o = objs[i]
+      if (o.visible === false) continue
+      const kind = this._constructPickKind(o)
+      if (!kind) continue
+      if (want === 'point' && kind !== 'point') continue
+      if (want === 'line' && kind !== 'line') continue
+      if (want === 'circle' && kind !== 'circle') continue
+      // G0-D4: een cirkel mag nooit per ongeluk als lijndefinitie-
+      // of punt-anker worden geaccepteerd
+      if (kind === 'circle' && want !== 'circle') continue
+      if (hitTestObject(o, m, this._tol(), env)) { hit = o; break }
+    }
+    if (!hit) { this.render(); return } // misser: ankers.behouden, opnieuw proberen
+    const hitKind = this._constructPickKind(hit)
+    // G0-D2: halve punte-lijndef gevolgd door een lijn-object-klik
+    // → het losse punt kan geen linedef vormen; laat het vallen en
+    // laat de lijn een eigen definitie starten
+    if ((a.ptBuf || 0) === 1 && hitKind === 'line') {
+      a.anchors.pop()
+      a.ptBuf = 0
+    }
+    a.anchors.push(hit.id)
+    // state machine voor parLine/perpLine
+    if (a.type === 'parLine' || a.type === 'perpLine') {
+      if (hitKind === 'point' && a.anchors.length === 1) {
+        a.viaPoints = true // linedef via twee punten i.p.v. lijn-object
+      } else if (hitKind === 'line' && a.anchors.length === 1) {
+        a.viaPoints = false
+      }
+    } else if (a.type === 'lineIntersection' || a.type === 'perpFoot') {
+      // G0-D2: linedef-tellers — punt-paar of lijn-object telt
+      // als één voltooide lijndefinitie
+      if (a.type === 'perpFoot' && !a.ptPicked) {
+        a.ptPicked = true
+      } else if (hitKind === 'line') {
+        a.ldone += 1
+        a.ptBuf = 0
+        if (a.type === 'lineIntersection' && a.ldone === 1) a.keepN = a.anchors.length
+      } else {
+        a.ptBuf += 1
+        if (a.ptBuf === 2) {
+          a.ldone += 1
+          a.ptBuf = 0
+          if (a.type === 'lineIntersection' && a.ldone === 1) a.keepN = a.anchors.length
+        }
+      }
+    } else if (a.type === 'lineCircleIntersection') {
+      // G0-D4: één lijndefinitie (lijn-object of punt+punt), dan
+      // cirkel → pickMode. Cirkel-klik zonder reële snijpunten →
+      // anker terugdraaien, hint, constructieflow blijft actief.
+      if (hitKind === 'line') {
+        a.ldone += 1
+        a.ptBuf = 0
+      } else if (hitKind === 'point') {
+        a.ptBuf += 1
+        if (a.ptBuf === 2) { a.ldone += 1; a.ptBuf = 0 }
+      } else if (hitKind === 'circle') {
+        a.circlePicked = true
+        a.pickMode = true
+        const byId = new Map(objs.map((x) => [x.id, x]))
+        const r = solveConstructObject({ type: a.type, anchors: a.anchors }, byId)
+        if (!r.ok) {
+          a.anchors.pop() // cirkel-anker terugdraaien
+          a.circlePicked = false
+          a.pickMode = false
+          a.hint = 'Lijn snijdt cirkel niet — kies een andere cirkel of pas de lijn aan'
+          this.render()
+          this._state()
+          return
+        }
+        a.hint = 'klik bij snijpunt 1 of 2'
+        this.render()
+        this._state()
+        return
+      }
+    } else if (a.type === 'tangentFromPoint') {
+      // G0-D6: punt (al gepusht) → cirkel → pickMode. Cirkel-klik
+      // zonder reële raaklijnen (punt binnen cirkel) → anker
+      // terugdraaien, hint, flow blijft actief.
+      if (hitKind === 'circle') {
+        a.circlePicked = true
+        a.pickMode = true
+        const byId = new Map(objs.map((x) => [x.id, x]))
+        const probe = (br) => solveConstructObject(
+          { type: a.type, anchors: a.anchors, props: { branch: br } }, byId)
+        const r1 = probe('first'), r2 = probe('second')
+        if (!r1.ok || !r2.ok || !r1.pts || !r2.pts) {
+          a.anchors.pop() // cirkel-anker terugdraaien
+          a.circlePicked = false
+          a.pickMode = false
+          // G0-D6.4: probe faalt alleen bij dd−r² < −tol → echt
+          // binnen de cirkel; op de cirkel is tangentie VALID
+          a.hint = 'Geen raaklijnen — punt ligt binnen de cirkel'
+          this.render()
+          this._state()
+          return
+        }
+        // G0-D6.4: samenvallende takken = tangentie (één uniques
+        // raaklijn) — andere hint dan de twee-kandidaten-flow
+        const coincident = r1.pts.length >= 2 && r2.pts.length >= 2 &&
+          r1.pts.every((p, i) => Math.abs(p.x - r2.pts[i].x) < 1e-9 && Math.abs(p.y - r2.pts[i].y) < 1e-9)
+        a.hint = coincident
+          ? 'Punt ligt op de cirkel: één unieke raaklijn'
+          : 'klik bij de gewenste raaklijn'
+        this.render()
+        this._state()
+        return
+      }
+      // hitKind 'point' → eerste anker, generiek pad
+    }
+    const done = (a.type === 'midpoint' || a.type === 'perpBisector' || a.type === 'lineThrough')
+      ? a.anchors.length >= 2
+      : (a.type === 'angleBisector' || a.type === 'circle3pts'
+          || a.type === 'centroid' || a.type === 'incenter' || a.type === 'circumcenter')
+        ? a.anchors.length >= 3
+        : a.type === 'lineIntersection'
+          ? a.ldone >= 2
+          : a.type === 'perpFoot'
+            ? !!a.ptPicked && a.ldone >= 1
+            : a.type === 'tangentAt' // G0-D6: één cirkel-klik volstaat
+              ? a.anchors.length >= 1
+              : a.type === 'lineCircleIntersection' || a.type === 'tangentFromPoint'
+                ? false // afronden gebeurt via pickMode → branch-pick
+                : a.anchors.length >= (a.viaPoints ? 3 : 2)
+    if (done) this._finishConstruct()
+    else { this._constructHint(); this.render() }
+    this._state()
+  }
+
+  // G0-D4: vrije klik in pickMode — kies de snijpunt-branch die
+  // het dichtst bij de klik ligt ('first' = kleinste parameter t,
+  // 'second' = grootste). Bij onoplosbare configuratie (intussen
+  // versleepd) cirkel-anker terugdraaien en cirkel-stap herhalen.
+  _pickCircleBranch(m) {
+    const a = this.armed
+    const byId = new Map(this._objects().map((x) => [x.id, x]))
+    const probe = (br) => solveConstructObject(
+      { type: a.type, anchors: a.anchors, props: { branch: br } }, byId)
+    const r1 = probe('first'), r2 = probe('second')
+    if (!r1.ok || !r2.ok || !r1.pts[0] || !r2.pts[0]) {
+      a.anchors.pop()
+      a.circlePicked = false
+      a.pickMode = false
+      a.hint = 'Geen snijpunten (meer) — kies een andere cirkel'
+      this.render()
+      this._state()
+      return
+    }
+    const d1 = Math.hypot(r1.pts[0].x - m.x, r1.pts[0].y - m.y)
+    const d2 = Math.hypot(r2.pts[0].x - m.x, r2.pts[0].y - m.y)
+    a.branch = d2 < d1 ? 'second' : 'first'
+    this._finishConstruct()
+  }
+
+  // G0-D6: vrije klik in pickMode voor tangentFromPoint — kies de
+  // raaklijn-waarklijn die het dichtst bij de klik ligt (loodrechte
+  // afstand tot de oneindige lijn). Bij onoplosbare configuratie
+  // (intussen versleepd) cirkel-anker terugdraaien en cirkel-stap
+  // herhalen.
+  _pickTangentBranch(m) {
+    const a = this.armed
+    const byId = new Map(this._objects().map((x) => [x.id, x]))
+    const probe = (br) => solveConstructObject(
+      { type: a.type, anchors: a.anchors, props: { branch: br } }, byId)
+    const r1 = probe('first'), r2 = probe('second')
+    const distLine = (r, p) => {
+      if (!r.ok || !r.pts || r.pts.length < 2) return Infinity
+      const [a0, b0] = r.pts
+      const dx = b0.x - a0.x, dy = b0.y - a0.y
+      const dd = Math.hypot(dx, dy)
+      return dd < 1e-12 ? Infinity : Math.abs(dx * (p.y - a0.y) - dy * (p.x - a0.x)) / dd
+    }
+    const d1 = distLine(r1, m), d2 = distLine(r2, m)
+    if (!isFinite(d1) || !isFinite(d2)) {
+      a.anchors.pop()
+      a.circlePicked = false
+      a.pickMode = false
+      a.hint = 'Geen raaklijnen (meer) — kies een andere cirkel of puntrand'
+      this.render()
+      this._state()
+      return
+    }
+    a.branch = d2 < d1 ? 'second' : 'first'
+    this._finishConstruct()
+  }
+
+  _finishConstruct() {
+    const a = this.armed
+    if (!a?.construct) return
+    const page = this.hooks.getPage()
+    if (!page) { this.setMode('none'); return }
+    // G0-D2: snijpunt alleen aanmaken als beide lijnen daadwerkelijk
+    // een uniek snijpunt hebben — parallel/samenvallend/ongeldig
+    // → korte melding, eerste linedef behouden, constructiemodus
+    // blijft actief zodat een andere lijn gekozen kan worden
+    if (a.type === 'lineIntersection') {
+      const byId = new Map(this._objects().map((o) => [o.id, o]))
+      const r = solveConstructObject({ type: a.type, anchors: a.anchors }, byId)
+      if (!r.ok) {
+        a.anchors.length = a.keepN || 0
+        a.ldone = 1
+        a.ptBuf = 0
+        a.hint = r.status === GEO_STATUS.DEGENERATE
+          ? 'Lijnen snijden niet (parallel of samenvallend) — kies een andere lijn'
+          : 'Ongeldige lijndefinitie — probeer opnieuw'
+        this.render()
+        this._state()
+        return
+      }
+    }
+    try {
+      mutateMath(page, (objs) => {
+        objs.push(createConstructObject(a.type, a.anchors,
+          a.branch ? { branch: a.branch } : null))
+      })
+    } catch (err) { console.warn('construct insert failed', err) }
+    this.setMode('none')
+    this.hooks.onSceneChanged?.()
+  }
+
+  // G0-C dependency-propagation tijdens live drags: de graph+rep
+  // worden één keer per gebaar opgebouwd (anchors veranderen niet
+  // tijdens een sleep); per pointermove alleen de geraakte
+  // subtree herberekenen.
+  _geoBegin() {
+    const objs = this._objects()
+    this._geo = objs.length ? resolveAnchors(objs) : null
+    if (this._geo) geoGestureStats.builds++
+  }
+  _geoPropagate(changedIds) {
+    if (this._geo) { geoGestureStats.propagates++; propagateMath(this._geo, changedIds) }
+  }
+  _geoClear() { this._geo = null }
 
   get busy() { return this.mode !== 'none' }
 
@@ -499,6 +896,7 @@ export class MathOverlay {
     }
     ed.store._pushUndo = (d) => { md.qDiff = d; return true }
     this.mdrag = md
+    this._geoBegin()
     return true
   }
 
@@ -566,6 +964,8 @@ export class MathOverlay {
         o.pts = orig.pts.map((p) => ({ x: p.x, y: p.y }))
         translateObject(o, mdx, mdy)
       }
+      // G0-C: constructie-subtree herbuiten over de gesleepde ids
+      this._geoPropagate(md.mIds)
     } catch (err) {
       console.error('mdrag move mislukt:', err)
       this._mdragAbort(md)
@@ -610,6 +1010,7 @@ export class MathOverlay {
     const md = this.mdrag
     this.mdrag = null
     this._snapInd = null; this._snapGuide = null
+    this._geoClear()
     if (!md) return
     const cancelled = e.type === 'pointercancel'
     if (!md.moved || cancelled) {
@@ -732,6 +1133,17 @@ export class MathOverlay {
       c.locked = false // kopie is een nieuw, unlocked object
       mCopies.push(c)
     }
+    // G0-C: anchor-remap — een gedupliceerde constructie die naar
+    // een óók-gedupliceerde ouder verwijst, moet naar de kopie
+    // wijzen (anders blijft de band met het origineel). IDs die
+    // niet gedupliceerd zijn blijven geldig (zelfde ouder).
+    const idMap = new Map()
+    for (let i = 0; i < mSrc.length; i++) idMap.set(mSrc[i].id, mCopies[i].id)
+    for (const c of mCopies) {
+      if (Array.isArray(c.anchors) && c.anchors.length) {
+        c.anchors = c.anchors.map((a) => idMap.get(a) || a)
+      }
+    }
     // page-offset → math-eenheden: +y-pagina = -y-wiskunde (y-as omgekeerd)
     const mdx = OFF / cfg.scale.x, mdy = -OFF / cfg.scale.y
     for (const c of mCopies) translateObject(c, mdx, mdy)
@@ -744,6 +1156,9 @@ export class MathOverlay {
       ed.store.transact(() => { for (const c of qCopies) ed.store.put(c) })
       const objs = mathObjects(page)
       for (const c of mCopies) objs.push(c)
+      // G0-C: gekopieerde anchors + evt. hernoemde parents opnieuw
+      // resolven — pts van constructies zijn solver-output
+      resolveDependencies(objs)
     } catch (err) {
       ok = false
       console.error('mixed duplicate commit mislukt:', err)
@@ -811,6 +1226,9 @@ export class MathOverlay {
       const objs = mathObjects(page)
       for (let i = objs.length - 1; i >= 0; i--)
         if (delMSet.has(objs[i].id)) objs.splice(i, 1)
+      // G0-C: overgebleven constructies met dangling anchors
+      // markeren als missing-parent (buiten mutateMath om)
+      resolveDependencies(objs)
     } catch (err) {
       ok = false
       console.error('mixed delete commit mislukt:', err)
@@ -984,6 +1402,7 @@ export class MathOverlay {
     this._activePid = e.pointerId
     const m = this._toMath(e)
     if (this.mode === 'insert' && this.armed) {
+      if (this.armed.construct) { this._constructClick(e); return }
       // snap vóór plaatsing; hoek-stap t.o.v. het vorige ingevoerde punt
       const anchor = this.armed.pts.length ? this.armed.pts[this.armed.pts.length - 1] : null
       const sm = this._snapPoint(m, { anchor, bypass: e.altKey || e.ctrlKey })
@@ -1024,6 +1443,7 @@ export class MathOverlay {
         // deferred gesture: entry pas bij commit (échte sleep),
         // nooit bij pure klik — geen phantom-undo (U3-B)
         this.vdrag = { id: hd.obj.id, idx: hd.idx, moved: false, last: m, tok: beginMathGesture(page) }
+        this._geoBegin()
         this._state()
         return
       }
@@ -1063,6 +1483,7 @@ export class MathOverlay {
             dr.corr = { x: 0, y: 0 }
           }
           this.drag = dr
+          this._geoBegin()
         } else if (page && this._mixedSelection() && this.selection.has(hit.id)) {
           // mixed translate (U3-C): klik op een reeds geselecteerd
           // math-object in een gemengde selectie start de gezamenlijke
@@ -1123,7 +1544,10 @@ export class MathOverlay {
     // aan QD overgedragen gebaar: events.spiegel naar ed.canvas
     if (e.pointerId === this._qdFwd) { this._forward(e, 'pointermove'); return }
     if (this.mdrag) { this._mdragMove(e); return }
-    if (this.mode === 'insert' && this.armed) { this._queueRender(); return }
+    if (this.mode === 'insert' && this.armed) {
+      if (this.armed.construct) this.armed.cursor = this._toMath(e)
+      this._queueRender(); return
+    }
     if (this.vdrag) {
       let m = this._toMath(e)
       const o = this._objects().find((x) => x.id === this.vdrag.id)
@@ -1143,6 +1567,8 @@ export class MathOverlay {
           recomputeDerived(o) // afgeleiden live (r, degrees, componenten…)
         }
         this.vdrag.last = m
+        // G0-C: afhankelijke constructies in de subtree herbuiten
+        this._geoPropagate([this.vdrag.id])
         this.hooks.getEditor()?.requestRender()
         this._queueRender()
         this._state() // chip toont live coordinaten
@@ -1167,6 +1593,9 @@ export class MathOverlay {
         const o = objs.find((x) => x.id === id)
         if (o && !o.locked) translateObject(o, mdx, mdy)
       }
+      // G0-C: constructie-subtree herbuiten (translateObject slaat
+      // afhankelijke objecten zelf over — hun pts zijn solver-output)
+      this._geoPropagate(this.drag.ids)
       this.drag.last = m
       // tijdens sleep: alleen renderen; scene-change/autosave pas bij pointerup
       this.hooks.getEditor()?.requestRender()
@@ -1300,6 +1729,7 @@ export class MathOverlay {
       if (page && vd.tok && e.type !== 'pointercancel') {
         commitMathGesture(page, vd.tok, moved)
       }
+      this._geoClear()
       if (moved || aborted) this.hooks.onSceneChanged?.() // autosave + render
       this._flushRender()
       this._state()
@@ -1317,6 +1747,7 @@ export class MathOverlay {
       if (page && dr.tok && e.type !== 'pointercancel') {
         commitMathGesture(page, dr.tok, dr.moved)
       }
+      this._geoClear()
       if (dr.moved || aborted) this.hooks.onSceneChanged?.() // autosave
       this._flushRender()
     }
@@ -1327,6 +1758,7 @@ export class MathOverlay {
   // een onafgeronde gesture is nooit een voltooide history-entry
   // (U3-B §6). Retourneert true als er objecten hersteld werden.
   _abortGestures() {
+    this._geo = null
     // mixed translate eerst: herstel beide domeinen naar pre-drag
     if (this.mdrag) {
       const md = this.mdrag
@@ -1343,6 +1775,7 @@ export class MathOverlay {
     if (this.vdrag?.tok) changed = abortMathGesture(page, this.vdrag.tok) || changed
     this.drag = null
     this.vdrag = null
+    this._geo = null
     this._snapInd = null
     this._snapGuide = null
     this._snapOid = null
@@ -1660,6 +2093,91 @@ export class MathOverlay {
 
     // loopende invoer: punten + rubberlijn
     if (this.mode === 'insert' && this.armed) {
+      if (this.armed.construct) {
+        // G0-C: getoonde ankers als stippen + rubberlijn naar cursor
+        const objs = this._objects()
+        const omap = new Map(objs.map((x) => [x.id, x]))
+        const pts = []
+        for (const id of this.armed.anchors) {
+          const g = anchorGeomOf(omap.get(id))
+          if (g) pts.push(...g.pts)
+        }
+        ctx.strokeStyle = col; ctx.fillStyle = col
+        ctx.lineWidth = 1.5
+        const scr = pts.map((p) => this._toScreen(p))
+        scr.forEach(([x, y], i) => {
+          ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fill()
+          if (i) { ctx.beginPath(); ctx.moveTo(scr[i - 1][0], scr[i - 1][1]); ctx.lineTo(x, y); ctx.stroke() }
+        })
+        // cursor-rubberlijn vanuit het laatste ankerpunt
+        if (this.armed.cursor && scr.length) {
+          const [cx, cy] = this._toScreen(this.armed.cursor)
+          const [lx, ly] = scr[scr.length - 1]
+          ctx.setLineDash([4, 4])
+          ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(cx, cy); ctx.stroke()
+          ctx.setLineDash([])
+        }
+        // G0-D4: pickMode — beide kandidaat-snijpunten met labels
+        // '1' (kleinste t) en '2' (grootste t); bij tangentie
+        // samenvallend → één markering
+        if (this.armed.pickMode && this.armed.type === 'lineCircleIntersection') {
+          const byId = new Map(objs.map((x) => [x.id, x]))
+          const probe = (br) => solveConstructObject(
+            { type: 'lineCircleIntersection', anchors: this.armed.anchors, props: { branch: br } }, byId)
+          const r1 = probe('first'), r2 = probe('second')
+          if (r1.ok && r1.pts[0] && r2.ok && r2.pts[0]) {
+            const same = Math.hypot(r1.pts[0].x - r2.pts[0].x, r1.pts[0].y - r2.pts[0].y) < 1e-9
+            const draw = (p, label) => {
+              const [x, y] = this._toScreen(p)
+              ctx.strokeStyle = col; ctx.lineWidth = 1.8
+              ctx.beginPath(); ctx.arc(x, y, 6.5, 0, Math.PI * 2); ctx.stroke()
+              ctx.font = 'bold 11px system-ui, sans-serif'
+              ctx.fillStyle = col
+              ctx.fillText(label, x + 9, y - 9)
+            }
+            draw(r1.pts[0], '1')
+            if (!same) draw(r2.pts[0], '2')
+          }
+        }
+        // G0-D6: pickMode voor tangentFromPoint — beide kandidaat-
+        // raaklijnen als clipped oneindige lijnen met labels 1/2;
+        // bij (bijna-)tangentie samenvallend → één markering
+        if (this.armed.pickMode && this.armed.type === 'tangentFromPoint') {
+          const byId = new Map(objs.map((x) => [x.id, x]))
+          const probe = (br) => solveConstructObject(
+            { type: 'tangentFromPoint', anchors: this.armed.anchors, props: { branch: br } }, byId)
+          const r1 = probe('first'), r2 = probe('second')
+          if (r1.ok && r1.pts?.length >= 2 && r2.ok && r2.pts?.length >= 2) {
+            const mb = this._mathViewBounds()
+            const cfg = this.hooks.getCfg()
+            // samenvallend? richtingen parallel én punt op elkaars lijn
+            const d1 = { x: r1.pts[1].x - r1.pts[0].x, y: r1.pts[1].y - r1.pts[0].y }
+            const d2 = { x: r2.pts[1].x - r2.pts[0].x, y: r2.pts[1].y - r2.pts[0].y }
+            const cr = d1.x * d2.y - d1.y * d2.x
+            const dd = Math.hypot(d2.x, d2.y) || 1
+            const off = Math.abs(d2.x * (r1.pts[0].y - r2.pts[0].y) - d2.y * (r1.pts[0].x - r2.pts[0].x)) / dd
+            const same = Math.abs(cr) < 1e-9 && off < 1e-6
+            const draw = (r, label) => {
+              const clip = clipInfinite(r.pts[0], r.pts[1], false, mb, cfg)
+              if (!clip) return
+              const [x1, y1] = this._toScreen(clip[0])
+              const [x2, y2] = this._toScreen(clip[1])
+              ctx.strokeStyle = col; ctx.lineWidth = 1.8
+              ctx.setLineDash([6, 4])
+              ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke()
+              ctx.setLineDash([])
+              ctx.font = 'bold 11px system-ui, sans-serif'
+              ctx.fillStyle = col
+              ctx.fillText(label, (x1 + x2) / 2 + 6, (y1 + y2) / 2 - 6)
+            }
+            draw(r1, '1')
+            if (!same) draw(r2, '2')
+          }
+        }
+        ctx.font = '11px system-ui, sans-serif'
+        ctx.fillStyle = 'rgba(200,205,215,.75)'
+        ctx.fillText(`Constructie · ${this.armed.typeLabel || OBJECT_TYPES[this.armed.type]?.label || this.armed.type} · ${this.armed.hint || ''} — Esc annuleert`, 14, h - 14)
+      } else {
       const scr = this.armed.pts.map((p) => this._toScreen(p))
       ctx.strokeStyle = col; ctx.fillStyle = col
       ctx.lineWidth = 1.5
@@ -1672,6 +2190,7 @@ export class MathOverlay {
       ctx.font = '11px system-ui, sans-serif'
       ctx.fillStyle = 'rgba(200,205,215,.75)'
       ctx.fillText(`${def.label}: ${this.armed.pts.length}/${this.armed.need || '∞'} punten — Esc annuleert`, 14, h - 14)
+      }
     }
 
     // selectie: bbox + handles per object

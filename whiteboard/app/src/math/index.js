@@ -4,16 +4,20 @@ export { mathConfig, setMathConfig, MATH_DEFAULTS, MATH_VERSION, patternConflict
 export { renderMathLayer } from './renderer.js'
 export { renderMathObjects } from './objectRender.js'
 export {
-  OBJECT_TYPES, INSERT_LIBRARY, createObject, dist, angleDegrees,
+  OBJECT_TYPES, INSERT_LIBRARY, CONSTRUCT_TYPES, GEO_STATUS_LABEL,
+  createObject, createConstructObject, solveConstructObject,
+  isDerivedObject, anchorGeomOf, resolveDependencies, propagateMath,
+  dist, angleDegrees,
   recomputeDerived, editablePtIndices,
   translateObject, hitTestObject, objectMathBounds, mathPageBounds,
   mathObjects, mutateMath, restoreMathObjects, beginMathGesture, commitMathGesture,
   abortMathGesture, mathUndo, mathRedo, mathCanUndo, mathCanRedo,
 } from './objects.js'
+export { GEO_STATUS } from './solve.js'
 export { parseExpr } from './expr.js'
 export { buildSnapData, snapResolve, KIND_LABEL } from './snap.js'
 export { compileFunc, funcY, funcRuns, funcRoots, funcYAxisHit } from './func.js'
-export { MathOverlay } from './interact.js'
+export { MathOverlay, geoGestureStats } from './interact.js'
 export {
   rasterizeFormula, ensureFormulaImage, formulaLayerFor, ensureFormulaLayer,
   FORMULA_VERSION, FORMULA_H,

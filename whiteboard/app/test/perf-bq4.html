@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<title>BQ-4 serialize perf (4D.11)</title>
+</head>
+<body>
+  <div id="results"></div>
+  <script type="module">
+    const out = []
+    const enc = new TextEncoder()
+    const kb = (n) => (n / 1024).toFixed(0) + 'KB'
+
+    // Realistische doc-vorm: pages[] met items die bulk bevatten.
+    // Objectstructuur benadert WhiteboardDocument.toJSON().
+    function makeDocJson(targetBytes) {
+      const filler = 'x'.repeat(4000)
+      const items = []
+      let size = 0
+      const page = { page_id: 'p1', page_name: 'P1', store_snapshot: {},
+                     camera: {}, background: {}, format: {}, extensions: {} }
+      const doc = { document_id: 'perf-doc', document_name: 'perf',
+                    modified_at: '2026-01-01', pages: [page],
+                    settings: {} }
+      ///items in snapshot-array-vorm zoals quickdraw die levert
+      while (size < targetBytes) {
+        const it = { kind: 'text', text: filler, x: 1, y: 2,
+                     props: { w: 100, h: 20 } }
+        items.push(it)
+        size += enc.encode(JSON.stringify(it)).length
+      }
+      page.store_snapshot = { objects: items }
+      return doc
+    }
+
+    async function post() {
+      try {
+        await fetch('/__wb_state_report', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ __bq4_perf: true, results: out }),
+        })
+      } catch {}
+    }
+
+    // Longtask-observer voor echte blocking-events
+    const longtasks = []
+    try {
+      new PerformanceObserver((l) => {
+        for (const e of l.getEntries()) longtasks.push(e.duration)
+      }).observe({ entryTypes: ['longtask'] })
+    } catch {}
+
+    const SIZES = [256 * 1024, 1024 * 1024, 2 * 1024 * 1024,
+                   4 * 1024 * 1024, 8 * 1024 * 1024]
+    const RUNS = 7
+    for (const target of SIZES) {
+      const doc = makeDocJson(target)
+      const json = JSON.stringify(doc)
+      const realBytes = enc.encode(json).length
+      // stringify-timing (mediaan over RUNS)
+      const ts = []
+      for (let i = 0; i < RUNS; i++) {
+        const t0 = performance.now()
+        JSON.stringify(doc)
+        ts.push(performance.now() - t0)
+      }
+      ts.sort((a, b) => a - b)
+      // setItem-timing (echte localStorage, cleanup na elke run)
+      const key = 'marwanaos.wb.perfprobe'
+      const ss = []
+      for (let i = 0; i < RUNS; i++) {
+        const t0 = performance.now()
+        try { localStorage.setItem(key, json) } catch {}
+        ss.push(performance.now() - t0)
+        localStorage.removeItem(key)
+      }
+      ss.sort((a, b) => a - b)
+      out.push({
+        target_kb: Math.round(target / 1024),
+        actual_kb: Math.round(realBytes / 1024),
+        stringify_med_ms: +ts[Math.floor(RUNS / 2)].toFixed(1),
+        stringify_max_ms: +ts[RUNS - 1].toFixed(1),
+        setitem_med_ms: +ss[Math.floor(RUNS / 2)].toFixed(1),
+        setitem_max_ms: +ss[RUNS - 1].toFixed(1),
+      })
+    }
+    // Extra: échte DocumentStore.serialize() — inclusief toJSON()
+    // overhead en utf8Len(). Fake doc met heavyweight toJSON().
+    try {
+      const { DocumentStore, MemoryBackend } =
+        await import('../src/persistence.js')
+      const st = new DocumentStore(new MemoryBackend())
+      for (const target of [1024 * 1024, 4 * 1024 * 1024]) {
+        const doc = makeDocJson(target)
+        st.doc = {
+          modified_at: null,
+          toJSON: () => doc,
+        }
+        const ts = []
+        for (let i = 0; i < RUNS; i++) {
+          const t0 = performance.now()
+          st.serialize()
+          ts.push(performance.now() - t0)
+        }
+        ts.sort((a, b) => a - b)
+        out.push({
+          serialize_target_kb: Math.round(target / 1024),
+          serialize_med_ms: +ts[Math.floor(RUNS / 2)].toFixed(1),
+          serialize_max_ms: +ts[RUNS - 1].toFixed(1),
+        })
+      }
+    } catch (e) {
+      out.push({ serialize_error: String(e && e.message || e) })
+    }
+    out.push({ longtasks: longtasks.map((d) => +d.toFixed(1)),
+               ua: navigator.userAgent.slice(0, 120) })
+    await post()
+    document.getElementById('results').textContent =
+      JSON.stringify(out, null, 1)
+  </script>
+</body>
+</html>

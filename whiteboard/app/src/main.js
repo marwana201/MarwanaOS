@@ -3,10 +3,11 @@
 // De Quickdraw Editor wordt per pagina (her)gecreëerd; de Store blijft
 // bestaan zodat undo/redo per pagina behouden blijft.
 
-import { createQuickdraw, newId, themeOf, COLOR_IDS, SIZE_IDS } from '../../quickdraw/packages/core/src/index.js'
+import { createQuickdraw, newId, themeOf, THEME_IDS, COLOR_IDS, SIZE_IDS } from '../../quickdraw/packages/core/src/index.js'
 import {
   WhiteboardDocument, Page,
   addPage, duplicatePage, duplicateDocument, renamePage, removePage, movePage, defaultPageName, navTarget,
+  normalizeFormat,
 } from './document.js'
 import { DocumentStore, WebStorageBackend } from './persistence.js'
 import { ThumbnailRenderer, fitCameraBounds } from './thumbnails.js'
@@ -16,6 +17,7 @@ import {
   mathConfig, setMathConfig, patternConflicts, mathObjects, mutateMath, restoreMathObjects, mathUndo, mathRedo, mathCanUndo, mathCanRedo, MathOverlay, OBJECT_TYPES, INSERT_LIBRARY, parseExpr,
   mathPageBounds,
   ensureFormulaImage, pageToMath, mathViewportBounds, compileFunc, funcY, funcRoots, funcYAxisHit, createObject,
+  isDerivedObject, GEO_STATUS_LABEL, resolveDependencies,
 } from './math/index.js'
 import { openFormulaEditor } from './math/formulaEditor.js'
 import {
@@ -29,6 +31,8 @@ import { pdfLayerFor, prefetchPdfImages, gcImageArchive, imageRefsInPages, decod
 import { buildMwbdArchive, readMwbdArchive } from './archive.js'
 import { isEditable } from './dom.js'
 import { uniPush } from './history.js'
+import { InstrumentLayer } from './instruments.js'
+import { LibraryStore, LibraryView } from './library.js'
 
 // Hex/naam → dichtstbijzijnde QD-palette-naam. De renderer crast op
 // onbekende kleur-id's (theme.colors[id] is undefined), dus QD-records
@@ -135,6 +139,47 @@ class App {
       getEditor: () => this.qd?.editor || null,
       getOverlay: () => this.mathOverlay,
     })
+    // Meetinstrumenten (G0-E2): geodriehoek + passer als tijdelijk
+    // overlay. Geen documentobjecten; commits landen als gewone
+    // QD-shapes via page.store → unified history/save/thumbs.
+    this.instruments = new InstrumentLayer(boardEl, {
+      getEditor: () => this.qd?.editor || null,
+      forward: (e, t) => this.mathOverlay._forward(e, t),
+      forwardDom: (e) => {
+        const ed = this.qd?.editor
+        if (!ed?.canvas) return
+        const Ctor = e.constructor
+        ed.canvas.dispatchEvent(new Ctor(e.type, {
+          bubbles: true, cancelable: true,
+          ...(e instanceof PointerEvent || e instanceof MouseEvent
+            ? { clientX: e.clientX, clientY: e.clientY, button: e.button, buttons: e.buttons,
+                pointerId: e.pointerId, pointerType: e.pointerType }
+            : {}),
+          deltaX: e.deltaX, deltaY: e.deltaY, deltaZ: e.deltaZ, deltaMode: e.deltaMode,
+          ctrlKey: !!e.ctrlKey, shiftKey: !!e.shiftKey, altKey: !!e.altKey, metaKey: !!e.metaKey,
+        }))
+      },
+      onLine: (a, b) => this._instrumentCommit('line', a, b),
+      onStroke: (pts) => this._instrumentCommit('stroke', pts),
+      onCircle: (c, r) => this._instrumentCommit('circle', c, r),
+      onChange: () => this._updateModeChip(),
+    })
+    // Lessenbibliotheek (WP-Library): organiserende laag boven de
+    // documentbibliotheek. Boeken/hoofdstukken leven in een eigen
+    // localStorage-model; lessen zijn gewone document_id's.
+    this.libraryStore = new LibraryStore()
+    this.library = new LibraryView({
+      store: this.libraryStore,
+      getDocs: () => this.docStore.backend.list(),
+      root: document.body,
+      actions: {
+        openLesson: (id) => this._libraryOpenLesson(id),
+        newLesson: (target) => this._libraryNewLesson(target),
+        renameLesson: (id, name) => this._renameDocById(id, name),
+        deleteLesson: (id) => this._libraryDeleteLesson(id),
+        isCurrent: (id) => id === this.doc?.document_id,
+      },
+    })
     this.sidebar = new Sidebar($('#sidebar-body'), {
       select: (p) => this.activatePage(p),
       add: () => this.addPage(),
@@ -188,6 +233,12 @@ class App {
     this.docNameEl = $('#doc-name')
     this.pagePosEl = $('#page-pos')
     this.saveEl = $('#save-state')
+    this._storageWarnEl = $('#storage-warn')
+    if (this._storageWarnEl) {
+      // BQ-1: de waarschuwing is de snelste weg naar de veilige
+      // .mwbd-export — klik opent die direct.
+      this._storageWarnEl.addEventListener('click', () => this.exportDocument())
+    }
     this.docNameEl.textContent = this.doc.document_name
     this.docNameEl.addEventListener('dblclick', () => this._renameDocument())
     this.docNameEl.title = 'Dubbelklik om te hernoemen'
@@ -306,6 +357,36 @@ class App {
   _setSaveState(s) {
     this.saveEl.textContent = SAVE_LABEL[s] || s
     this.saveEl.className = 'save-state ' + s
+    this._updateStorageWarning()
+    this._reportState()
+  }
+
+  // BQ-1/BQ-3 (4D.9): compacte, persistente waarschuwing wanneer het
+  // document de opslagschijf-grens nadert of de laatste save faalde.
+  // Klik opent de bestaande .mwbd-export — het veilige exitscenario.
+  _updateStorageWarning() {
+    const el = this._storageWarnEl ||
+      (this._storageWarnEl = $('#storage-warn'))
+    if (!el || !this.docStore) return
+    const info = this.docStore.storageInfo()
+    const failed = this.docStore.state === 'error'
+    if (!failed && !info.storage_warning) {
+      el.hidden = true
+      el.textContent = ''
+      return
+    }
+    el.hidden = false
+    if (failed) {
+      el.textContent = 'Opslaan mislukt — wijzigingen niet veilig opgeslagen'
+      el.title = 'De laatste wijzigingen konden niet worden opgeslagen. ' +
+        'Exporteer het document (.mwbd) om ze te behouden. Klik om te exporteren.'
+    } else {
+      const mb = (info.doc_bytes / 1048576).toFixed(1)
+      el.textContent = `Document ~${mb} MB — nadert opslaglimiet`
+      el.title = 'Dit document nadert de browser-opslaglimiet; opslaan ' +
+        'kan binnenkort mislukken. Overweeg een .mwbd-export. ' +
+        'Klik om te exporteren.'
+    }
   }
 
   _renameDocument() {
@@ -415,6 +496,8 @@ class App {
       item('Nieuw document', () => this.newDocument())
       item('Document dupliceren', () => this.duplicateDocument())
       item('Opslaan nu', () => this.docStore.flush())
+      sep()
+      item('Bibliotheek', () => this.library?.show())
       sep()
       item('Instellingen…', () => this._openSettings())
       sep()
@@ -696,6 +779,10 @@ class App {
     this._prefetchPdfImages()
     this._gcImageArchive()
     this._reportState()
+    // WP-Library: elk geopende document telt als "recent geopend";
+    // de bibliotheek sluit als het document echt geladen is.
+    try { this.libraryStore.recordOpen(this.doc.document_id) } catch {}
+    if (this.library?.visible) this.library.hide()
   }
 
   // Opschoning van het IndexedDB-afbeeldingsarchief: blobs zijn
@@ -724,9 +811,9 @@ class App {
     } catch (e) { console.warn('Afbeeldingsarchief-GC overgeslagen:', e) }
   }
 
-  async newDocument() {
+  async newDocument(name) {
     await this.docStore.flush().catch(() => {}) // huidige versie is al autosaved
-    const doc = WhiteboardDocument.create('Nieuw document')
+    const doc = WhiteboardDocument.create(name || 'Nieuw document')
     await this.docStore.replace(doc)
     await this.loadDocument(doc)
   }
@@ -740,6 +827,46 @@ class App {
   async openDocumentById(id) {
     const doc = await this.docStore.openDocument(id)
     if (doc) await this.loadDocument(doc)
+  }
+
+  // ---------- lessenbibliotheek-acties (WP-Library) ----------
+  async _libraryOpenLesson(id) {
+    if (!id) return
+    if (id === this.doc?.document_id) return // staat al open
+    await this.openDocumentById(id)
+  }
+
+  async _libraryNewLesson(target) {
+    const name = await this.library._prompt('Naam van de nieuwe les', '', 'Bijv. 1.1 Getallen')
+    if (!name) return
+    await this.docStore.flush().catch(() => {})
+    const doc = WhiteboardDocument.create(name)
+    await this.docStore.replace(doc)
+    await this.loadDocument(doc)
+    // les direct in het gevraagde hoofdstuk plaatsen
+    if (target?.chapter) {
+      const ch = this.libraryStore.chapterById(target.chapter.bookId, target.chapter.chapterId)
+      if (ch) this.libraryStore.moveLesson(doc.document_id, { chapter: ch })
+    }
+  }
+
+  async _renameDocById(id, name) {
+    if (!id || !name) return
+    if (id === this.doc?.document_id) {
+      this.doc.document_name = name
+      this.docStore.scheduleSave()
+      this._syncDocChrome()
+      return
+    }
+    try { this.docStore.backend.rename?.(id, name) } catch (e) { console.warn('Hernoemen mislukt:', e) }
+  }
+
+  async _libraryDeleteLesson(id) {
+    if (!id) return
+    const wasCurrent = id === this.doc?.document_id
+    const res = await this.docStore.removeDocument(id)
+    if (wasCurrent && res) await this.loadDocument(res)
+    this.library?.render?.()
   }
 
   // .mwbd-export (3C.6.5): standalone ZIP-archief met document.json +
@@ -1122,6 +1249,13 @@ class App {
       if (document.querySelector('#fn-ctx')) return esc(() => this._closeFuncMenu())
       if (document.querySelector('#math-pop')) return esc(() => this._closeMathPopover())
       if (document.querySelector('#bg-pop')) return esc(() => this._closeBgPopover())
+      // G0-E2: Escape annuleert eerst een instrument-handeling, dan
+      // verbergt het het instrument (laag 2 van de Escape-hiërarchie)
+      if (this.instruments?.active) {
+        this.instruments.escape()
+        this._updateModeChip()
+        return esc(() => {})
+      }
       return
     }
     if (e.key === 'PageDown') return handled(() => this.stepPage(+1))
@@ -1353,13 +1487,26 @@ class App {
       pop.appendChild(row)
     }
 
-    // thema-keuze (wordt via editor.on('theme') per pagina bewaard)
+    // thema-keuze (wordt via editor.on('theme') per pagina bewaard);
+    // elke id is een volwaardig paper-thema — zelfde setTheme-pad,
+    // zelfde crossfade-animatie, eigen page.background.theme.
+    const THEME_LABELS = {
+      light: 'Licht', dark: 'Donker', cream: 'Warm crème',
+      sage: 'Zacht groen', aqua: 'Aqua',
+    }
     const trow = document.createElement('div')
     trow.className = 'bg-theme'
-    for (const t of ['light', 'dark']) {
+    for (const t of THEME_IDS) {
       const b = document.createElement('button')
-      b.className = 'bg-opt' + ((page.background.theme || this.doc.settings.theme) === t ? ' on' : '')
-      b.textContent = t === 'light' ? 'Licht' : 'Donker'
+      b.className = 'bg-opt bg-swatch' + ((page.background.theme || this.doc.settings.theme) === t ? ' on' : '')
+      const sw = document.createElement('span')
+      sw.className = 'bg-swatch-chip'
+      sw.style.background = themeOf(t).background
+      b.appendChild(sw)
+      const tx = document.createElement('span')
+      tx.textContent = THEME_LABELS[t] || t
+      b.appendChild(tx)
+      b.title = themeOf(t).background
       b.addEventListener('click', () => this.qd?.editor.setTheme(t))
       trow.appendChild(b)
     }
@@ -1418,7 +1565,7 @@ class App {
       c.textContent = text
       pop.appendChild(c)
     }
-    const item = (id, label, sub) => {
+    const item = (id, label, sub, opts) => {
       const def = OBJECT_TYPES[id]
       const b = document.createElement('button')
       b.className = 'bg-opt'
@@ -1427,7 +1574,7 @@ class App {
       const s = document.createElement('span'); s.className = 'bg-opt-sub'
       s.textContent = sub ?? (def && def.clicks > 0 ? `${def.clicks}× klikken` : 'invoeren')
       b.append(t, s)
-      b.addEventListener('click', () => { this._closeMathPopover(); this._insertItem(id) })
+      b.addEventListener('click', () => { this._closeMathPopover(); this._insertItem(id, opts) })
       pop.appendChild(b)
     }
 
@@ -1444,6 +1591,47 @@ class App {
     item('formule', 'Formule invoegen')
     item('function', 'Functie / grafiek')
     item('expressie', 'Wiskundige tekst')
+
+    // --- constructiegeometrie (G0-C): optioneel, eigen categorie ---
+    cap('Constructiegeometrie')
+    item('midpoint', 'Middelpunt', '2 punten aanklikken')
+    item('perpBisector', 'Middelloodlijn', '2 punten aanklikken')
+    item('parLine', 'Evenwijdige lijn', 'lijn of 2 punten + punt')
+    item('perpLine', 'Loodrechte lijn', 'lijn of 2 punten + punt')
+    item('lineThrough', 'Lijn door twee punten', '2 punten aanklikken')
+    item('lineIntersection', 'Snijpunt', '2 lijnen of puntenparen')
+    item('perpFoot', 'Loodrechte projectie', 'punt + lijn of 2 punten')
+    item('angleBisector', 'Interne bissectrice', '3 punten: A, V, B')
+    item('angleBisector', 'Externe bissectrice', '3 punten: A, V, B', { branch: 'external' })
+    item('lineCircleIntersection', 'Snijpunt met cirkel', 'lijn of 2 punten + cirkel')
+    item('circle3pts', 'Cirkel door drie punten', '3 punten aanklikken')
+    item('centroid', 'Zwaartepunt', '3 punten aanklikken')
+    item('incenter', 'Incentrum', '3 punten aanklikken')
+    item('circumcenter', 'Omcentrum', '3 punten aanklikken')
+    item('tangentAt', 'Raaklijn in cirkelpunt', '1 cirkel aanklikken')
+    item('tangentFromPoint', 'Raaklijnen vanuit punt', 'punt + cirkel aanklikken')
+
+    // --- meetinstrumenten (G0-E2): temporary overlay, geen objecten ---
+    cap('Meetinstrumenten')
+    const instItem = (kind, label, sub) => {
+      const b = document.createElement('button')
+      b.className = 'bg-opt'
+      const t = document.createElement('span'); t.className = 'bg-opt-label'
+      t.textContent = label
+      const s = document.createElement('span'); s.className = 'bg-opt-sub'
+      s.textContent = sub
+      b.append(t, s)
+      const on = this.instruments.kind === kind
+      b.style.opacity = on ? 1 : 0.85
+      if (on) b.style.borderColor = 'var(--accent)'
+      b.addEventListener('click', () => {
+        this._closeMathPopover()
+        this._toggleInstrument(kind)
+      })
+      pop.appendChild(b)
+    }
+    instItem('setsquare', 'Geodriehoek', 'verplaatsen · draaien · langs zijden tekenen')
+    instItem('compass', 'Passer', 'plaatsen · straal · cirkelbogen tekenen')
 
     // --- coördinaten & instellingen ---
     cap('Coördinaten & instellingen')
@@ -1696,7 +1884,13 @@ class App {
     try {
       store._pushUndo = (d) => { qDiff = d; return true }
       if (qRecs.length) store.transact(() => { for (const r of qRecs) store.put(r) })
-      if (mObjs.length) { const objs = mathObjects(page); for (const o of mObjs) objs.push(o) }
+      if (mObjs.length) {
+        const objs = mathObjects(page)
+        for (const o of mObjs) objs.push(o)
+        // G0-C.1: externe objecten kunnen anchors bevatten — status
+        // en pts healen vóór de mAfter-snapshot de history in gaat
+        resolveDependencies(objs)
+      }
     } catch (err) {
       ok = false
       console.error('insertExternal commit mislukt:', err)
@@ -1760,6 +1954,22 @@ class App {
     const title = payload.title
     if (typeof title !== 'string' || !title.trim() || title.length > 200)
       return err('ongeldige_titel')
+    // M6-5: optioneel documentthema voor lesprofielen (witte dia's).
+    const THEMES = new Set(THEME_IDS)
+    let docTheme = null
+    if (payload.theme !== undefined && payload.theme !== null) {
+      if (!THEMES.has(payload.theme)) return err('ongeldig_thema')
+      docTheme = payload.theme
+    }
+    // M6-5: profiel-id wordt ge-echo'd in het resultaat zodat de
+    // host kan verifiëren dat de webapp de profieldraagde payload
+    // verwerkte (diagnostiek bij gemengde versies).
+    let profile = null
+    if (payload.profile !== undefined && payload.profile !== null) {
+      if (typeof payload.profile !== 'string' || payload.profile.length > 60)
+        return err('ongeldig_profiel')
+      profile = payload.profile
+    }
     const pages = payload.pages
     if (!Array.isArray(pages) || !pages.length || pages.length > MAX_PAGES)
       return err('ongeldig_aantal_pagina_s')
@@ -1769,6 +1979,45 @@ class App {
       if (!p || typeof p !== 'object') return err(`pagina_${pi}_ongeldig`)
       const name = typeof p.name === 'string' && p.name.trim()
         ? p.name.slice(0, 80) : `Pagina ${pi + 1}`
+      // M6-5: optionele dia-eigenschappen — achtergrond en format.
+      // Onbekende velden worden geweigerd, geen stille mutatie.
+      let background = null
+      if (p.background !== undefined && p.background !== null) {
+        const b = p.background
+        if (typeof b !== 'object' || Array.isArray(b))
+          return err(`pagina_${pi}_background_ongeldig`)
+        if (b.theme !== undefined && b.theme !== null && !THEMES.has(b.theme))
+          return err(`pagina_${pi}_background_theme_ongeldig`)
+        if (b.pattern !== undefined && b.pattern !== null &&
+            (typeof b.pattern !== 'string' || b.pattern.length > 40))
+          return err(`pagina_${pi}_background_pattern_ongeldig`)
+        if (b.spacing !== undefined && b.spacing !== null &&
+            (!Number.isFinite(Number(b.spacing)) || Number(b.spacing) <= 0))
+          return err(`pagina_${pi}_background_spacing_ongeldig`)
+        background = {
+          theme: THEMES.has(b.theme) ? b.theme : null,
+          pattern: typeof b.pattern === 'string' ? b.pattern : null,
+          spacing: Number.isFinite(Number(b.spacing)) && Number(b.spacing) > 0
+            ? Number(b.spacing) : null,
+        }
+      }
+      let format = null
+      if (p.format !== undefined && p.format !== null) {
+        const f = p.format
+        if (typeof f !== 'object' || Array.isArray(f) ||
+            typeof f.preset !== 'string' || !f.preset || f.preset.length > 40)
+          return err(`pagina_${pi}_format_ongeldig`)
+        format = { preset: f.preset }
+        for (const dim of ['width', 'height']) {
+          const v = f[dim]
+          if (v !== undefined && v !== null) {
+            if (!Number.isFinite(Number(v)) || Number(v) <= 0 ||
+                Number(v) > 20000)
+              return err(`pagina_${pi}_format_${dim}_ongeldig`)
+            format[dim] = Number(v)
+          }
+        }
+      }
       if (!Array.isArray(p.items)) return err(`pagina_${pi}_items_ontbreken`)
       if (p.items.length > MAX_ITEMS) return err(`pagina_${pi}_te_veel_items`)
       const clean = []
@@ -1810,9 +2059,13 @@ class App {
         }
         clean.push(cp)
       }
-      out.push({ name, items: clean })
+      const pg = { name, items: clean }
+      if (background) pg.background = background
+      if (format) pg.format = format
+      out.push(pg)
     }
-    return { ok: true, title: title.trim().slice(0, 200), pages: out }
+    return { ok: true, title: title.trim().slice(0, 200), pages: out,
+             theme: docTheme, profile }
   }
 
   // Bouwt een NIEUW document uit een gevalideerde lespayload.
@@ -1823,6 +2076,9 @@ class App {
     if (!v.ok) return { ok: false, error: v.error }
     try {
       const doc = WhiteboardDocument.create(v.title)
+      // M6-5: lesprofiel-thema (bv. 'light' voor witte dia's).
+      if (v.theme === 'light' || v.theme === 'dark')
+        doc.settings.theme = v.theme
       // create() maakt 'Pagina 1' aan — hergebruiken als eerste
       // lespagina, de rest via addPage in volgorde.
       const pages = [doc.pages[0]]
@@ -1833,12 +2089,23 @@ class App {
       const errors = []
       for (let i = 0; i < pages.length; i++) {
         const page = pages[i]
-        page.page_name = v.pages[i].name
+        const pg = v.pages[i]
+        page.page_name = pg.name
+        // M6-5: dia-eigenschappen (witte achtergrond, 16:9-formaat).
+        if (pg.background) {
+          if (pg.background.theme) page.background.theme = pg.background.theme
+          if (pg.background.pattern !== undefined && pg.background.pattern !== null)
+            page.background.pattern = pg.background.pattern
+          if (pg.background.spacing !== undefined && pg.background.spacing !== null)
+            page.background.spacing = pg.background.spacing
+          page._contentV++
+        }
+        if (pg.format) page.format = normalizeFormat(pg.format)
         const { qRecs, mObjs } = this._convertExternalItems(
-          page, v.pages[i].items)
+          page, pg.items)
         const n = this._commitExternalParts(page, qRecs, mObjs)
         objectCount += n
-        const skipped = v.pages[i].items.length -
+        const skipped = pg.items.length -
           (qRecs.length + mObjs.length)
         if (skipped > 0) errors.push(`pagina_${i + 1}: ${skipped} item(s) overgeslagen`)
       }
@@ -1853,10 +2120,61 @@ class App {
         page_count: pages.length,
         object_count: objectCount,
         errors,
+        // M6-5: echo van profiel en thema uit de payload
+        ...(v.profile ? { profile: v.profile } : {}),
+        ...(v.theme ? { theme: v.theme } : {}),
       }
     } catch (e) {
       console.error('insertLesson mislukt:', e)
       return { ok: false, error: 'insert_fout', detail: String(e?.message || e) }
+    }
+  }
+
+  _postDocResult(request_id, result) {
+    try {
+      fetch('/__wb_doc_result', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ request_id, ...result }),
+      }).catch(() => {})
+    } catch { /* host weg — python timeout afgehandeld */ }
+  }
+
+  // WP-Connected-4: open een volledige WhiteboardDocument via IPC.
+  // Accepteert uitsluitend het native documentformaat
+  // (WhiteboardDocument.fromJSON). Het canonieke Share/collab-formaat
+  // ('MarwanaOS Whiteboard' v5, pages[].objects) heeft nog geen
+  // converter en wordt met een duidelijke fout geweigerd — nooit
+  // half-geladen.
+  async openSharedDocument(raw, request_id) {
+    const fail = (error, detail) =>
+      Promise.resolve({ ok: false, error, detail: String(detail || '') })
+    try {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        return fail('invalid_document', 'Geen document-object')
+      }
+      if (raw.format === 'MarwanaOS Whiteboard') {
+        return fail('unsupported_format',
+          'Canoniek collaboratieformaat — converter nog niet beschikbaar')
+      }
+      const doc = WhiteboardDocument.fromJSON(raw)
+      // Onopgeslagen-wijzigingen-bescherming: nooit stilletjes
+      // vervangen. De gebruiker bevestigt expliciet.
+      const st = this.docStore?.storageInfo?.() || {}
+      if (st.has_unsaved_changes) {
+        const ok = window.confirm(
+          'Het huidige document heeft niet-opgeslagen wijzigingen.\n\n' +
+          'Toch het gedeelde document openen? De huidige versie ' +
+          'blijft in de bibliotheek bewaard.')
+        if (!ok) return fail('cancelled', 'Gebruiker annuleerde')
+      }
+      await this.docStore.flush().catch(() => {})
+      await this.docStore.replace(doc)
+      await this.loadDocument(doc)
+      this._toast(`Document geopend: ${doc.document_name || 'zonder naam'}`)
+      return { ok: true, document_id: doc.document_id }
+    } catch (e) {
+      return fail('open_fout', e?.message || e)
     }
   }
 
@@ -1870,17 +2188,60 @@ class App {
     } catch { /* host weg — result gaat verloren, python timeout afgehandeld */ }
   }
 
+  // ---------- M6-4: durable request_id→result dedup ------------------
+  // De host (_lesson_rids/_lesson_results) is in-memory: na een
+  // hostherstart of FIFO-evictie kent hij een bekende request_id niet
+  // meer en zou dezelfde les opnieuw queuen → dubbel document.
+  // localStorage overleeft host- én app-herstart; de webapp is de
+  // enige plek die weet of insertLesson() voor deze rid al draaide.
+  // Opslag is FIFO-begrensd; alleen een HIT onderdrukt de insert.
+  _lessonResultsRead() {
+    try {
+      const raw = localStorage.getItem('marwanaos.whiteboard.lesson_results')
+      const obj = raw ? JSON.parse(raw) : {}
+      return (obj && typeof obj === 'object' && !Array.isArray(obj)) ? obj : {}
+    } catch { return {} }
+  }
+  _lessonResultsWrite(map) {
+    try {
+      const keys = Object.keys(map)
+      while (keys.length > 100) {
+        delete map[keys.shift()]
+      }
+      localStorage.setItem('marwanaos.whiteboard.lesson_results',
+        JSON.stringify(map))
+    } catch { /* private mode / quota — dedup degradeert naar host-only */ }
+  }
+  _lessonResultGet(request_id) {
+    if (!request_id) return null
+    const res = this._lessonResultsRead()[request_id]
+    return (res && typeof res === 'object') ? res : null
+  }
+  _lessonResultPut(request_id, result) {
+    if (!request_id || !result || typeof result !== 'object') return
+    const map = this._lessonResultsRead()
+    map[request_id] = result
+    this._lessonResultsWrite(map)
+  }
+
   // ---------- G4.7.4: read-back state reporter ----------
   _reportState() {
     const now = Date.now()
     const doc = this.doc
     if (!doc) return
+    // BQ-3: storage-status is celgebonden aan het huidige document;
+    // wijzigingen in save-state/grootte omzeilen de throttle zodat de
+    // host nooit een verouderde opslaanstatus ziet.
+    const st = this.docStore.storageInfo()
+    const sig = `${st.save_state}|${st.storage_warning}|${st.doc_bytes}`
     // een documentwissel mag NOOIT door de throttle vallen — de
     // read-back moet de nieuwe doc meteen zien
     const docChanged = doc.document_id !== this._lastReportedDocId
-    if (!docChanged && now - (this._lastStateReport || 0) < 700) return
+    if (!docChanged && sig === this._lastReportedSig &&
+        now - (this._lastStateReport || 0) < 700) return
     this._lastStateReport = now
     this._lastReportedDocId = doc.document_id
+    this._lastReportedSig = sig
     try {
       const activeIdx = this.active ? doc.pages.indexOf(this.active) : -1
       fetch('/__wb_state_report', {
@@ -1893,6 +2254,11 @@ class App {
           page_names: doc.pages.map((p) => p.page_name || ''),
           active_page: activeIdx,
           lesson_mode: !!this.lesson,
+          save_state: st.save_state,
+          has_unsaved_changes: st.has_unsaved_changes,
+          doc_bytes: st.doc_bytes,
+          storage_warning: st.storage_warning,
+          last_save_error: st.last_save_error,
         }),
       }).catch(() => {})
     } catch { /* niet-fataal */ }
@@ -1945,7 +2311,7 @@ class App {
   // eventuele externe callers.
   _openInsertPopover(anchor) { this._openMathHub(anchor) }
 
-  _insertItem(type) {
+  _insertItem(type, opts = null) {
     const def = OBJECT_TYPES[type]
     if (!def || !this.active) return
     if (type === 'function') {
@@ -1994,10 +2360,72 @@ class App {
       })
       return
     }
+    if (def.construct) {
+      // G0-C: anker-objecten aanklikken — geen vrije punten
+      // G0-D3: opts.branch selecteert de externe bissectrice-tak
+      this.mathOverlay.armConstruct(type, opts)
+      this._toast(`${def.label}: klik op de gewenste anker-objecten (Esc = annuleren)`)
+      return
+    }
     if (def.clicks > 0 || def.freehand) {
       this.mathOverlay.armInsert(type)
       this._toast(`${def.label}: klik op het canvas (${def.clicks || '≥3'} punten, Esc = annuleren)`)
     }
+  }
+
+  // ---------- meetinstrumenten (G0-E2) ----------
+  _toggleInstrument(kind) {
+    if (!this.instruments || !this.active) return
+    const was = this.instruments.kind
+    this.instruments.toggle(kind)
+    if (this.instruments.kind && this.instruments.kind !== was) {
+      this._toast(this.instruments.kind === 'setsquare'
+        ? 'Geodriehoek — sleep een greep of een zijkant om te tekenen. Esc = verbergen.'
+        : 'Passer — sleep het scharnier om te verplaatsen, de potloodpunt voor de straal, de boog om te tekenen. Esc = verbergen.')
+    }
+    this._updateModeChip()
+  }
+
+  // Commit van een instrument-tekening als gewoon QD-shape. De
+  // store._pushUndo-override leidt dit automatisch naar de unified
+  // history ({t:'q'}); save/thumbs lopen via de store-listener.
+  _instrumentCommit(kind, a, b) {
+    const page = this.active
+    const ed = this.qd?.editor
+    if (!page?.store || !ed) return
+    const st = ed.styles || {}
+    const dash = st.dash === 'draw' ? 'solid' : (st.dash || 'solid')
+    const z = page.store.maxZ() + 1
+    const base = {
+      typeName: 'shape', rot: 0, z,
+      props: {
+        color: st.color, size: st.size, dash,
+        ...(typeof st.opacity === 'number' && st.opacity < 1 ? { opacity: st.opacity } : {}),
+      },
+    }
+    if (kind === 'line') {
+      page.store.put({
+        ...base, id: newId(), type: 'line', x: a.x, y: a.y,
+        props: { ...base.props, dx: b.x - a.x, dy: b.y - a.y, bend: 0 },
+      })
+    } else if (kind === 'stroke') {
+      // poly-lijn (passerboog): pts = [dx,dy,druk] t.o.v. shape-oorsprong
+      const x0 = a[0].x, y0 = a[0].y
+      const pts = []
+      for (const p of a) pts.push(Math.round((p.x - x0) * 100) / 100, Math.round((p.y - y0) * 100) / 100, 50)
+      page.store.put({
+        ...base, id: newId(), type: 'draw', x: x0, y: y0,
+        props: { ...base.props, pts, done: true },
+      })
+    } else if (kind === 'circle') {
+      // volle cirkel als bewerkbare geo-ellipse (fill:none = passerlijn)
+      page.store.put({
+        ...base, id: newId(), type: 'geo',
+        x: a.x - b, y: a.y - b,
+        props: { ...base.props, geo: 'ellipse', w: b * 2, h: b * 2, fill: 'none' },
+      })
+    }
+    this._mathSceneChanged?.()
   }
 
   // ---------- formule-editor (MathLive, 3C.6.3b.2) ----------
@@ -2143,7 +2571,10 @@ class App {
       }
     } else if (mo.mode === 'insert' && mo.armed) {
       const def = OBJECT_TYPES[mo.armed.type]
-      const label = def?.label || mo.armed.type
+      const label = mo.armed.typeLabel || def?.label || mo.armed.type
+      if (mo.armed.construct) {
+        text = `Constructie · ${label} · ${mo.armed.hint || 'anker kiezen'} · Esc annuleert`
+      } else {
       const n = mo.armed.pts.length + 1
       const need = mo.armed.need
       if (mo.armed.type === 'polygon') {
@@ -2155,6 +2586,12 @@ class App {
       } else {
         text = `Invoegen · ${label} · Klik op canvas · Esc annuleert`
       }
+      }
+    } else if (this.instruments?.active) {
+      // G0-E2: actief meetinstrument — statusregel in de chip
+      text = this.instruments.kind === 'setsquare'
+        ? `Geodriehoek · ${Math.round(this.instruments.sq.angle)}° · Sleep randen tekent · Esc verbergt`
+        : `Passer · r ${Math.round(this.instruments.cp.radius)} px · Sleep op boog tekent · Esc verbergt`
     } else if (mo.mode === 'select') {
       text = mo.selection.size
         ? `Selecteren · ${mo.selection.size} object${mo.selection.size > 1 ? 'en' : ''}`
@@ -2279,6 +2716,18 @@ class App {
     // drawObjectMeasures-ondersteuning)
     if (['segment', 'vector', 'vectorOrigin', 'triangle', 'polygon'].includes(o.type)) {
       addField('Meetwaarden tonen', () => !!o.props.showMeasures, (t, v) => { t.props.showMeasures = !!v }, { check: true })
+    }
+
+    // G0-C: afhankelijke constructies — read-only status; pts zijn
+    // solver-output en worden nooit handmatig bewerkt
+    if (isDerivedObject(o)) {
+      ro('Status', () => GEO_STATUS_LABEL[o.props.geoStatus] || o.props.geoStatus || '—')
+      ro('Afhankelijk van', () => `${(o.anchors || []).length} anker(s)`)
+      // G0-D3/D4: tak-eigenschap van constructs met meerderetakoplossing
+      if (o.props.branch) {
+        ro('Tak', () => ({ internal: 'intern', external: 'extern', first: 'eerste (1)', second: 'tweede (2)' }[o.props.branch] || o.props.branch))
+      }
+      return
     }
 
     const P = Array.isArray(o.pts) ? o.pts : []
@@ -2885,6 +3334,10 @@ export async function boot() {
   app.renderSidebar() // boot pad passeerde loadDocument niet: zonder dit
                       // blijft de paginazijbalk leeg tot de eerste mutatie
   app._gcImageArchive() // eenmalige opschoning bij opstarten
+  // WP-Library: de lessenbibliotheek is het startscherm; het board
+  // blijft erachter klaar staan voor directe terugkeer.
+  app.libraryStore.recordOpen(app.doc.document_id)
+  app.library.show()
   window.__wb = app // debug/toegang voor tests
   // externe invoeg-queue (pywebview-brug): items die vóór de boot
   // binnenkwamen worden hier in één insertExternal-verwerking verwerkt
@@ -2894,10 +3347,13 @@ export async function boot() {
   // structured result POST terug naar de host.
   const drainQueue = (items) => {
     if (!Array.isArray(items) || !items.length) return
-    const lessons = [], normal = []
+    const lessons = [], docs = [], normal = []
     for (const it of items) {
       if (it && typeof it === 'object' && !Array.isArray(it) && it.__lesson__) {
         lessons.push(it)
+      } else if (it && typeof it === 'object' && !Array.isArray(it)
+                 && it.__wb_doc__) {
+        docs.push(it)
       } else if (Array.isArray(it)) {
         normal.push(...it)
       } else {
@@ -2908,12 +3364,52 @@ export async function boot() {
       try { app.insertExternal(normal) } catch (e) { console.error('wbQueue drain:', e) }
     }
     for (const job of lessons) {
+      const rid = job && job.request_id
+      // M6-4: durable dedup — als deze rid al een resultaat heeft,
+      // GEEN nieuwe insert; het opgeslagen resultaat wordt opnieuw
+      // ge-POSTt zodat een herstart-van-de-host de caller alsnog een
+      // consistent antwoord geeft (en nooit een tweede document).
+      const stored = app._lessonResultGet(rid)
+      if (stored) {
+        app._postLessonResult(rid, stored)
+        continue
+      }
       app.insertLesson(job.payload)
-        .then((res) => app._postLessonResult(job.request_id, res))
-        .catch((e) => app._postLessonResult(job.request_id,
-          { ok: false, error: 'insert_fout', detail: String(e?.message || e) }))
+        .then((res) => {
+          app._lessonResultPut(rid, res)
+          app._postLessonResult(rid, res)
+        })
+        .catch((e) => {
+          const res = { ok: false, error: 'insert_fout',
+                        detail: String(e?.message || e) }
+          app._lessonResultPut(rid, res)
+          app._postLessonResult(rid, res)
+        })
+    }
+    // WP-Connected-4: volledige-document opens. Zelfde durable dedup
+    // als lessen (localStorage rid→result); een bekende rid wordt
+    // alleen opnieuw gerapporteerd, nooit twice-geopend.
+    for (const job of docs) {
+      const rid = job && job.request_id
+      const stored = app._lessonResultGet(rid)
+      if (stored) {
+        app._postDocResult(rid, stored)
+        continue
+      }
+      app.openSharedDocument(job.doc, rid)
+        .then((res) => {
+          app._lessonResultPut(rid, res)
+          app._postDocResult(rid, res)
+        })
+        .catch((e) => {
+          const res = { ok: false, error: 'open_fout',
+                        detail: String(e?.message || e) }
+          app._lessonResultPut(rid, res)
+          app._postDocResult(rid, res)
+        })
     }
   }
+  window.__wbDrainQueue = drainQueue // test-hook (lesson-ipc-test.js)
   const pending = window.__wbQueue
   if (Array.isArray(pending) && pending.length) {
     window.__wbQueue = []

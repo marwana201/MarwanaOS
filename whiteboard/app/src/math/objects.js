@@ -7,6 +7,14 @@
 import { newId } from '../../../quickdraw/packages/core/src/index.js'
 import { parseExpr } from './expr.js'
 import { mathToPage } from './transform.js'
+import { resolveAnchors, topoOrder } from './deps.js'
+import {
+  midpointOf, perpendicularBisectorOf, parallelThrough, perpendicularThrough,
+  lineIntersectionPoint, perpendicularFootPoint, angleBisectorOf,
+  lineCircleIntersectionPoints, lineThroughOf, circumcircleOf,
+  centroidOf, incenterOf, tangentFromPointLines,
+  GEO_STATUS,
+} from './solve.js'
 
 export const OBJECT_TYPES = {
   point:     { label: 'Punt',            cat: 'meetkunde', clicks: 1, minPts: 1 },
@@ -24,12 +32,45 @@ export const OBJECT_TYPES = {
   expressie: { label: 'Wiskundige uitdrukking', cat: 'algebra', clicks: 0, minPts: 1, dialog: 'exprtext' },
   formule:   { label: 'Formule (WYSIWYG)', cat: 'algebra', clicks: 1, minPts: 1, dialog: 'formula' },
   numberline:{ label: 'Getallenlijn',    cat: 'coordinaten', clicks: 0, minPts: 0, dialog: 'numberline' },
+  // G0-C constructiegeometrie: clicks:0 — invoer loopt via
+  // armConstruct (anker-objecten aanklikken, geen vrije punten).
+  // anchors = autoritatieve dependencies; pts = solver-cache.
+  midpoint:    { label: 'Middelpunt',       cat: 'constructie', clicks: 0, minPts: 1, construct: true },
+  perpBisector:{ label: 'Middelloodlijn',   cat: 'constructie', clicks: 0, minPts: 2, construct: true },
+  parLine:     { label: 'Evenwijdige lijn', cat: 'constructie', clicks: 0, minPts: 3, construct: true },
+  perpLine:    { label: 'Loodrechte lijn',  cat: 'constructie', clicks: 0, minPts: 3, construct: true },
+  // G0-D2: snijpunt + loodrechte projectie — punt-output
+  lineIntersection: { label: 'Snijpunt',              cat: 'constructie', clicks: 0, minPts: 2, construct: true },
+  perpFoot:        { label: 'Loodrechte projectie',  cat: 'constructie', clicks: 0, minPts: 2, construct: true },
+  // G0-D3: hoekbissectrice — anchors [A,V,B], props.branch
+  // 'internal'(default)/'external'; oneindige lijn through V
+  angleBisector:   { label: 'Bissectrice',           cat: 'constructie', clicks: 0, minPts: 3, construct: true },
+  // G0-D4: snijpunt van een oneindige lijn met een cirkel —
+  // anchors […lijndef, circleId]; props.branch 'first'|'second'
+  // (parameterorde langs de lijndefinitie; default 'first')
+  lineCircleIntersection: { label: 'Snijpunt met cirkel', cat: 'constructie', clicks: 0, minPts: 1, construct: true },
+  // G0-D5: afhankelijke lijn door twee punten + afhankelijke
+  // cirkel door drie punten (circumcircle). pts = solver-cache.
+  lineThrough:   { label: 'Lijn door twee punten', cat: 'constructie', clicks: 0, minPts: 2, construct: true },
+  circle3pts:    { label: 'Cirkel door drie punten', cat: 'constructie', clicks: 0, minPts: 3, construct: true },
+  // G0-D6: raaklijnen — tangentAt: 1 circle-anker (randpunt=pts[1]);
+  // tangentFromPoint: [puntId, circleId] + props.branch
+  // 'first'|'second' (links/rechts van de georiënteerde c→p-richting)
+  tangentAt:          { label: 'Raaklijn in cirkelpunt', cat: 'constructie', clicks: 0, minPts: 1, construct: true },
+  tangentFromPoint:   { label: 'Raaklijnen vanuit punt',  cat: 'constructie', clicks: 0, minPts: 2, construct: true },
+  // G0-D7: driehoekcentra — anchors exact [A,B,C] (punt-kinds),
+  // output = één afhankelijk punt. Collineair → DEGENERATE
+  // (productkeuze: driehoekcentrum vereist echte driehoek).
+  centroid:      { label: 'Zwaartepunt', cat: 'constructie', clicks: 0, minPts: 3, construct: true },
+  incenter:      { label: 'Incentrum',    cat: 'constructie', clicks: 0, minPts: 3, construct: true },
+  circumcenter:  { label: 'Omcentrum',    cat: 'constructie', clicks: 0, minPts: 3, construct: true },
 }
 
 export const INSERT_LIBRARY = [
   { cat: 'Meetkunde', items: ['point', 'segment', 'line', 'ray', 'vector', 'circle', 'triangle', 'polygon', 'angle'] },
   { cat: 'Algebra', items: ['formule', 'function', 'expressie'] },
   { cat: 'Coördinaten', items: ['coordinatenpunt', 'vectorOrigin', 'numberline'] },
+  { cat: 'Constructiegeometrie', items: ['midpoint', 'perpBisector', 'parLine', 'perpLine', 'lineThrough', 'lineIntersection', 'perpFoot', 'angleBisector', 'lineCircleIntersection', 'circle3pts', 'tangentAt', 'tangentFromPoint', 'centroid', 'incenter', 'circumcenter'] },
 ]
 
 const isNum = (v) => Number.isFinite(v)
@@ -37,6 +78,9 @@ const isNum = (v) => Number.isFinite(v)
 export function createObject(type, pts = [], extra = {}) {
   const def = OBJECT_TYPES[type]
   if (!def) throw new Error(`Onbekend objecttype: ${type}`)
+  // constructietypes vereisen anchors — ze ontstaan alleen via
+  // createConstructObject + de solver (pts zijn nooit vrij invoer)
+  if (def.construct) throw new Error(`${type} is een constructietype — gebruik createConstructObject`)
   const clean = (pts || []).map((p) => ({ x: Number(p.x), y: Number(p.y) }))
     .filter((p) => isNum(p.x) && isNum(p.y))
   if (def.clicks > 0 && clean.length < def.clicks) throw new Error(`Te weinig punten voor ${type}`)
@@ -163,6 +207,7 @@ export function recomputeDerived(o) {
       break
     }
     case 'circle':
+    case 'circle3pts': // G0-D5: zelfde pts-conventie [centrum, randpunt]
       if (P[0] && P[1]) {
         p.r = fin(dist(P[0], P[1]))
         p.diameter = fin(2 * p.r)
@@ -235,9 +280,13 @@ export function editablePtIndices(o) {
 }
 
 // vertaal alle bewerkbare punten van een object; vectorOrigin blijft
-// met zijn staart op de oorsprong (alleen de punt beweegt mee)
+// met zijn staart op de oorsprong (alleen de punt beweegt mee).
+// Afhankelijke constructies worden NOOIT direct vertaald — hun pts
+// zijn solver-output; een translate zou stale geometrie opleveren
+// tot de eerstvolgende propagatie.
 export function translateObject(o, dx, dy) {
   if (!o || !Array.isArray(o.pts)) return o
+  if (isDerivedObject(o)) return o
   if (!isNum(dx) || !isNum(dy)) return o
   // legacy-objecten zonder anker: eerst (0,0) aanmaken zodat de
   // offset correct verspringt (oude docs: pts=[] → offset was 0)
@@ -270,7 +319,14 @@ export function hitTestObject(o, m, tol, env) {
   const pr = o.props && typeof o.props === 'object' ? o.props : {}
   switch (o.type) {
     case 'point':
-    case 'coordinatenpunt': {
+    case 'coordinatenpunt':
+    case 'midpoint':
+    case 'lineIntersection':
+    case 'perpFoot':
+    case 'lineCircleIntersection':
+    case 'centroid':     // G0-D7: zelfde punt-hit-test
+    case 'incenter':
+    case 'circumcenter': {
       const a = pt(0)
       return !!a && dist(a, m) <= t
     }
@@ -278,12 +334,20 @@ export function hitTestObject(o, m, tol, env) {
     case 'line':
     case 'ray':
     case 'vector':
-    case 'vectorOrigin': {
+    case 'vectorOrigin':
+    case 'perpBisector': // constructielijn: oneindig, unclamped
+    case 'parLine':
+    case 'perpLine':
+    case 'angleBisector':
+    case 'lineThrough': // G0-D5: zelfde oneindige-lijnsemantiek
+    case 'tangentAt':    // G0-D6: idem
+    case 'tangentFromPoint': {
       const a = pt(0), b = pt(1)
       return !!a && !!b &&
         distToSegment(m, a, b, t, o.type === 'segment' || o.type === 'vector' || o.type === 'vectorOrigin')
     }
-    case 'circle': {
+    case 'circle':
+    case 'circle3pts': { // G0-D5: identieke hit-test als cirkel
       const c = pt(0), e = pt(1)
       if (!c) return false
       const r = isNum(pr.r) && pr.r > 0 ? pr.r : (e ? dist(c, e) : null)
@@ -420,6 +484,431 @@ export function objectMathBounds(o, opts = {}) {
   return null
 }
 
+// ---------- constructiegeometrie (G0-C) ----------
+// Dynamische constructies: `anchors` = autoritatieve parent-
+// referenties (object-id's), `pts` = door de solver berekende
+// cache. props.derived markeert afhankelijke objecten;
+// props.geoStatus de G0-B-status (valid/degenerate/missing-parent/
+// invalid-dependency/cyclic/blocked). De graph is afgeleid —
+// nooit opgeslagen.
+
+export const CONSTRUCT_TYPES = new Set(['midpoint', 'perpBisector', 'parLine', 'perpLine', 'lineIntersection', 'perpFoot', 'angleBisector', 'lineCircleIntersection', 'lineThrough', 'circle3pts', 'tangentAt', 'tangentFromPoint', 'centroid', 'incenter', 'circumcenter'])
+
+// typen die als PUNT-anker mogen dienen (eigen punt of
+// geconstrueerd punt — ketens zijn toegestaan)
+const POINT_ANCHOR_TYPES = new Set(['point', 'coordinatenpunt', 'midpoint', 'lineIntersection', 'perpFoot', 'lineCircleIntersection', 'centroid', 'incenter', 'circumcenter'])
+// typen die als LIJN-definitie (richting) mogen dienen — inclusief
+// oneindige constructielijnen (hun richting is geometrie)
+const LINE_ANCHOR_TYPES = new Set(['segment', 'line', 'ray', 'perpBisector', 'parLine', 'perpLine', 'angleBisector', 'lineThrough', 'tangentAt', 'tangentFromPoint'])
+// typen die als CIRKEL-anker mogen dienen (G0-D4): centrum +
+// randpunt als pts — straal wordt in de solver uit pts-distance
+// herleid, nooit uit de props.r-cache
+const CIRCLE_ANCHOR_TYPES = new Set(['circle', 'circle3pts'])
+
+export function isDerivedObject(o) {
+  return !!o && (o.props?.derived === true || (Array.isArray(o.anchors) && o.anchors.length > 0))
+}
+
+// UI-labels voor props.geoStatus
+export const GEO_STATUS_LABEL = {
+  valid: 'Actief',
+  degenerate: 'Gedegenereerd',
+  'missing-parent': 'Ontbrekende ouder',
+  'invalid-dependency': 'Ongeldige verwijzing',
+  cyclic: 'Cyclische afhankelijkheid',
+  blocked: 'Geblokkeerd',
+}
+
+// geometrie die `o` als anker levert: {kind:'point'|'line', pts:[…]}
+// of null als het type geen bruikbaar anker is. Zichtbaarheid doet
+// er niet toe — anchors zijn geometrie, geen weergave.
+export function anchorGeomOf(o) {
+  if (!o) return null
+  if (POINT_ANCHOR_TYPES.has(o.type)) {
+    const p = o.pts?.[0]
+    return okPt(p) ? { kind: 'point', pts: [p] } : null
+  }
+  if (LINE_ANCHOR_TYPES.has(o.type)) {
+    const a = o.pts?.[0], b = o.pts?.[1]
+    return okPt(a) && okPt(b) ? { kind: 'line', pts: [a, b] } : null
+  }
+  if (CIRCLE_ANCHOR_TYPES.has(o.type)) {
+    // G0-D4: cirkel als dependency-parent — levert centrum +
+    // randpunt; de straal volgt in de solver uit hun afstand
+    const c = o.pts?.[0], e = o.pts?.[1]
+    return okPt(c) && okPt(e) ? { kind: 'circle', pts: [c, e] } : null
+  }
+  return null
+}
+
+// Lijn-definitie uit anchor-id's: ofwel één lijn-anker-object, ofwel
+// twee punt-ankers. Retourneert {a,b} of {status:GEO_STATUS}.
+function lineDefFromAnchors(byId, ids) {
+  const miss = (id) => !byId.has(id)
+  if (ids.length === 1) {
+    const id = ids[0]
+    if (miss(id)) return { status: GEO_STATUS.MISSING_PARENT }
+    const g = anchorGeomOf(byId.get(id))
+    if (!g) return { status: GEO_STATUS.INVALID_DEPENDENCY }
+    if (g.kind !== 'line') return { status: GEO_STATUS.INVALID_DEPENDENCY }
+    return { a: g.pts[0], b: g.pts[1] }
+  }
+  if (ids.length === 2) {
+    const g1 = miss(ids[0]) ? null : anchorGeomOf(byId.get(ids[0]))
+    const g2 = miss(ids[1]) ? null : anchorGeomOf(byId.get(ids[1]))
+    if (miss(ids[0]) || miss(ids[1])) return { status: GEO_STATUS.MISSING_PARENT }
+    if (!g1 || !g2 || g1.kind !== 'point' || g2.kind !== 'point') {
+      return { status: GEO_STATUS.INVALID_DEPENDENCY }
+    }
+    return { a: g1.pts[0], b: g2.pts[0] }
+  }
+  return { status: GEO_STATUS.INVALID_DEPENDENCY }
+}
+
+// Splits anchor-id's in twee lijndefinities voor constructies
+// met twee lijn-parents (G0-D2 lineIntersection): elk blok is
+// ofwel één lijn-anker ofwel twee punt-ankers, contigu.
+// Deterministisch: kleinste geldige splits wint; de anchorGeomOf-
+// regels maken mengvormen ([lijn,punt] e.d.) per definitie ongeldig.
+// Ontbrekende id's → MISSING_PARENT; geen geldige split →
+// INVALID_DEPENDENCY.
+function splitLineDefs(byId, ids) {
+  const miss = (id) => !byId.has(id)
+  if (ids.length < 2) return { status: GEO_STATUS.INVALID_DEPENDENCY }
+  if (ids.some(miss)) return { status: GEO_STATUS.MISSING_PARENT }
+  for (let k = 1; k < ids.length; k++) {
+    const d1 = lineDefFromAnchors(byId, ids.slice(0, k))
+    if (d1.status) continue
+    const d2 = lineDefFromAnchors(byId, ids.slice(k))
+    if (d2.status) continue
+    return [d1, d2]
+  }
+  return { status: GEO_STATUS.INVALID_DEPENDENCY }
+}
+
+// Pure solver-dispatch voor één construct-object. `byId` = Map
+// id→object (uit buildGraph/resolveAnchors). Retourneert
+// {ok:true, pts:[…]} of {ok:false, status:GEO_STATUS}. Nooit
+// muteren; pts zijn verse {x,y}-objecten.
+export function solveConstructObject(o, byId) {
+  const A = Array.isArray(o?.anchors) ? o.anchors.filter((x) => typeof x === 'string' && x) : []
+  const miss = (id) => !byId.has(id)
+  switch (o?.type) {
+    case 'midpoint': {
+      // anchors: willekeurige mix die ≥2 punten levert
+      // ([ptA,ptB] of [segmentId] e.d.)
+      const pts = []
+      for (const id of A) {
+        if (miss(id)) return { ok: false, status: GEO_STATUS.MISSING_PARENT }
+        const g = anchorGeomOf(byId.get(id))
+        if (!g) return { ok: false, status: GEO_STATUS.INVALID_DEPENDENCY }
+        pts.push(...g.pts)
+      }
+      if (pts.length < 2) return { ok: false, status: GEO_STATUS.INVALID_DEPENDENCY }
+      const m = midpointOf(pts[0], pts[1])
+      return m ? { ok: true, pts: [{ x: m.x, y: m.y }] }
+        : { ok: false, status: GEO_STATUS.DEGENERATE }
+    }
+    case 'perpBisector': {
+      const d = lineDefFromAnchors(byId, A)
+      if (d.status) return { ok: false, status: d.status }
+      const r = perpendicularBisectorOf(d.a, d.b)
+      return r ? { ok: true, pts: [r.a, r.b] }
+        : { ok: false, status: GEO_STATUS.DEGENERATE }
+    }
+    case 'parLine':
+    case 'perpLine': {
+      // laatste anker = door-punt; de rest = lijn-definitie
+      // ([lijnId, puntId] of [ptA, ptB, puntId])
+      if (A.length < 2) return { ok: false, status: GEO_STATUS.INVALID_DEPENDENCY }
+      const throughId = A[A.length - 1]
+      if (miss(throughId)) return { ok: false, status: GEO_STATUS.MISSING_PARENT }
+      const g = anchorGeomOf(byId.get(throughId))
+      if (!g || g.kind !== 'point') return { ok: false, status: GEO_STATUS.INVALID_DEPENDENCY }
+      const d = lineDefFromAnchors(byId, A.slice(0, -1))
+      if (d.status) return { ok: false, status: d.status }
+      const p = g.pts[0]
+      const r = o.type === 'parLine'
+        ? parallelThrough(d.a, d.b, p)
+        : perpendicularThrough(d.a, d.b, p)
+      return r ? { ok: true, pts: [r.a, r.b] }
+        : { ok: false, status: GEO_STATUS.DEGENERATE }
+    }
+    case 'lineIntersection': {
+      // twee lijndefinities, elk 1 lijn-object of 2 punten —
+      // anchors zijn contigu: [lijn1…, lijn2…]. Parallel,
+      // samenvallend of gedegenereerd → DEGENERATE (geen punt).
+      const defs = splitLineDefs(byId, A)
+      if (defs.status) return { ok: false, status: defs.status }
+      const p = lineIntersectionPoint(defs[0].a, defs[0].b, defs[1].a, defs[1].b)
+      return p ? { ok: true, pts: [p] }
+        : { ok: false, status: GEO_STATUS.DEGENERATE }
+    }
+    case 'perpFoot': {
+      // anchors: [puntId, …lijndef] — punt EERST (spec-volgorde),
+      // daarna één lijn-object of twee punten
+      if (A.length < 2) return { ok: false, status: GEO_STATUS.INVALID_DEPENDENCY }
+      const pid = A[0]
+      if (miss(pid)) return { ok: false, status: GEO_STATUS.MISSING_PARENT }
+      const g = anchorGeomOf(byId.get(pid))
+      if (!g || g.kind !== 'point') return { ok: false, status: GEO_STATUS.INVALID_DEPENDENCY }
+      const d = lineDefFromAnchors(byId, A.slice(1))
+      if (d.status) return { ok: false, status: d.status }
+      const f = perpendicularFootPoint(g.pts[0], d.a, d.b)
+      return f ? { ok: true, pts: [f] }
+        : { ok: false, status: GEO_STATUS.DEGENERATE }
+    }
+    case 'angleBisector': {
+      // anchors: [A, V, B] — exact drie punten; V = hoekpunt.
+      // props.branch 'external' → externe tak; al het andere
+      // (ontbrekend/oude docs) → 'internal'. Collineaire armen
+      // → DEGENERATE voor beide takken (G0-D3 productbesluit).
+      if (A.length !== 3) return { ok: false, status: GEO_STATUS.INVALID_DEPENDENCY }
+      const pts = []
+      for (const id of A) {
+        if (miss(id)) return { ok: false, status: GEO_STATUS.MISSING_PARENT }
+        const g = anchorGeomOf(byId.get(id))
+        if (!g || g.kind !== 'point') return { ok: false, status: GEO_STATUS.INVALID_DEPENDENCY }
+        pts.push(g.pts[0])
+      }
+      const branch = o.props?.branch === 'external' ? 'external' : 'internal'
+      const r = angleBisectorOf(pts[0], pts[1], pts[2], branch)
+      return r ? { ok: true, pts: [r.a, r.b] }
+        : { ok: false, status: GEO_STATUS.DEGENERATE }
+    }
+    case 'lineCircleIntersection': {
+      // anchors: […lijndef, circleId] — cirkel strikt als LAATSTE
+      // anker; de prefix is een lijndefinitie (1 lijn-object of
+      // 2 punten, oneindige-lijnsemantiek). props.branch
+      // 'first'|'second' = parameterorde langs a→b; ontbrekend
+      // of ongeldig → 'first'. Geen reële snijpunten, ongeldige
+      // lijn of cirkel (r≈0) → DEGENERATE; tangentie → beide
+      // branches VALID en samenvallend.
+      if (A.length < 2) return { ok: false, status: GEO_STATUS.INVALID_DEPENDENCY }
+      const cId = A[A.length - 1]
+      if (miss(cId)) return { ok: false, status: GEO_STATUS.MISSING_PARENT }
+      const cg = anchorGeomOf(byId.get(cId))
+      if (!cg || cg.kind !== 'circle') return { ok: false, status: GEO_STATUS.INVALID_DEPENDENCY }
+      const d = lineDefFromAnchors(byId, A.slice(0, -1))
+      if (d.status) return { ok: false, status: d.status }
+      const c0 = cg.pts[0]
+      const r = dist(c0, cg.pts[1]) // canoniek uit pts — nooit props.r
+      const hit = lineCircleIntersectionPoints(d.a, d.b, c0, r)
+      if (!hit) return { ok: false, status: GEO_STATUS.DEGENERATE }
+      const branch = o.props?.branch === 'second' ? 'second' : 'first'
+      return { ok: true, pts: [branch === 'second' ? hit.p2 : hit.p1] }
+    }
+    case 'lineThrough': {
+      // G0-D5: anchors: exact [puntA, puntB] — beide kind 'point'.
+      // Samenvallende of ongeldige punten → DEGENERATE; herstel
+      // automatisch zodra de punten weer uit elkaar liggen.
+      if (A.length !== 2) return { ok: false, status: GEO_STATUS.INVALID_DEPENDENCY }
+      const pts = []
+      for (const id of A) {
+        if (miss(id)) return { ok: false, status: GEO_STATUS.MISSING_PARENT }
+        const g = anchorGeomOf(byId.get(id))
+        if (!g || g.kind !== 'point') return { ok: false, status: GEO_STATUS.INVALID_DEPENDENCY }
+        pts.push(g.pts[0])
+      }
+      const r = lineThroughOf(pts[0], pts[1])
+      return r ? { ok: true, pts: [r.a, r.b] }
+        : { ok: false, status: GEO_STATUS.DEGENERATE }
+    }
+    case 'circle3pts': {
+      // G0-D5: anchors: exact [A, B, C] — alle drie kind 'point'.
+      // Output = circumcircle in canonieke cirkelrepresentatie
+      // pts=[centrum, randpunt=A]; straal = dist(pts) via
+      // anchorGeomOf/recomputeDerived, nooit props.r als bron.
+      // Collineair/(bijna-)collineair, samenvallende punten of
+      // onoplosbare middelloodlijnen → DEGENERATE.
+      if (A.length !== 3) return { ok: false, status: GEO_STATUS.INVALID_DEPENDENCY }
+      const pts = []
+      for (const id of A) {
+        if (miss(id)) return { ok: false, status: GEO_STATUS.MISSING_PARENT }
+        const g = anchorGeomOf(byId.get(id))
+        if (!g || g.kind !== 'point') return { ok: false, status: GEO_STATUS.INVALID_DEPENDENCY }
+        pts.push(g.pts[0])
+      }
+      const cc = circumcircleOf(pts[0], pts[1], pts[2])
+      return cc ? { ok: true, pts: [cc.center, cc.edge] }
+        : { ok: false, status: GEO_STATUS.DEGENERATE }
+    }
+    case 'tangentAt': {
+      // G0-D6: anchors: exact [circleId] — kind 'circle'.
+      // Raaklijn door het randpunt (pts[1]) ⊥ straal c→e;
+      // werkt voor basis-cirkel én circle3pts. r≈0 → directionOf
+      // faalt → DEGENERATE; herstel automatisch.
+      if (A.length !== 1) return { ok: false, status: GEO_STATUS.INVALID_DEPENDENCY }
+      if (miss(A[0])) return { ok: false, status: GEO_STATUS.MISSING_PARENT }
+      const g = anchorGeomOf(byId.get(A[0]))
+      if (!g || g.kind !== 'circle') return { ok: false, status: GEO_STATUS.INVALID_DEPENDENCY }
+      const ln = perpendicularThrough(g.pts[0], g.pts[1], g.pts[1])
+      return ln ? { ok: true, pts: [ln.a, ln.b] }
+        : { ok: false, status: GEO_STATUS.DEGENERATE }
+    }
+    case 'tangentFromPoint': {
+      // G0-D6: anchors: exact [puntId, circleId] — punt EERST,
+      // cirkel STRICT als laatste anker (consistant met
+      // lineCircleIntersection/perpFoot-volgorde). Output =
+      // oneindige raaklijn; props.branch 'first'|'second' =
+      // s=±1 t.o.v. georiënteerde c→p (zie solve.js);
+      // ontbrekend/ongeldig → 'first'. p binnen cirkel of
+      // r≈0 → DEGENERATE; tangentie → beide branches VALID
+      // en geometrisch coincident.
+      if (A.length !== 2) return { ok: false, status: GEO_STATUS.INVALID_DEPENDENCY }
+      if (miss(A[0])) return { ok: false, status: GEO_STATUS.MISSING_PARENT }
+      const gp = anchorGeomOf(byId.get(A[0]))
+      if (!gp || gp.kind !== 'point') return { ok: false, status: GEO_STATUS.INVALID_DEPENDENCY }
+      if (miss(A[1])) return { ok: false, status: GEO_STATUS.MISSING_PARENT }
+      const gc = anchorGeomOf(byId.get(A[1]))
+      if (!gc || gc.kind !== 'circle') return { ok: false, status: GEO_STATUS.INVALID_DEPENDENCY }
+      const p = gp.pts[0]
+      const c = gc.pts[0]
+      const r = dist(c, gc.pts[1]) // canoniek uit pts — nooit props.r
+      const tl = tangentFromPointLines(p, c, r)
+      if (!tl) return { ok: false, status: GEO_STATUS.DEGENERATE }
+      const branch = o.props?.branch === 'second' ? 'second' : 'first'
+      const ln = branch === 'second' ? tl.l2 : tl.l1
+      return ln ? { ok: true, pts: [ln.a, ln.b] }
+        : { ok: false, status: GEO_STATUS.DEGENERATE }
+    }
+    case 'centroid':
+    case 'incenter':
+    case 'circumcenter': {
+      // G0-D7: anchors exact [A,B,C] — drie punt-ankers in
+      // driehoekvolgorde; output = één afhankelijk punt
+      // (POINT_ANCHOR_TYPES-lid → bruikbaar als parent in elke
+      // punt-consumer). Collineair/(bijna-)collineair of
+      // samenvallende punten → DEGENERATE (productkeuze:
+      // driehoekcentrum vereist een echte driehoek); herstel
+      // automatisch zodra de configuratie weer geldig is.
+      // circumcenter hergebruikt circumcircleOf — geen tweede
+      // circumcenterformule.
+      if (A.length !== 3) return { ok: false, status: GEO_STATUS.INVALID_DEPENDENCY }
+      const pts = []
+      for (const id of A) {
+        if (miss(id)) return { ok: false, status: GEO_STATUS.MISSING_PARENT }
+        const g = anchorGeomOf(byId.get(id))
+        if (!g || g.kind !== 'point') return { ok: false, status: GEO_STATUS.INVALID_DEPENDENCY }
+        pts.push(g.pts[0])
+      }
+      const [a, b, c] = pts
+      const r = o.type === 'centroid' ? centroidOf(a, b, c)
+        : o.type === 'incenter' ? incenterOf(a, b, c)
+        : circumcircleOf(a, b, c)?.center || null
+      return r ? { ok: true, pts: [r] }
+        : { ok: false, status: GEO_STATUS.DEGENERATE }
+    }
+    default:
+      return { ok: false, status: GEO_STATUS.INVALID_DEPENDENCY }
+  }
+}
+
+// Maakt een nieuw construct-object (nog zonder pts — de solver
+// vult die via resolveDependencies/propgateMath). `extraProps`
+// voegt additieve props toe (bv. {branch:'external'} bij
+// angleBisector).
+export function createConstructObject(type, anchors = [], extraProps = null) {
+  if (!CONSTRUCT_TYPES.has(type)) throw new Error(`Geen constructietype: ${type}`)
+  const clean = (anchors || []).filter((a) => typeof a === 'string' && a)
+  return {
+    id: 'm' + newId().slice(1),
+    type,
+    visible: true,
+    locked: false,
+    color: null,
+    label: '',
+    pts: [],
+    props: { derived: true, ...(extraProps && typeof extraProps === 'object' ? extraProps : {}) },
+    anchors: clean,
+  }
+}
+
+// Schrijft geoStatus + eventualmente nieuwe pts op de objecten
+// uit een topoOrder-resultaat. Gedeelde kern voor
+// resolveDependencies (volledig) en propagateMath (subtree).
+function applySolve(g, rep, t) {
+  const missingChild = new Set()
+  for (const m of rep?.missing || []) missingChild.add(m.id)
+  const cyc = new Set(t?.cyclic || [])
+  const blk = new Set(t?.blocked || [])
+  const mark = (id, status, pts) => {
+    const o = g.byId.get(id)
+    if (!o) return
+    // G0-D5: recomputeDerived mee — circle3pts levert props.r die
+    // de renderer nodig heeft; anders blijft r stale (pts=[] bij
+    // creatie) omdat mutateMath pas vóór de solve afleidt.
+    if (pts) { o.pts = pts; recomputeDerived(o) }
+    o.props = o.props || {}
+    o.props.geoStatus = status
+  }
+  // B1 (G0-D1): ongeldige afhankelijke parents deliveren hun stale
+  // pts NOOIT als invoer — het kind wordt BLOCKED. Alleen objecten
+  // mét anchors hebben een geoStatus; gewone basisobjecten (geen
+  // anchors) zijn altijd geldige invoer zolang hun eigen geometrie
+  // de anchorGeomOf/solver-regels haalt. parents komen vóór children
+  // in topoOrder, dus de geoStatus die hier wordt gelezen is vers
+  // (binnen deze pass) of de opgeslagen status (buiten de subtree).
+  const invalidParent = (oid) => {
+    const p = g.byId.get(oid)
+    if (!p || !Array.isArray(p.anchors) || !p.anchors.length) return false
+    return p.props?.geoStatus !== GEO_STATUS.VALID
+  }
+  for (const id of t?.order || []) {
+    if (cyc.has(id)) { mark(id, GEO_STATUS.CYCLIC); continue }
+    if (blk.has(id)) { mark(id, GEO_STATUS.BLOCKED); continue }
+    if (missingChild.has(id)) { mark(id, GEO_STATUS.MISSING_PARENT); continue }
+    const o = g.byId.get(id)
+    if ((o?.anchors || []).some(invalidParent)) {
+      mark(id, GEO_STATUS.BLOCKED) // pts blijven als visuele referentie
+      continue
+    }
+    const r = solveConstructObject(o, g.byId)
+    if (r.ok) mark(id, GEO_STATUS.VALID, r.pts)
+    else mark(id, r.status || GEO_STATUS.DEGENERATE)
+  }
+  // cyclus-/blocked-leden die de Kahn-prefix niet haalde
+  for (const id of cyc) mark(id, GEO_STATUS.CYCLIC)
+  for (const id of blk) mark(id, GEO_STATUS.BLOCKED)
+}
+
+// Volledige dependency-resolutie over alle objecten — voor
+// mutateMath/restore/load. Bouwt de graph vers (object-set kan
+//structureel gewijzigd zijn) en herschrijft pts+geoStatus van
+// alle anker-objecten. Ongeldige parents deliveren hun status;
+// het laatst geldige pts-blijft behouden (renderer crasht niet).
+export function resolveDependencies(objects) {
+  const rep = resolveAnchors(objects)
+  const g = rep.graph
+  for (const o of objects) {
+    if (!o || typeof o !== 'object') continue
+    const anchored = Array.isArray(o.anchors) && o.anchors.length > 0
+    if (!anchored) {
+      if (o.props && 'geoStatus' in o.props) delete o.props.geoStatus
+      continue
+    }
+    o.props = o.props || {}
+    if (!rep.ok) {
+      // structureel ongeldige graph: hard block, geen evaluatie
+      o.props.geoStatus = GEO_STATUS.INVALID_DEPENDENCY
+    }
+  }
+  if (!rep.ok) return
+  applySolve(g, rep, topoOrder(g))
+}
+
+// Gerichte herberekening van de dependency-subtree van
+// changedIds — voor live pointer-drags. `rep` is een eerder
+// gevalideerde resolveAnchors-resultaat (graph+bv Id's); pts van
+// de gewijzigde objecten zijn dan al up-to-date. Mutert alleen
+// afhankelijke objecten; niet-aangeraakte constructies blijven
+// ongemoeid.
+export function propagateMath(rep, changedIds) {
+  const g = rep?.graph
+  if (!g || g.ok === false) return
+  applySolve(g, rep, topoOrder(g, changedIds))
+}
+
 // ---------- paginadata: objects + eigen history ----------
 //
 // objects leven in page.extensions.math.objects (wordt geserialiseerd).
@@ -465,6 +954,17 @@ function mathBag(page) {
     }
     delete m.history
   }
+  // G0-C.1: statusherstel bij document-load. Page-instanties worden
+  // bij .mwbd-open, clone, duplicate en lesmodus vers aangemaakt;
+  // anchors zijn autoritatief en een opgeslagen geoStatus/pts kan
+  // verouderd zijn. De eerste math-toegang resolvet eenmalig — een
+  // directe mutatie (géén mutateMath) dus zonder history-entry.
+  // mutateMath/restoreMathObjects resolven zelf en hebben voorrang.
+  if (m.objects.length && !page._geoResolved) {
+    page._geoResolved = true
+    try { resolveDependencies(m.objects) }
+    catch (e) { console.warn('geo-statusherstel bij load mislukt:', e) }
+  }
   return m
 }
 
@@ -489,6 +989,9 @@ export function restoreMathObjects(page, snapJson) {
   const m = mathBag(page)
   m.objects = JSON.parse(snapJson)
   for (const o of m.objects) recomputeDerived(o)
+  // constructie-afhankelijkheden meeherstellen (undo/redo/load/
+  // documentclone) — pts zijn cache, anchors zijn autoritatief
+  resolveDependencies(m.objects)
 }
 
 // Registreert een math-wijziging in de unified action history
@@ -551,12 +1054,17 @@ export function mutateMath(page, fn) {
     // halve mutatie terugdraaien naar de pre-state
     m.objects = JSON.parse(before)
     for (const o of m.objects) recomputeDerived(o)
+    resolveDependencies(m.objects)
     throw e
   }
   // afgeleiden zijn nooit historisch vastgelegd: na élke mutatie
   // opnieuw uit pts[] herleiden (billijk voor panel-edits, deletes,
   // vertex-drags die via mutateMath lopen en legacy-objecten)
   for (const o of m.objects) recomputeDerived(o)
+  // G0-C: constructie-afhankelijkheden propageren — anchors zijn
+  // autoritatief, pts van afhankelijke objecten worden herberekend.
+  // Dit dekt insert/delete/duplicate/panel-edits in één mutuatie.
+  resolveDependencies(m.objects)
   if (snap(m.objects) === before) return res // geen effective wijziging
   pushMathEntry(page, before, snap(m.objects))
   return res

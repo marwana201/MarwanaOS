@@ -6,6 +6,7 @@
 import { FONTS } from '../../../quickdraw/packages/core/src/index.js'
 import { mathToPage, mathViewportBounds } from './transform.js'
 import { angleDegrees } from './objects.js'
+import { GEO_STATUS } from './solve.js'
 import { compileFunc } from './func.js'
 import { formulaLayerFor } from './formula.js'
 
@@ -37,7 +38,17 @@ export function renderMathObjects(ctx, cam, W, H, dpr, cfg, objects, theme) {
     // locked: blijft zichtbaar (selecteerbaar via overlay), maar met
     // eigen visuele markering — vergrendeld ≠ onzichtbaar
     const locked = !!o.locked
-    if (locked) { ctx.save(); ctx.globalAlpha = 0.55; ctx.setLineDash([4 * dpr, 3 * dpr]) }
+    // G0-D1: ongeldige constructies (missing-parent, degenerate,
+    // cyclic, blocked, …) blijven op hun laatste positie zichtbaar
+    // maar gedimd + gestippeld — geen stale geometrie als "echt".
+    // geoStatus bestaat alleen op anchored objecten; valide
+    // constructies en gewone objecten renderen ongewijzigd.
+    const geoBad = !!o.props?.geoStatus && o.props.geoStatus !== GEO_STATUS.VALID
+    if (locked || geoBad) {
+      ctx.save()
+      ctx.globalAlpha = geoBad ? 0.4 : 0.55
+      ctx.setLineDash([4 * dpr, 3 * dpr])
+    }
     const col = o.color || null
     try {
       switch (o.type) {
@@ -49,6 +60,44 @@ export function renderMathObjects(ctx, cam, W, H, dpr, cfg, objects, theme) {
             ctx.font = `${11 * dpr}px ${FONTS.sans}`
             ctx.fillText(o.label, x + 7 * dpr, y - 7 * dpr)
           }
+          break
+        }
+        case 'midpoint':
+        case 'lineIntersection':
+        case 'perpFoot':
+        case 'lineCircleIntersection':
+        case 'centroid':     // G0-D7: idem open-ring-punt
+        case 'incenter':
+        case 'circumcenter': {
+          // afhankelijk punt (middelpunt, snijpunt, voetpunt):
+          // open ring i.p.v. volle stip — direct onderscheidbaar
+          // van vrije punten
+          const [x, y] = m2d(o.pts[0].x, o.pts[0].y)
+          stroke(col); ctx.lineWidth = 1.8 * dpr
+          ctx.beginPath(); ctx.arc(x, y, 4.5 * dpr, 0, Math.PI * 2); ctx.stroke()
+          fill(col); ctx.beginPath(); ctx.arc(x, y, 1.6 * dpr, 0, Math.PI * 2); ctx.fill()
+          ctx.lineWidth = 1.6 * dpr
+          if (o.label) {
+            ctx.font = `${11 * dpr}px ${FONTS.sans}`
+            ctx.fillText(o.label, x + 8 * dpr, y - 8 * dpr)
+          }
+          break
+        }
+        case 'perpBisector':
+        case 'parLine':
+        case 'perpLine':
+        case 'angleBisector':
+        case 'lineThrough': // G0-D5: zelfde oneindige-lijn-render
+        case 'tangentAt':    // G0-D6: idem
+        case 'tangentFromPoint': {
+          // oneindige constructielijn: pts zijn representatief —
+          // de renderer clipt op de viewport (zelfde als 'line')
+          if (!o.pts[0] || !o.pts[1]) break
+          const clip = clipInfinite(o.pts[0], o.pts[1], false, mb, cfg)
+          if (!clip) break
+          const [x1, y1] = m2d(clip[0].x, clip[0].y)
+          const [x2, y2] = m2d(clip[1].x, clip[1].y)
+          stroke(col); ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke()
           break
         }
         case 'segment':
@@ -71,7 +120,10 @@ export function renderMathObjects(ctx, cam, W, H, dpr, cfg, objects, theme) {
           if (o.type === 'ray') arrowHead(ctx, x1, y1, x2, y2, 8 * dpr)
           break
         }
-        case 'circle': {
+        case 'circle':
+        case 'circle3pts': { // G0-D5: identieke cirkel-render
+          // guard: bij DEGENERATE-bij-creatie kan pts=[] zijn
+          if (!o.pts[0] || !o.pts[1]) break
           const [cx, cy] = m2d(o.pts[0].x, o.pts[0].y)
           // straal in math-eenheden → anisotrope ellipse in dev-px
           const rx = Math.abs(o.props.r * cfg.scale.x * z)
@@ -217,7 +269,7 @@ export function renderMathObjects(ctx, cam, W, H, dpr, cfg, objects, theme) {
     if (o.props?.showMeasures) {
       try { drawObjectMeasures(ctx, o, m2d, dpr, FONTS, col || axisInk) } catch (e) { /* label-fout negeren */ }
     }
-    if (locked) ctx.restore()
+    if (locked || geoBad) ctx.restore()
   }
   ctx.restore()
 }
@@ -299,7 +351,9 @@ function fmt(v) {
 
 // clip een oneindige lijn/halve-lijn op de zichtbare math-bounds
 // returneert twee math-punten of null
-function clipInfinite(a, b, isRay, mb, cfg) {
+// (G0-D6: ook gebruikt door interact.js voor de pickMode-preview
+// van kandidaat-raaklijnen)
+export function clipInfinite(a, b, isRay, mb, cfg) {
   const dx = b.x - a.x, dy = b.y - a.y
   if (dx === 0 && dy === 0) return null
   // parameter t: p = a + t*d ; math-bounds als venster

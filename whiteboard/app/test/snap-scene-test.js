@@ -363,12 +363,12 @@ async function main() {
   // ---------- 7. QD Alt-copy-drag intact ----------
   {
     mo.setMode('none') // overlay uit de weg → events bereiken QD-canvas
-    const n0 = app.active.store.shapes().length
     // fill 'solid': centre is dan een geldige hit (fill 'none' hit
     // alleen de rand — dan was de drag een marquee i.p.v. translate)
     const rec = { id: 'qd-drag-1', typeName: 'shape', type: 'geo', x: 500, y: 500, rot: 0, z: 1000,
       props: { geo: 'rectangle', w: 40, h: 40, color: 'black', size: 'm', dash: 'solid', fill: 'solid' } }
     app.active.store.put(rec)
+    const n0 = app.active.store.shapes().length
     ed.setTool('select')
     ed.setSelection(['qd-drag-1'])
     const a = clientOfPage(app, 520, 520)   // midden van de rect

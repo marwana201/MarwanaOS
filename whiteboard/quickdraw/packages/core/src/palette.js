@@ -78,6 +78,18 @@ export const THEMES = {
   },
 }
 
+// Pastel papierkleuren (WP-Background): zelfde inks/selectie/raster als
+// 'light' — alleen het papier en de themaid wijken af. Donker papier
+// zou eigen inktadaptatie vereisen; deze tinten blijven licht.
+const PASTEL = (id, background) => ({
+  ...THEMES.light,
+  id,
+  background,
+})
+THEMES.cream = PASTEL('cream', '#FFEACD') // Warm crème — RGB 255,234,205
+THEMES.sage  = PASTEL('sage',  '#D0F0C0') // Zacht groen — RGB 208,240,192
+THEMES.aqua  = PASTEL('aqua',  '#BCD4E6') // Aqua — RGB 188,212,230
+
 // Board backdrops. 'none' is bare paper; the rest dress the same lattice:
 // full rules, notebook rules only, the intersections as dots or as small
 // crosses (blueprint style), and an isometric triangle weave.
@@ -89,7 +101,11 @@ export const GRID_STEP = 80
 export const GRID_BAND = 40
 export const GRID_MAJOR = 5
 
-export const themeOf = (id) => THEMES[id === 'dark' ? 'dark' : 'light']
+export const THEME_IDS = Object.keys(THEMES)
+
+export const themeOf = (id) =>
+  (typeof id === 'string' && Object.prototype.hasOwnProperty.call(THEMES, id))
+    ? THEMES[id] : THEMES.light
 
 // Stroke widths in page px at zoom 1. The pencil's freehand outline breathes
 // around this; geometry strokes use it flat.
