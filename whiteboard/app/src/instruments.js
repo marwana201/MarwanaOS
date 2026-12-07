@@ -235,9 +235,10 @@ export class InstrumentLayer {
     const w = this.boardEl.clientWidth || 1200
     const h = this.boardEl.clientHeight || 800
     if (kind === 'setsquare') {
+      // platte kant (A→B, de liniaalrand) standaard horizontaal onder
+      this.sq.angle = 0
       if (!this.sq.pos.x && !this.sq.pos.y) {
         this.sq.pos = { x: w * 0.32, y: h * 0.62 }
-        this.sq.angle = 0
         this.sq.size = Math.min(SQ_REF_PX, Math.min(w, h) * 0.55)
       }
     } else {
@@ -345,6 +346,21 @@ export class InstrumentLayer {
     return best
   }
 
+  /** Klik in het INTERIEUR → verplaats-greep (geen teken-actie). */
+  _insideAt(p) {
+    if (this.kind === 'setsquare') {
+      const l = this._sqWorld(p.x, p.y)
+      const s = this.sq.size
+      // A(0,0) B(s,0) C(0,-s): binnen = x≥0, y≤0, x−y≤s (met marge)
+      return l.x >= -3 && l.y <= 3 && l.x - l.y <= s + 3
+    }
+    if (this.kind === 'compass') {
+      const d = Math.hypot(p.x - this.cp.center.x, p.y - this.cp.center.y)
+      return d <= this.cp.radius + EDGE_TOL
+    }
+    return false
+  }
+
   /** Nabij de passerboog (straalband) → sweep-start  mentioned. */
   _arcBandAt(p) {
     if (this.kind !== 'compass') return false
@@ -396,6 +412,16 @@ export class InstrumentLayer {
       this._drag = {
         mode: 'sweep', pointer: e.pointerId,
         start: a0, last: a0, amount: 0,
+      }
+      return
+    }
+    // binnen het instrumentlichaam → automatisch "selecteren" = verplaatsen
+    if (this._insideAt(p)) {
+      e.preventDefault(); e.stopPropagation()
+      try { this.canvas.setPointerCapture(e.pointerId) } catch {}
+      this._drag = {
+        mode: 'move', pointer: e.pointerId, start: p,
+        pos0: { ...this.sq.pos }, c0: { ...this.cp.center },
       }
       return
     }

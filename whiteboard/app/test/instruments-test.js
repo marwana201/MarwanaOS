@@ -292,6 +292,39 @@ async function testHistoryEtc() {
   inst.deactivate()
 }
 
+// ---------- F: interieur-selectie, reset-hoek, Delete ----------
+async function testInteriorEtc() {
+  // F1: opnieuw activeren zet de rotatie terug op 0 (platte kant onder)
+  inst.activate('setsquare'); await sleep(10)
+  inst.sq.angle = 33
+  inst.activate('compass'); await sleep(5)
+  inst.activate('setsquare'); await sleep(10)
+  report('F1 activate → hoek 0', inst.sq.angle === 0, `angle=${inst.sq.angle}`)
+
+  // F2: klik in het midden "selecteert" = verplaatst, zonder shape
+  const pos0 = { ...inst.sq.pos }
+  const mid = inst._sqLocal(inst.sq.size / 3, -inst.sq.size / 3)
+  const n0 = shapes().length
+  idown(mid.x, mid.y); await sleep(5)
+  imove(mid.x + 50, mid.y + 40); await sleep(5)
+  iup(mid.x + 50, mid.y + 40); await sleep(10)
+  report('F2 midden-klik verplaatst',
+    near(inst.sq.pos.x, pos0.x + 50, 1.5) && near(inst.sq.pos.y, pos0.y + 40, 1.5),
+    `pos ${Math.round(inst.sq.pos.x)},${Math.round(inst.sq.pos.y)}`)
+  report('F3 geen shape gecommit', shapes().length === n0)
+
+  // F4: Delete verbergt het instrument
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }))
+  await sleep(10)
+  report('F4 Delete verbergt', inst.kind === null)
+
+  // F5: Backspace idem
+  inst.activate('setsquare'); await sleep(10)
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true }))
+  await sleep(10)
+  report('F5 Backspace verbergt', inst.kind === null)
+}
+
 // ---------- run ----------
 async function main() {
   app = await waitApp()
@@ -304,6 +337,7 @@ async function main() {
   await testSetSquare()
   await testCompass()
   await testHistoryEtc()
+  await testInteriorEtc()
   inst.deactivate()
   summary.textContent = `RESULT ${passed} passed, ${failed} failed`
   console.log(`SUMMARY ${passed}/${passed + failed}`)

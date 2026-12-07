@@ -1325,6 +1325,11 @@ class App {
       }
       return
     }
+    // G0-E2: Delete/Backspace verwijdert het actieve meetinstrument
+    // (de ✕-greep bestaat ook, maar Delete is de natuurlijke reflex)
+    if ((e.key === 'Delete' || e.key === 'Backspace') && this.instruments?.active) {
+      return handled(() => { this.instruments.deactivate(); this._updateModeChip() })
+    }
     if (e.key === 'PageDown') return handled(() => this.stepPage(+1))
     if (e.key === 'PageUp') return handled(() => this.stepPage(-1))
     if (e.altKey && e.key === 'ArrowDown') return handled(() => this.moveActive(this.active, +1))
@@ -2658,7 +2663,7 @@ class App {
     } else if (this.instruments?.active) {
       // G0-E2: actief meetinstrument — statusregel in de chip
       text = this.instruments.kind === 'setsquare'
-        ? `Geodriehoek · ${Math.round(this.instruments.sq.angle)}° · Sleep randen tekent · Esc verbergt`
+        ? `Geodriehoek · ${Math.round(this.instruments.sq.angle)}° · Sleep binnen/verplaats · Del verwijdert`
         : `Passer · r ${Math.round(this.instruments.cp.radius)} px · Sleep op boog tekent · Esc verbergt`
     } else if (mo.mode === 'select') {
       text = mo.selection.size
