@@ -116,10 +116,16 @@ export function drawMathBackground(ctx, cam, W, H, dpr, bg) {
   } else if (info.kind === 'axes' || info.kind === 'axes-num' || info.kind === 'numline') {
     const numbered = info.kind === 'axes-num'
     const numline = info.kind === 'numline'
-    const unit = 1 // pagina-eenheid = 1
-    const tickStep = numline ? unit : unit
-    const x0 = Math.floor(pMinX / tickStep), x1 = Math.ceil(pMaxX / tickStep)
-    const y0 = Math.floor(pMinY / tickStep), y1 = Math.ceil(pMaxY / tickStep)
+    // adaptieve labelafstand: 1-2-5-reeks zodat labels nooit overlappen
+    // en bij normale zoom (~2 dev-px per unit) zichtbaar zijn
+    const lstep = (() => {
+      for (let e = 0; e < 10; e++)
+        for (const m of [1, 2, 5]) {
+          const s = m * 10 ** e
+          if (s * z >= 44) return s
+        }
+      return 5e9
+    })()
 
     // assen door de origin met pijltjes
     const drawAxis = (x1d, y1d, x2d, y2d) => {
@@ -136,51 +142,70 @@ export function drawMathBackground(ctx, cam, W, H, dpr, bg) {
       ctx.lineTo(x2d - hl * Math.cos(ang + 0.42), y2d - hl * Math.sin(ang + 0.42))
       ctx.stroke()
     }
+    const axY = devY(0), axX = devX(0)
     if (!numline) {
       // x-as en y-as (alleen de zichtbare segmenten)
-      const axY = devY(0), axX = devX(0)
       if (pMinY <= 0 && pMaxY >= 0) drawAxis(0, axY, W, axY)
       if (pMinX <= 0 && pMaxX >= 0) drawAxis(axX, H, axX, 0)
-      // genummerde assen: labels bij elke eenheid als het scherm het toelaat
-      if (numbered && unit * z >= 16) {
-        ctx.fillStyle = axisInk
-        ctx.font = `${11 * dpr}px ${FONTS.sans}`
-        ctx.textAlign = 'center'
-        ctx.textBaseline = 'middle'
-        for (let n = x0; n <= x1; n++) {
-          if (n === 0) continue
-          const x = devX(n * unit)
-          if (x < 8 || x > W - 8) continue
-          ctx.fillText(String(n), x, axY + 14 * dpr)
-        }
-        for (let m = y0; m <= y1; m++) {
-          if (m === 0) continue
-          const y = devY(m * unit)
-          if (y < 8 || y > H - 8) continue
-          ctx.fillText(String(m), axX - 12 * dpr, y)
-        }
-        ctx.fillText('0', axX + 10 * dpr, axY + 12 * dpr)
-      }
-    } else {
-      // getallenlijn: x-as door y=0 met ticks + labels
-      const ay = devY(0)
-      if (ay >= -4 * dpr && ay <= H + 4 * dpr) {
-        drawAxis(0, ay, W, ay)
-      }
-      if (unit * z >= 14) {
+      // genummerde assen: ticks + labels elke lstep eenheden
+      if (numbered) {
         ctx.strokeStyle = axisInk
         ctx.fillStyle = axisInk
         ctx.font = `${11 * dpr}px ${FONTS.sans}`
         ctx.textAlign = 'center'
         ctx.textBaseline = 'middle'
-        for (let n = x0; n <= x1; n++) {
-          const x = devX(n * unit)
-          if (x < 0 || x > W) continue
-          ctx.beginPath()
-          ctx.moveTo(x, ay - 5 * dpr); ctx.lineTo(x, ay + 5 * dpr)
-          ctx.stroke()
-          if (n !== 0 && x > 10 && x < W - 10) ctx.fillText(String(n), x, ay + 16 * dpr)
+        ctx.lineWidth = 1 * dpr
+        const showX = pMinY <= 0 && pMaxY >= 0 // x-as in beeld
+        const showY = pMinX <= 0 && pMaxX >= 0 // y-as in beeld
+        const n0 = Math.floor(pMinX / lstep), n1 = Math.ceil(pMaxX / lstep)
+        const m0 = Math.floor(pMinY / lstep), m1 = Math.ceil(pMaxY / lstep)
+        if (showX) {
+          for (let n = n0; n <= n1; n++) {
+            const v = n * lstep
+            if (v === 0) continue
+            const x = devX(v)
+            if (x < 8 || x > W - 8) continue
+            ctx.beginPath()
+            ctx.moveTo(x, axY - 4 * dpr); ctx.lineTo(x, axY + 4 * dpr)
+            ctx.stroke()
+            ctx.fillText(String(v), x, axY + 15 * dpr)
+          }
         }
+        if (showX && showY) ctx.fillText('0', axX + 10 * dpr, axY + 14 * dpr)
+        if (showY) {
+          ctx.textAlign = 'right'
+          for (let m = m0; m <= m1; m++) {
+            const v = m * lstep
+            if (v === 0) continue
+            const y = devY(v)
+            if (y < 8 || y > H - 8 || axX - 9 * dpr < 4) continue
+            ctx.beginPath()
+            ctx.moveTo(axX - 4 * dpr, y); ctx.lineTo(axX + 4 * dpr, y)
+            ctx.stroke()
+            ctx.fillText(String(v), axX - 9 * dpr, y)
+          }
+          ctx.textAlign = 'center'
+        }
+      }
+    } else {
+      // getallenlijn: x-as door y=0 met ticks + labels elke lstep
+      if (axY >= -4 * dpr && axY <= H + 4 * dpr) {
+        drawAxis(0, axY, W, axY)
+      }
+      ctx.strokeStyle = axisInk
+      ctx.fillStyle = axisInk
+      ctx.font = `${11 * dpr}px ${FONTS.sans}`
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      const n0 = Math.floor(pMinX / lstep), n1 = Math.ceil(pMaxX / lstep)
+      for (let n = n0; n <= n1; n++) {
+        const v = n * lstep
+        const x = devX(v)
+        if (x < 0 || x > W) continue
+        ctx.beginPath()
+        ctx.moveTo(x, axY - 5 * dpr); ctx.lineTo(x, axY + 5 * dpr)
+        ctx.stroke()
+        if (v !== 0 && x > 10 && x < W - 10) ctx.fillText(String(v), x, axY + 16 * dpr)
       }
     }
   } else if (info.kind === 'iso') {
