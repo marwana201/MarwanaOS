@@ -633,21 +633,87 @@ export class InstrumentLayer {
     this._drawGrips(ctx, 'Geodriehoek')
   }
 
+  /** Getaperde poot van p1 naar p2 (gevulde vierhoek). */
+  _leg(ctx, p1, p2, w1, w2, color) {
+    const dx = p2.x - p1.x, dy = p2.y - p1.y
+    const L = Math.hypot(dx, dy) || 1
+    const nx = -dy / L, ny = dx / L
+    ctx.beginPath()
+    ctx.moveTo(p1.x + nx * w1 / 2, p1.y + ny * w1 / 2)
+    ctx.lineTo(p2.x + nx * w2 / 2, p2.y + ny * w2 / 2)
+    ctx.lineTo(p2.x - nx * w2 / 2, p2.y - ny * w2 / 2)
+    ctx.lineTo(p1.x - nx * w1 / 2, p1.y - ny * w1 / 2)
+    ctx.closePath()
+    ctx.fillStyle = color
+    ctx.fill()
+  }
+
   _drawCompass(ctx) {
     const { center, radius, needle } = this.cp
-    const tip = { x: center.x + radius * Math.cos(needle), y: center.y + radius * Math.sin(needle) }
-    const back = { x: center.x - radius * 0.55 * Math.cos(needle), y: center.y - radius * 0.55 * Math.sin(needle) }
+    const dir = { x: Math.cos(needle), y: Math.sin(needle) }
+    const tip = { x: center.x + radius * dir.x, y: center.y + radius * dir.y }
+    // echte passer-geometrie: scharnier (pivot) zit BOVEN het
+    // naaldpunt; het naaldpunt is het middelpunt van de cirkel,
+    // het potlood isnt aan de andere poot op straalafstand
+    const legH = Math.max(34, radius * 0.42)
+    const pivot = { x: center.x, y: center.y - legH }
+    const handleH = Math.max(26, legH * 0.55)
+
     // routecirkel (gestippeld)
     ctx.beginPath(); ctx.arc(center.x, center.y, radius, 0, Math.PI * 2)
     ctx.strokeStyle = INK; ctx.globalAlpha = 0.4; ctx.lineWidth = 1; ctx.setLineDash([5, 5]); ctx.stroke()
     ctx.setLineDash([]); ctx.globalAlpha = 1
-    // poten
-    ctx.strokeStyle = INK; ctx.lineWidth = 3; ctx.lineCap = 'round'
-    ctx.beginPath(); ctx.moveTo(center.x, center.y); ctx.lineTo(tip.x, tip.y); ctx.stroke()
-    ctx.beginPath(); ctx.moveTo(center.x, center.y); ctx.lineTo(back.x, back.y); ctx.stroke()
-    ctx.fillStyle = INK
-    ctx.beginPath(); ctx.arc(center.x, center.y, 4, 0, Math.PI * 2); ctx.fill()
-    ctx.beginPath(); ctx.arc(tip.x, tip.y, 3.5, 0, Math.PI * 2); ctx.fill()
+
+    const METAL = '#8d99a8', METAL_D = '#5d6b7a', WOOD = '#e3c493', LEAD = '#3a3f45'
+
+    // poten: pivot → naaldpunt (kort) en pivot → potloodpunt
+    this._leg(ctx, pivot, center, 10, 4.5, METAL)
+    this._leg(ctx, pivot, tip, 10, 4.5, METAL_D)
+    // scharnier
+    ctx.beginPath(); ctx.arc(pivot.x, pivot.y, 6.5, 0, Math.PI * 2)
+    ctx.fillStyle = METAL_D; ctx.fill()
+    ctx.beginPath(); ctx.arc(pivot.x, pivot.y, 2.6, 0, Math.PI * 2)
+    ctx.fillStyle = '#2e3540'; ctx.fill()
+
+    // handgreep boven het scharnier (afgeronde steel met knop)
+    const hg = { x: pivot.x, y: pivot.y - handleH }
+    ctx.beginPath()
+    ctx.roundRect ? ctx.roundRect(pivot.x - 7, hg.y, 14, handleH + 4, 7) : ctx.rect(pivot.x - 7, hg.y, 14, handleH + 4)
+    ctx.fillStyle = METAL; ctx.fill()
+    ctx.beginPath(); ctx.arc(pivot.x, hg.y - 2, 8, 0, Math.PI * 2)
+    ctx.fillStyle = METAL_D; ctx.fill()
+
+    // naaldpunt op het cirkelmiddelpunt
+    const na = Math.atan2(center.y - pivot.y, center.x - pivot.x)
+    const nl = 15
+    ctx.beginPath()
+    ctx.moveTo(center.x + Math.cos(na - 0.5) * nl, center.y + Math.sin(na - 0.5) * nl)
+    ctx.lineTo(center.x, center.y)
+    ctx.lineTo(center.x + Math.cos(na + 0.5) * nl, center.y + Math.sin(na + 0.5) * nl)
+    ctx.closePath()
+    ctx.fillStyle = LEAD; ctx.fill()
+
+    // potlood aan de poot-tip: hout + punt, exactly op `tip`
+    const pa = Math.atan2(tip.y - pivot.y, tip.x - pivot.x)
+    const plen = 34, pw = 6.5
+    const bx = tip.x - Math.cos(pa) * plen, by = tip.y - Math.sin(pa) * plen
+    // hout-schacht
+    ctx.save()
+    ctx.translate(bx, by); ctx.rotate(pa)
+    ctx.fillStyle = WOOD
+    ctx.fillRect(0, -pw / 2, plen - 9, pw)
+    // punt (hout → lood)
+    ctx.beginPath()
+    ctx.moveTo(plen - 9, -pw / 2); ctx.lineTo(plen, 0); ctx.lineTo(plen - 9, pw / 2)
+    ctx.closePath(); ctx.fillStyle = '#caa06c'; ctx.fill()
+    ctx.beginPath()
+    ctx.moveTo(plen - 4, -1.6); ctx.lineTo(plen, 0); ctx.lineTo(plen - 4, 1.6)
+    ctx.closePath(); ctx.fillStyle = LEAD; ctx.fill()
+    ctx.restore()
+    // potlood-punt markeert het exacte tekenpunt
+    ctx.beginPath(); ctx.arc(tip.x, tip.y, 2.4, 0, Math.PI * 2)
+    ctx.fillStyle = LEAD; ctx.fill()
+
     // sweep-preview
     const d = this._drag
     if (d && d.mode === 'sweep') {
@@ -660,7 +726,7 @@ export class InstrumentLayer {
     }
     // radius-label
     ctx.font = '11px system-ui, sans-serif'; ctx.fillStyle = INK; ctx.textAlign = 'center'
-    const mid = { x: center.x + radius * 0.55 * Math.cos(needle), y: center.y + radius * 0.55 * Math.sin(needle) }
+    const mid = { x: center.x + radius * 0.55 * dir.x, y: center.y + radius * 0.55 * dir.y }
     ctx.fillText(`r = ${Math.round(radius)} px`, mid.x, mid.y - 8)
     this._drawGrips(ctx, 'Passer')
   }
