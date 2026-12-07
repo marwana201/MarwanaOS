@@ -203,19 +203,6 @@ export const geoPolygon = (geo, w, h) => {
     }
     case 'cloud':
       return cloudPolygon(w, h)
-    // block arrows: concave polygons, shaft + head; doubles are hexagons
-    case 'rarrow':
-      return [0, h * 0.3, w * 0.7, h * 0.3, w * 0.7, 0, w, h / 2, w * 0.7, h, w * 0.7, h * 0.7, 0, h * 0.7]
-    case 'larrow':
-      return [w, h * 0.3, w * 0.3, h * 0.3, w * 0.3, 0, 0, h / 2, w * 0.3, h, w * 0.3, h * 0.7, w, h * 0.7]
-    case 'uarrow':
-      return [w * 0.4, h, w * 0.4, h * 0.45, w * 0.2, h * 0.45, w / 2, 0, w * 0.8, h * 0.45, w * 0.6, h * 0.45, w * 0.6, h]
-    case 'darrow':
-      return [w * 0.4, 0, w * 0.4, h * 0.55, w * 0.2, h * 0.55, w / 2, h, w * 0.8, h * 0.55, w * 0.6, h * 0.55, w * 0.6, 0]
-    case 'xarrow':
-      return [0, h / 2, w * 0.18, h * 0.2, w * 0.82, h * 0.2, w, h / 2, w * 0.82, h * 0.8, w * 0.18, h * 0.8]
-    case 'yarrow':
-      return [w / 2, 0, w * 0.8, h * 0.18, w * 0.8, h * 0.82, w / 2, h, w * 0.2, h * 0.82, w * 0.2, h * 0.18]
     case 'rectangle':
     default:
       return [0, 0, w, 0, w, h, 0, h]

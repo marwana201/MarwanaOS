@@ -38,13 +38,6 @@ const ICONS = {
   hexagon: SVG('<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>'),
   star: SVG('<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>'),
   cloud: SVG(`<path d="M7 17h10a4 4 0 0 0 .5-8A5.5 5.5 0 0 0 7 10a3.5 3.5 0 0 0 0 7z"/>`),
-  // block pijl-vormen (→ ← ↑ ↓ ↔ ↕)
-  rarrow: SVG('<path d="M3 10h8V6l7 6-7 6v-4H3z"/>'),
-  larrow: SVG('<path d="M21 10h-8V6l-7 6 7 6v-4h8z"/>'),
-  uarrow: SVG('<path d="M12 4l6 7h-3v9H9v-9H6z"/>'),
-  darrow: SVG('<path d="M12 20l-6-7h3V4h6v9h3z"/>'),
-  xarrow: SVG('<path d="M8 4H4v16h4"/><path d="M16 4h4v16h-4"/><path d="M8 12h8"/>'),
-  yarrow: SVG('<path d="M12 3v6"/><path d="m8 7 4-4 4 4"/><path d="M12 21v-6"/><path d="m8 17 4 4 4-4"/>'),
   // menu glyphs
   download: SVG('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>'),
   transparent: SVG('<rect width="18" height="18" x="3" y="3" rx="2"/><rect x="4" y="4" width="8" height="8" fill="currentColor" fill-opacity=".22" stroke="none"/><rect x="12" y="12" width="8" height="8" fill="currentColor" fill-opacity=".22" stroke="none"/>'),
