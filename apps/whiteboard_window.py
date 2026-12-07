@@ -106,6 +106,14 @@ class _Handler(SimpleHTTPRequestHandler):
     def log_message(self, *a, **k):  # stil
         pass
 
+    def end_headers(self):
+        # No-store: de WebView2/browser-cache mag JS-modules van vóór
+        # een fix blijven serveren. Een gemengde cache (nieuwe
+        # index.js + oude palette.js) gaf een module-SyntaxError en
+        # dus een volledig dode whiteboard-pagina.
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
     def do_GET(self):
         if self.path == "/__wb_pending":
             with _pending_lock:

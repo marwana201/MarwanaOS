@@ -261,6 +261,40 @@ def get_formula_result(port: int, request_id: str,
     return None
 
 
+def _wb_host_alive(port: int, timeout: float = 1.5) -> bool:
+    """True als ``port`` een MarwanaOS-whiteboard-host is
+    (``/__wb_pending`` antwoordt 200). Gebruikt om een host van een
+    andere MarwanaOS-instantie te herkennen én te hergebruiken —
+    twee hosts op dezelfde UDF zouden data over origins splitsen."""
+    try:
+        import json
+        import urllib.request
+        with urllib.request.urlopen(
+                f"http://127.0.0.1:{port}/__wb_pending",
+                timeout=timeout) as resp:
+            if resp.status != 200:
+                return False
+            # Verifieer de wb-contract: /__wb_pending levert een JSON-
+            # lijst op. Een willekeurige HTTP-200 is géén wb-host.
+            return isinstance(json.loads(resp.read().decode("utf-8")),
+                              list)
+    except Exception:
+        return False
+
+
+def _port_occupied(port: int, timeout: float = 1.0) -> bool:
+    """TCP-connect slaagt maar is géén whiteboard-host → de poort is
+    door een Fremd proces bezet; de host mag daar niet op port-0
+    uitwijken (B-3: origin-stabiliteit)."""
+    import socket
+    try:
+        with socket.create_connection(("127.0.0.1", port),
+                                      timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
 def _ensure_host() -> int | None:
     """Zorg dat het pywebview-host-proces draait; retourneert de poort."""
     global _proc, _port
@@ -269,6 +303,22 @@ def _ensure_host() -> int | None:
             return _port
         _proc = None
         _port = None
+        # B-3/Optie-A: de 생산ie-host bindt UITSLUITEND de voorkeurspoort.
+        # Bezet door een eigen host (andere instantie) → hergebruiken.
+        # Bezet door een Fremd proces → geen spawn; de caller valt terug
+        # op het browser-pad (zichtbaar, geen stille lege origin).
+        if _wb_host_alive(WB_PREFERRED_PORT):
+            _warn("whiteboard: bestaande host op "
+                  f"{WB_PREFERRED_PORT} hergebruikt "
+                  "(andere MarwanaOS-instantie)")
+            _port = WB_PREFERRED_PORT
+            return _port
+        if _port_occupied(WB_PREFERRED_PORT):
+            _warn("whiteboard: voorkeurspoort "
+                  f"{WB_PREFERRED_PORT} is bezet door een ander proces; "
+                  "pywebview-host niet gestart (geen port-0-fallback — "
+                  "dat zou een lege opslagorigin geven)")
+            return None
         try:
             proc = subprocess.Popen(
                 _host_cmd(),
@@ -311,6 +361,12 @@ _fallback_pending_lock = threading.Lock()
 # voor het browser-fallbackpad.
 _fallback_lesson_results: dict = {}
 _fallback_lesson_results_lock = threading.Lock()
+# WP-Connected-4: document-open envelopes + results (zelfde contract
+# als de pywebview-host in apps/whiteboard_window.py).
+_fallback_doc_rids: dict = {}
+_fallback_doc_rids_lock = threading.Lock()
+_fallback_doc_results: dict = {}
+_fallback_doc_results_lock = threading.Lock()
 _fallback_state: dict = {}
 _fallback_state_lock = threading.Lock()
 _fallback_rids: dict = {}
@@ -341,6 +397,12 @@ class _FallbackHandler(SimpleHTTPRequestHandler):
     def log_message(self, *a, **k):
         pass
 
+    def end_headers(self):
+        # No-store: zie _Handler in apps/whiteboard_window.py —
+        # gemengde browser-cache doodde de whiteboard-pagina.
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
     def do_GET(self):
         if self.path == "/__wb_pending":
             with _fallback_pending_lock:
@@ -360,6 +422,23 @@ class _FallbackHandler(SimpleHTTPRequestHandler):
                     self.end_headers()
                     return
                 body = json.dumps(_fallback_state).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path.startswith("/__wb_doc_result"):
+            from urllib.parse import urlparse, parse_qs
+            qs = parse_qs(urlparse(self.path).query)
+            rid = (qs.get("request_id") or [""])[0]
+            with _fallback_doc_results_lock:
+                res = _fallback_doc_results.get(rid)
+            if res is None:
+                self.send_response(404)
+                self.end_headers()
+                return
+            body = json.dumps(res).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -445,6 +524,62 @@ class _FallbackHandler(SimpleHTTPRequestHandler):
                                               "request_id": rid,
                                               "payload": payload})
             self.send_response(202)
+            self.end_headers()
+            return
+        if self.path == "/__wb_open_doc":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                if n > 8 * 1024 * 1024:
+                    _drain_oversize_body(self, n)
+                    self.send_response(413)
+                    self.end_headers()
+                    return
+                data = json.loads(self.rfile.read(n) or b"{}")
+            except Exception:
+                data = None
+            rid = data.get("request_id") if isinstance(data, dict) else None
+            doc = data.get("doc") if isinstance(data, dict) else None
+            if not isinstance(rid, str) or not rid or len(rid) > 80                     or not isinstance(doc, dict):
+                self.send_response(400)
+                self.end_headers()
+                return
+            with _fallback_doc_rids_lock:
+                dup = rid in _fallback_doc_rids
+                if not dup:
+                    _fallback_doc_rids[rid] = True
+                    while len(_fallback_doc_rids) > 100:
+                        _fallback_doc_rids.pop(
+                            next(iter(_fallback_doc_rids)))
+            if not dup:
+                with _fallback_pending_lock:
+                    _fallback_pending.append({"__wb_doc__": True,
+                                              "request_id": rid,
+                                              "doc": doc})
+            self.send_response(202)
+            self.end_headers()
+            return
+        if self.path == "/__wb_doc_result":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                if n > 64 * 1024:
+                    _drain_oversize_body(self, n)
+                    self.send_response(413)
+                    self.end_headers()
+                    return
+                data = json.loads(self.rfile.read(n) or b"{}")
+            except Exception:
+                data = None
+            rid = data.get("request_id") if isinstance(data, dict) else None
+            if not isinstance(rid, str) or not rid or len(rid) > 80:
+                self.send_response(400)
+                self.end_headers()
+                return
+            with _fallback_doc_results_lock:
+                _fallback_doc_results[rid] = data
+                while len(_fallback_doc_results) > 50:
+                    _fallback_doc_results.pop(
+                        next(iter(_fallback_doc_results)))
+            self.send_response(204)
             self.end_headers()
             return
         if self.path == "/__wb_lesson_result":
@@ -600,6 +735,87 @@ def shutdown_whiteboard(timeout: float = 3.0) -> None:
             proc.kill()
         except Exception:
             pass
+
+
+def validate_wb_document(doc) -> str | None:
+    """Return an error string or None. Mirrors share_service's
+    whiteboard shape checks (format/pages/version) for the IPC path —
+    the webapp re-validates before touching the document store."""
+    if not isinstance(doc, dict):
+        return "Document is geen object."
+    if doc.get("format") != "MarwanaOS Whiteboard":
+        return "Onbekend documentformaat."
+    if not isinstance(doc.get("pages"), list):
+        return "Document mist pagina's."
+    version = doc.get("version")
+    if not isinstance(version, int) or version < 1:
+        return "Document mist versie."
+    return None
+
+
+def open_shared_document(app=None, doc: dict | None = None,
+                         timeout: float = 8.0) -> dict:
+    """Open a complete Whiteboard document in the running (or new)
+    Whiteboard instance via the /__wb_open_doc IPC contract.
+
+    Returns ``{"ok": True, "document_id": ...}`` or
+    ``{"ok": False, "error": code, "detail": ...}``. The Share
+    authorization check MUST already have happened in the caller —
+    this function only moves an already-authorized document.
+    """
+    if doc is None:
+        return {"ok": False, "error": "invalid_document",
+                "detail": "Geen document."}
+    err = validate_wb_document(doc)
+    if err:
+        return {"ok": False, "error": "invalid_document", "detail": err}
+    port = _ensure_host()
+    mode = "pywebview"
+    if port is None:
+        port = _ensure_fallback()
+        mode = "browser"
+    if port is None:
+        return {"ok": False, "error": "no_host",
+                "detail": "Whiteboard-host niet beschikbaar."}
+    # toon het venster zodat de doc zichtbaar opent
+    try:
+        _post(port, "/__wb_show")
+    except Exception:
+        pass
+    import uuid as _uuid
+    import urllib.parse as _up
+    rid = "doc-" + _uuid.uuid4().hex[:16]
+    try:
+        data = json.dumps({"request_id": rid, "doc": doc},
+                          ensure_ascii=False).encode()
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/__wb_open_doc", data=data,
+            headers={"Content-Type": "application/json"}, method="POST")
+        urllib.request.urlopen(req, timeout=10).read()
+    except Exception as e:
+        return {"ok": False, "error": "queue_failed",
+                "detail": str(e)[:160]}
+    # poll for the webapp result (bounded; stale requests die with rid)
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            url = (f"http://127.0.0.1:{port}/__wb_doc_result"
+                   f"?request_id={_up.quote(rid)}")
+            with urllib.request.urlopen(url, timeout=3) as r:
+                res = json.loads(r.read().decode("utf-8"))
+            if isinstance(res, dict):
+                res.setdefault("mode", mode)
+                return res
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                time.sleep(0.25)
+                continue
+            return {"ok": False, "error": "result_http",
+                    "detail": f"HTTP {e.code}"}
+        except Exception:
+            time.sleep(0.25)
+    return {"ok": False, "error": "timeout",
+            "detail": "Whiteboard heeft niet gereageerd."}
 
 
 def open_whiteboard(app=None, path: str | None = None,
