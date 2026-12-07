@@ -44,8 +44,45 @@ class ChatService:
         self._lock = threading.RLock()
         self._stream_thread: threading.Thread | None = None
         self._stop = threading.Event()
-        self.on_event: Callable[[dict[str, Any]], None] | None = None
-        self.on_status: Callable[[str], None] | None = None
+        self._stream_gen = 0
+        # token -> (on_event, on_status); multiple consumers (Chat
+        # windows) each get every event — no last-writer-wins.
+        self._listeners: dict[str, tuple] = {}
+
+    # ---------------------------------------------------------- realtime
+    def subscribe(self, on_event: Callable[[dict[str, Any]], None]
+                  | None = None,
+                  on_status: Callable[[str], None] | None = None
+                  ) -> str:
+        """Register a realtime consumer; starts the shared stream.
+
+        Returns an opaque token for ``unsubscribe``. Safe to call from
+        any thread; dispatch always happens on the stream thread and the
+        consumer marshals onto the Tk thread itself.
+        """
+        token = uuid.uuid4().hex
+        with self._lock:
+            self._listeners[token] = (on_event, on_status)
+        self.start_stream()
+        return token
+
+    def unsubscribe(self, token: str | None) -> None:
+        """Remove a consumer; stops the stream when none remain.
+
+        The empty-check and stop happen under ``_lock`` so a concurrent
+        ``subscribe`` can never be orphaned by a stale stop.
+        """
+        if not token:
+            return
+        with self._lock:
+            self._listeners.pop(token, None)
+            if not self._listeners:
+                self._stream_gen += 1
+                self._stop.set()
+
+    def listener_count(self) -> int:
+        with self._lock:
+            return len(self._listeners)
 
     # ---------------------------------------------------------- plumbing
     def _session(self):
@@ -193,11 +230,19 @@ class ChatService:
     def send(self, conv_id: str, content: str,
              reply_to_id: str | None = None,
              ai_response: bool = False,
-             ai_model: str | None = None) -> ChatResult:
+             ai_model: str | None = None,
+             share_ref: dict | None = None,
+             client_key: str | None = None) -> ChatResult:
+        # client_key = idempotency-sleutel van de logische verzendactie.
+        # De caller (UI) hergebruikt 'm bij retries van dezelfde
+        # actie; de backend dedupliceert op
+        # (conversation_id, sender_user_id, client_key) — zonder
+        # hergebruik zou een post-timeout resend dupliceren (C2-2).
         return self._call(self._client.chat_send, conv_id, content,
-                          client_key=uuid.uuid4().hex,
+                          client_key=client_key or uuid.uuid4().hex,
                           reply_to_id=reply_to_id,
-                          ai_response=ai_response, ai_model=ai_model)
+                          ai_response=ai_response, ai_model=ai_model,
+                          share_ref=share_ref)
 
     def edit(self, conv_id: str, message_id: str,
              content: str) -> ChatResult:
@@ -236,52 +281,75 @@ class ChatService:
 
     # ------------------------------------------------------- realtime SSE
     def start_stream(self) -> None:
-        """Start the SSE listener thread (idempotent)."""
+        """Start the SSE listener thread (idempotent).
+
+        A stale thread that is still draining its exit path does not
+        block a new stream: ``_stream_gen`` invalidates its dispatch.
+        """
         with self._lock:
-            if self._stream_thread and self._stream_thread.is_alive():
+            t = self._stream_thread
+            if t is not None and t.is_alive() and not self._stop.is_set():
                 return
+            self._stream_gen += 1
+            gen = self._stream_gen
             self._stop.clear()
             self._stream_thread = threading.Thread(
-                target=self._stream_loop, daemon=True,
+                target=self._stream_loop, args=(gen,), daemon=True,
                 name="chat-sse")
             self._stream_thread.start()
 
     def stop_stream(self) -> None:
-        self._stop.set()
+        """Stop the stream and invalidate any in-flight dispatch."""
+        with self._lock:
+            self._stream_gen += 1
+            self._stop.set()
 
-    def _set_status(self, s: str) -> None:
-        cb = self.on_status
-        if cb:
+    def _emit_event(self, evt: dict[str, Any], gen: int) -> None:
+        if gen != self._stream_gen:
+            return
+        with self._lock:
+            listeners = list(self._listeners.values())
+        for on_event, _on_status in listeners:
+            if on_event is None:
+                continue
             try:
-                cb(s)
+                on_event(evt)
             except Exception:
                 pass
 
-    def _stream_loop(self) -> None:
+    def _set_status(self, s: str, gen: int | None = None) -> None:
+        if gen is not None and gen != self._stream_gen:
+            return
+        with self._lock:
+            listeners = list(self._listeners.values())
+        for _on_event, on_status in listeners:
+            if on_status is None:
+                continue
+            try:
+                on_status(s)
+            except Exception:
+                pass
+
+    def _stream_loop(self, gen: int) -> None:
         backoff = 1.0
-        while not self._stop.is_set():
+        while not self._stop.is_set() and gen == self._stream_gen:
             token, err = self._token_or_refresh()
             if err or not token:
                 self._set_status("offline" if (err and err.offline)
-                                 else "signed_out")
+                                 else "signed_out", gen)
                 self._stop.wait(15)
                 continue
             try:
-                self._set_status("connecting")
+                self._set_status("connecting", gen)
                 for evt in self._client.http.stream_sse(
                         "/chat/events", token=token, timeout=45):
-                    if self._stop.is_set():
+                    if self._stop.is_set() or gen != self._stream_gen:
                         return
                     backoff = 1.0
-                    self._set_status("online")
-                    cb = self.on_event
-                    if cb:
-                        try:
-                            cb(evt)
-                        except Exception:
-                            pass
+                    self._set_status("online", gen)
+                    self._emit_event(evt, gen)
                 # Clean EOF — server closed; reconnect.
-                self._set_status("reconnecting")
+                self._set_status("reconnecting", gen)
             except AuthError:
                 # Access token rejected mid-stream — refresh once.
                 session = self._session()
@@ -289,14 +357,14 @@ class ChatService:
                     tokens = self._client.refresh(session.refresh_token)
                     self._auth._accept_tokens(tokens)
                 except Exception:
-                    self._set_status("signed_out")
+                    self._set_status("signed_out", gen)
                     self._stop.wait(15)
                     continue
             except (OfflineError, TimeoutError, OSError,
                     ConnectedError) as e:
                 self._set_status("offline" if isinstance(
-                    e, OfflineError) else "reconnecting")
-            if self._stop.is_set():
+                    e, OfflineError) else "reconnecting", gen)
+            if self._stop.is_set() or gen != self._stream_gen:
                 return
             self._stop.wait(backoff)
             backoff = min(backoff * 2, 30.0)

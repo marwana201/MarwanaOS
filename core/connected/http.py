@@ -58,8 +58,7 @@ class HttpClient:
         except urllib.error.HTTPError as err:
             self._raise_for_status(err)
         except (urllib.error.URLError, TimeoutError, OSError) as err:
-            raise OfflineError("offline",
-                               f"Backend unreachable: {err}") from err
+            raise OfflineError(*self._classify_net_error(err)) from err
         except json.JSONDecodeError as err:
             raise ConnectedError("bad_response",
                                  "Backend returned invalid JSON.") from err
@@ -124,8 +123,9 @@ class HttpClient:
         except urllib.error.HTTPError as err:
             self._raise_for_status(err)
         except (urllib.error.URLError, OSError) as err:
-            raise OfflineError("offline",
-                               f"Backend unreachable: {err}") from err
+            code, msg = self._classify_net_error(err)
+            raise OfflineError(code, f"Backend onbereikbaar: {msg}") \
+                from err
         try:
             while True:
                 line = resp.readline()
@@ -146,6 +146,29 @@ class HttpClient:
                 resp.close()
             except Exception:
                 pass
+
+    @staticmethod
+    def _classify_net_error(err: BaseException) -> tuple[str, str]:
+        """Map low-level network failures to stable diagnostic codes.
+
+        Codes: dns_failure | connection_refused | timeout |
+        tls_error | offline. Never includes tokens or URLs with
+        credentials.
+        """
+        reason = getattr(err, "reason", err)
+        text = f"{type(reason).__name__} {reason}".lower()
+        if isinstance(reason, TimeoutError) or "timed out" in text                 or "timeout" in text:
+            return "timeout", "De backend reageert niet (timeout)."
+        if "gaierror" in text or "name or service" in text                 or "temporary failure" in text:
+            return "dns_failure", ("De backend-hostnaam is niet "
+                                   "gekend (DNS).")
+        if "certificate" in text or "ssl" in type(reason).__name__.lower()                 or "cert" in text:
+            return "tls_error", ("Beveiligde verbinding met de backend "
+                                 "mislukt (TLS).")
+        if "refused" in text or "10061" in text                 or "errno 111" in text:
+            return "connection_refused", ("De backend draait niet op "
+                                          "het verwachte adres.")
+        return "offline", f"Backend onbereikbaar: {reason}"
 
     @staticmethod
     def _raise_for_status(err: urllib.error.HTTPError) -> None:

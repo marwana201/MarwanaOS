@@ -66,3 +66,6 @@ build_*_work/
 # Local test/scratch data
 .test_data/
 nul
+
+# Connected e2e harness output (screenshots/logs, regenerated)
+tools/connected_e2e/artifacts/

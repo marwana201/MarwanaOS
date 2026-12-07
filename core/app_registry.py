@@ -59,6 +59,7 @@ class AppRegistry:
             AppDefinition("Notifications", "◈", "Your online notification inbox", "System", A("ui.notifications_window", "open_notifications_window", "Notifications"), requires_authentication=True),
             AppDefinition("MarwanaOS Share", "⇄", "Share documents via accounts or secure links", "System", A("ui.share_window", "open_share_window", "MarwanaOS Share"), requires_authentication=True),
             AppDefinition("Invitations", "✉", "Invitation center — send and answer MarwanaOS invitations", "System", A("ui.invitations_window", "open_invitations_window", "Invitations"), requires_authentication=True),
+            AppDefinition("Connected", "⬡", "Unified teacher collaboration — conversations, teams and shared materials", "System", A("ui.connected_window", "open_connected_window", "Connected"), requires_authentication=True),
             AppDefinition("Chat", "◍", "MarwanaOS online messaging — direct and group conversations", "System", A("ui.chat_window", "open_chat_window", "Chat"), requires_authentication=True),
             AppDefinition("Workspaces", "⬡", "Shared workspaces — members, projects and resources", "System", A("ui.workspaces_window", "open_workspaces_window", "Workspaces"), requires_authentication=True),
             AppDefinition("File Manager", "▤", "Browse your files and folders", "Productivity", A("apps.file_manager", "open_files", "File Manager"), fullscreen_start=True),

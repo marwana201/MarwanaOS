@@ -94,7 +94,10 @@ class AccountClient:
     def update_profile(self, access_token: str, *,
                        username: str | None = None,
                        display_name: str | None = None,
-                       age: int | None = None) -> dict[str, Any]:
+                       age: int | None = None,
+                       organization: str | None = None,
+                       discoverable: bool | None = None
+                       ) -> dict[str, Any]:
         body: dict[str, Any] = {}
         if username is not None:
             body["username"] = username
@@ -102,8 +105,21 @@ class AccountClient:
             body["display_name"] = display_name
         if age is not None:
             body["age"] = age
+        if organization is not None:
+            body["organization"] = organization
+        if discoverable is not None:
+            body["discoverable"] = discoverable
         return self._expect_dict(
             self.http.post("/auth/profile", token=access_token, body=body))
+
+    def directory_colleagues(self, access_token: str,
+                             q: str | None = None) -> dict[str, Any]:
+        params: dict[str, Any] = {}
+        if q:
+            params["q"] = q
+        return self._expect_dict(self.http.get(
+            "/directory/colleagues", token=access_token,
+            params=params))
 
     def username_availability(self, username: str) -> dict[str, Any]:
         return self._expect_dict(self.http.get(
@@ -500,13 +516,15 @@ class AccountClient:
                   client_key: str | None = None,
                   reply_to_id: str | None = None,
                   ai_response: bool = False,
-                  ai_model: str | None = None) -> dict[str, Any]:
+                  ai_model: str | None = None,
+                  share_ref: dict | None = None) -> dict[str, Any]:
         return self._expect_dict(self.http.post(
             f"/chat/conversations/{conv_id}/messages",
             token=access_token,
             body={"content": content, "client_key": client_key,
                   "reply_to_id": reply_to_id,
-                  "ai_response": ai_response, "ai_model": ai_model}))
+                  "ai_response": ai_response, "ai_model": ai_model,
+                  "share_ref": share_ref}))
 
     def chat_edit(self, access_token: str, conv_id: str,
                   message_id: str, content: str) -> dict[str, Any]:

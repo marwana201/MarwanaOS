@@ -20,6 +20,7 @@ from core.connected.config import ConnectedConfig
 from core.connected.credentials import (
     DpapiFileStore, MemoryCredentialStore, create_credential_store,
 )
+from core.connected.chat import ChatService
 from core.connected.errors import (
     AuthError, ConnectedError, OfflineError, RateLimitedError,
     SessionExpiredError,
@@ -837,6 +838,138 @@ class TestGreeting(unittest.TestCase):
             self.assertEqual(greeting_text(9, "Marwana"),
                              "Good morning, Marwana")
             self.assertEqual(greeting_text(21), "Good evening")
+
+
+class _FakeStreamHttp:
+    """stream_sse stand-in: yields scripted events once, then fails.
+
+    ``gate`` (optional threading.Event) is awaited before the first
+    yield so tests can subscribe all listeners deterministically.
+    """
+
+    def __init__(self, events, gate=None):
+        self.events = list(events)
+        self.calls = 0
+        self.gate = gate
+
+    def stream_sse(self, path, token=None, timeout=None):
+        self.calls += 1
+        if self.calls > 1:
+            raise OfflineError("down")
+        if self.gate is not None:
+            self.gate.wait(5)
+        for evt in self.events:
+            yield evt
+
+
+class _FakeSession:
+    is_authenticated = True
+    access_token = "at"
+    refresh_token = "rt"
+    user = {}
+
+    def access_valid(self):
+        return True
+
+
+class TestChatRealtime(unittest.TestCase):
+    """S5: multi-consumer subscribe/unsubscribe + stream lifecycle."""
+
+    def _service(self, events, gate=None):
+        http = _FakeStreamHttp(events, gate=gate)
+        client = mock.Mock()
+        client.http.stream_sse = http.stream_sse
+        client.refresh = lambda rt: {}
+        sessions = mock.Mock()
+        sessions.get.return_value = _FakeSession()
+        svc = ChatService(client=client, auth=mock.Mock(),
+                          sessions=sessions)
+        return svc, http
+
+    @staticmethod
+    def _wait_for(pred, timeout=5.0):
+        import time
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if pred():
+                return True
+            time.sleep(0.02)
+        return False
+
+    def test_subscribe_dispatches_to_all_listeners(self):
+        gate = threading.Event()
+        svc, _http = self._service([{"type": "a"}, {"type": "b"}],
+                                   gate=gate)
+        got_a, got_b = [], []
+        svc.subscribe(lambda e: got_a.append(e))
+        svc.subscribe(lambda e: got_b.append(e))
+        gate.set()  # release the scripted event batch
+        self.assertTrue(self._wait_for(
+            lambda: len(got_a) == 2 and len(got_b) == 2))
+        self.assertEqual(svc.listener_count(), 2)
+        for tok in list(svc._listeners):
+            svc.unsubscribe(tok)
+        svc._stream_thread.join(timeout=5)
+        self.assertFalse(svc._stream_thread.is_alive())
+
+    def test_last_unsubscribe_stops_stream(self):
+        svc, _http = self._service([{"type": "x"}])
+        tok = svc.subscribe(lambda e: None)
+        self.assertTrue(svc._stream_thread.is_alive())
+        svc.unsubscribe(tok)
+        svc._stream_thread.join(timeout=5)
+        self.assertFalse(svc._stream_thread.is_alive())
+        self.assertEqual(svc.listener_count(), 0)
+
+    def test_one_unsubscribe_keeps_stream_for_other(self):
+        svc, _http = self._service([{"type": "x"}])
+        got_a, got_b = [], []
+        ta = svc.subscribe(lambda e: got_a.append(e))
+        tb = svc.subscribe(lambda e: got_b.append(e))
+        svc.unsubscribe(ta)
+        self.assertTrue(svc._stream_thread.is_alive())
+        self.assertEqual(svc.listener_count(), 1)
+        svc.unsubscribe(tb)
+        svc._stream_thread.join(timeout=5)
+        self.assertFalse(svc._stream_thread.is_alive())
+
+    def test_stale_generation_dispatch_dropped(self):
+        svc, _http = self._service([])
+        got, statuses = [], []
+        svc.subscribe(lambda e: got.append(e),
+                      on_status=lambda s: statuses.append(s))
+        gen = svc._stream_gen
+        svc._emit_event({"type": "stale"}, gen + 99)
+        svc._set_status("online", gen + 99)
+        svc._emit_event({"type": "fresh"}, gen)
+        svc._set_status("online", gen)
+        self.assertEqual(got, [{"type": "fresh"}])
+        self.assertIn("online", statuses)
+        svc.unsubscribe(next(iter(svc._listeners)))
+        svc._stream_thread.join(timeout=5)
+
+    def test_listener_exception_isolated(self):
+        svc, _http = self._service([{"type": "x"}])
+        got = []
+
+        def _bad(_e):
+            raise RuntimeError("listener boom")
+
+        svc.subscribe(_bad)
+        svc.subscribe(lambda e: got.append(e))
+        self.assertTrue(self._wait_for(lambda: len(got) == 1))
+        for tok in list(svc._listeners):
+            svc.unsubscribe(tok)
+        svc._stream_thread.join(timeout=5)
+
+    def test_unsubscribe_unknown_and_double_is_safe(self):
+        svc, _http = self._service([])
+        tok = svc.subscribe(lambda e: None)
+        svc.unsubscribe("no-such-token")
+        svc.unsubscribe(tok)
+        svc.unsubscribe(tok)  # idempotent
+        svc._stream_thread.join(timeout=5)
+        self.assertFalse(svc._stream_thread.is_alive())
 
 
 if __name__ == "__main__":

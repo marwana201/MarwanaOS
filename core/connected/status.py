@@ -73,7 +73,7 @@ class ConnectionStatus:
                 snap.detail = "Unexpected health response."
         except OfflineError as err:
             snap.state = ConnectionState.OFFLINE
-            snap.detail = err.message
+            snap.detail = f"{err.code}: {err.message}"
         except ConnectedError as err:
             snap.state = ConnectionState.BACKEND_ERROR
             snap.detail = err.message
