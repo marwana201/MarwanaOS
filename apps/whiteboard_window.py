@@ -65,6 +65,17 @@ _state_report_lock = threading.Lock()
 _lesson_rids: dict = {}
 _lesson_rids_lock = threading.Lock()
 
+# WP-Connected-4 — document-open delivery. /__wb_open_doc queues a
+# {"__wb_doc__": …} envelope on the SAME pending queue (ordering
+# preserved); the webapp drains it via openSharedDocument() and
+# reports back to /__wb_doc_result — analoog aan het lescontract.
+_doc_rids: dict = {}
+_doc_rids_lock = threading.Lock()
+_doc_results: dict = {}
+_doc_results_lock = threading.Lock()
+
+MAX_DOC_PAYLOAD = 8 * 1024 * 1024   # 8 MB — wb-documenten met pagina's
+
 # Math Studio Fase 2.2 — /app/formula.html post het
 # openFormulaEditor-resultaat met request_id hiernaartoe; Python
 # pollt GET /__wb_formula_result?request_id=… (request-specifiek,
@@ -114,6 +125,23 @@ class _Handler(SimpleHTTPRequestHandler):
                     self.end_headers()
                     return
                 body = json.dumps(_state_report).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path.startswith("/__wb_doc_result"):
+            from urllib.parse import urlparse, parse_qs
+            qs = parse_qs(urlparse(self.path).query)
+            rid = (qs.get("request_id") or [""])[0]
+            with _doc_results_lock:
+                res = _doc_results.get(rid)
+            if res is None:
+                self.send_response(404)
+                self.end_headers()
+                return
+            body = json.dumps(res).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -180,6 +208,27 @@ class _Handler(SimpleHTTPRequestHandler):
                 global _shown_once
                 try:
                     if _win_ready.wait(30):
+                        # Self-heal: de pagina is bij warmup éénmalig
+                        # geladen en wordt daarna nooit herladen. Was de
+                        # webapp op dat moment kapot (bv. syntaxfout
+                        # tijdens development) dan blijft het venster
+                        # eeuwig dood. Check of de app echt bootte;
+                        # zo niet → herlaad. evaluate_js faalt stil bij
+                        # navigatie/mid-load → dan niet herladen.
+                        try:
+                            healthy = _win.evaluate_js(
+                                "!!(window.__wb"
+                                " && document.querySelector('#board'))")
+                        except Exception:
+                            healthy = True
+                        # None = evaluatie niet mogelijk (mid-load e.d.)
+                        # → niet herladen; alleen een expliciete
+                        # 'app niet geboot' triggert de reload.
+                        if healthy is False or healthy == "false":
+                            try:
+                                _win.evaluate_js("location.reload()")
+                            except Exception:
+                                pass
                         _win.show()
                         if not _shown_once:
                             _win.maximize()
@@ -237,6 +286,63 @@ class _Handler(SimpleHTTPRequestHandler):
                                      "request_id": rid,
                                      "payload": payload})
             self.send_response(202)
+            self.end_headers()
+            return
+        if self.path == "/__wb_open_doc":
+            # WP-Connected-4: queue a full-document open request. The
+            # webapp validates the doc AGAIN before touching the store;
+            # we only enforce envelope shape + size + idempotency.
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                if n > MAX_DOC_PAYLOAD:
+                    _drain_oversize_body(self, n)
+                    self.send_response(413)
+                    self.end_headers()
+                    return
+                data = json.loads(self.rfile.read(n) or b"{}")
+            except Exception:
+                data = None
+            rid = data.get("request_id") if isinstance(data, dict) else None
+            doc = data.get("doc") if isinstance(data, dict) else None
+            if not isinstance(rid, str) or not rid or len(rid) > 80                     or not isinstance(doc, dict):
+                self.send_response(400)
+                self.end_headers()
+                return
+            with _doc_rids_lock:
+                dup = rid in _doc_rids
+                if not dup:
+                    _doc_rids[rid] = True
+                    while len(_doc_rids) > 100:
+                        _doc_rids.pop(next(iter(_doc_rids)))
+            if not dup:
+                with _pending_lock:
+                    _pending.append({"__wb_doc__": True,
+                                     "request_id": rid,
+                                     "doc": doc})
+            self.send_response(202)
+            self.end_headers()
+            return
+        if self.path == "/__wb_doc_result":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                if n > 64 * 1024:
+                    _drain_oversize_body(self, n)
+                    self.send_response(413)
+                    self.end_headers()
+                    return
+                data = json.loads(self.rfile.read(n) or b"{}")
+            except Exception:
+                data = None
+            rid = data.get("request_id") if isinstance(data, dict) else None
+            if not isinstance(rid, str) or not rid or len(rid) > 80:
+                self.send_response(400)
+                self.end_headers()
+                return
+            with _doc_results_lock:
+                _doc_results[rid] = data
+                while len(_doc_results) > 50:
+                    _doc_results.pop(next(iter(_doc_results)))
+            self.send_response(204)
             self.end_headers()
             return
         if self.path == "/__wb_lesson_result":
@@ -347,20 +453,25 @@ def main() -> None:
     if not port:
         # Voorkeurspoort: localStorage is origin-keyed op de poort —
         # een stabiele poort is vereist voor persist-over-herstart.
+        # B-3/Optie-A: GEEN port-0-fallback in productie. Een host op een
+        # willekeurige poort krijgt een andere origin → bestaande
+        # documenten onzichtbaar (data intact, onbereikbaar). De parent
+        # (apps.whiteboard._ensure_host) checkt de poort vooraf; dreigt
+        # er toch een conflict dan exit deze host met een foutcode en
+        # valt de parent terug op het zichtbare browser-pad.
         # Let op: apps.whiteboard is niet meebundeld in deze exe;
         # de constante wordt hier gedupliceerd (hou synchron met
         # apps/whiteboard.py:WB_PREFERRED_PORT).
-        candidates = [47832, 0]
-        server = None
-        for p in candidates:
-            try:
-                server = ThreadingHTTPServer(("127.0.0.1", p), _Handler)
-                break
-            except OSError:
-                continue
-        if server is None:
-            raise RuntimeError("geen whiteboard-poort beschikbaar")
+        port = 47832
+        try:
+            server = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
+        except OSError as exc:
+            print(f"WBERR foreseen-poort {port} bezet: {exc}",
+                  file=sys.stderr, flush=True)
+            sys.exit(2)
     else:
+        # Expliciete poort = test-/diagnosticpad (wb_host_smoke,
+        # wb_workload, wb_crash_recovery). Geen origin-eisen.
         server = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
     port = server.server_address[1]
     # parent leest deze regel uit stdout om de URL te leren
@@ -370,9 +481,16 @@ def main() -> None:
     # Verborgen venster aanmaken: WebView2 + pagina laden wordt dan bij
     # MarwanaOS-opstart (warmup) al gedaan; /__wb_show toont het instant.
     global _win
+    # MARWANAOS_WB_PAGE: test/diagnostic-pad om een andere app-pagina te
+    # laden (bv. /app/test/storage-bq2.html). Strikt gevalideerd —
+    # alleen /app/*.html, geen padtraversal; default blijft index.html.
+    page = os.environ.get("MARWANAOS_WB_PAGE", "/app/index.html")
+    if not (page.startswith("/app/") and page.endswith(".html")
+            and ".." not in page):
+        page = "/app/index.html"
     _win = webview.create_window(
         "MarwanaOS Whiteboard",
-        f"http://127.0.0.1:{port}/app/index.html",
+        f"http://127.0.0.1:{port}{page}",
         width=1440, height=900,
         hidden=True,
         text_select=True,
