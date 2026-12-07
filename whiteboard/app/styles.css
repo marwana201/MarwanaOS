@@ -1219,3 +1219,41 @@ body.lesson-mode #statusbar { display: none !important; }
   padding: 7px 16px; cursor: pointer;
 }
 .img-crop-bar button.primary { background: var(--accent-dim); border-color: var(--accent-dim); color: #fff; }
+
+/* ---------- inklapbare wiskunde-secties ---------- */
+.math-sec { border-top: 1px solid var(--border); }
+.math-sec-head {
+  cursor: pointer; user-select: none; list-style: none;
+  display: flex; align-items: center; gap: 6px;
+  padding: 7px 10px;
+}
+.math-sec-head::before { content: '▸'; font-size: 10px; transition: transform .12s; }
+.math-sec[open] > .math-sec-head::before { transform: rotate(90deg); }
+.math-sec-head::-webkit-details-marker { display: none; }
+.math-sec-body { padding: 0 6px 6px; display: flex; flex-direction: column; gap: 4px; }
+
+/* ---------- lesklok-chip op het bord ---------- */
+.lt-board-chip {
+  position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%);
+  z-index: 30; pointer-events: none;
+  padding: 8px 22px; border-radius: 12px;
+  background: rgba(12,14,20,0.82); color: #fff;
+  border: 1.5px solid rgba(255,255,255,0.25);
+  font: 700 30px/1.1 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  backdrop-filter: blur(6px);
+  text-shadow: 0 2px 8px rgba(0,0,0,0.5);
+}
+.lt-board-chip.lt-warn {
+  border-color: #ffb02e; color: #ffd27a;
+  animation: lt-chip-pulse 1s ease-in-out infinite;
+}
+.lt-board-chip.lt-end {
+  border-color: #ff5d5d; color: #ff8d8d;
+  animation: lt-chip-pulse 0.5s ease-in-out infinite;
+}
+@keyframes lt-chip-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(255,176,46,0.0); }
+  50% { box-shadow: 0 0 18px 3px rgba(255,176,46,0.45); }
+}
+.lt-on { border-color: var(--accent) !important; color: var(--accent) !important; }

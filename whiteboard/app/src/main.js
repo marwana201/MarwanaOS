@@ -21,8 +21,9 @@ import {
 } from './math/index.js'
 import { openFormulaEditor } from './math/formulaEditor.js'
 import {
-  ExportRenderer, contentBounds, viewportRegion, exportPixels, printPages,
+  ExportRenderer, contentBounds, viewportRegion, exportPixels,
 } from './export.js'
+import { buildPdf, pdfBlob, dataUrlBytes } from './pdfDocument.js'
 import { cloneDocumentForLesson } from './lesson.js'
 import { SnapBridge } from './snap-bridge.js'
 import { SelectionCoordinator } from './selection.js'
@@ -192,7 +193,7 @@ class App {
     })
     // Lesklok + rekenmachine (WP-tools): zwevende overlays, geen
     // documentdata. Lesmodus-veilig: pure presentatielaag.
-    this.lessonTimer = new LessonTimer({ root: document.body })
+    this.lessonTimer = new LessonTimer({ root: document.body, boardEl })
     this.calculator = new Calculator({ root: document.body })
     // Afbeeldingstools (WP-tools): bijsnijden/draaien/spiegelen/
     // vervangen van image-shapes; actiebalk volgt de selectie.
@@ -531,12 +532,14 @@ class App {
       sep()
       cap('Exporteren')
       item('PDF exporteren…', () => this._openExportDialog())
+      item('Schermafbeelding kopiëren…', () => this._copyRegionImage())
       item('Document exporteren (.mwbd)', () => this.exportDocument())
       sep()
     } else {
       sep()
       cap('Exporteren')
       item('PDF exporteren…', () => this._openExportDialog())
+      item('Schermafbeelding kopiëren…', () => this._copyRegionImage())
       sep()
     }
     // Les-gereedschap: ook in lesmodus beschikbaar (pure overlay,
@@ -1632,11 +1635,21 @@ class App {
     head.textContent = 'Wiskunde — alleen deze pagina'
     pop.appendChild(head)
 
-    const cap = (text) => {
-      const c = document.createElement('div')
-      c.className = 'ins-cat'
-      c.textContent = text
-      pop.appendChild(c)
+    // secties zijn inklapbaar (<details>) — de popover telde voorheen
+    // ~40 items in één lange lijst; nu open je alleen wat je nodig hebt
+    let secBody = pop
+    const cap = (text, open = false) => {
+      const det = document.createElement('details')
+      det.className = 'math-sec'
+      det.open = open
+      const sum = document.createElement('summary')
+      sum.className = 'ins-cat math-sec-head'
+      sum.textContent = text
+      const body = document.createElement('div')
+      body.className = 'math-sec-body'
+      det.append(sum, body)
+      pop.appendChild(det)
+      secBody = body
     }
     const item = (id, label, sub, opts) => {
       const def = OBJECT_TYPES[id]
@@ -1648,11 +1661,11 @@ class App {
       s.textContent = sub ?? (def && def.clicks > 0 ? `${def.clicks}× klikken` : 'invoeren')
       b.append(t, s)
       b.addEventListener('click', () => { this._closeMathPopover(); this._insertItem(id, opts) })
-      pop.appendChild(b)
+      secBody.appendChild(b)
     }
 
     // --- wiskundige objecten ---
-    cap('Wiskundige objecten')
+    cap('Wiskundige objecten', true)
     for (const id of ['point', 'segment', 'line', 'ray', 'vector', 'circle', 'triangle', 'polygon', 'angle'])
       item(id)
     cap('Coördinaten')
@@ -1660,8 +1673,8 @@ class App {
       item(id)
 
     // --- algebra & functies ---
-    cap('Algebra & functies')
-    item('formule', 'Formule invoegen')
+    cap('Algebra & functies', true)
+    item('formule', 'Formule invoegen', 'MathLive — typ bijv. x^2 of \frac{a}{b}')
     item('function', 'Functie / grafiek')
     item('expressie', 'Wiskundige tekst')
 
@@ -1701,18 +1714,18 @@ class App {
         this._closeMathPopover()
         this._toggleInstrument(kind)
       })
-      pop.appendChild(b)
+      secBody.appendChild(b)
     }
     instItem('setsquare', 'Geodriehoek', 'verplaatsen · draaien · langs zijden tekenen')
     instItem('compass', 'Passer', 'plaatsen · straal · cirkelbogen tekenen')
 
     // --- coördinaten & instellingen ---
-    cap('Coördinaten & instellingen')
-    this._mathToggleRow(pop, 'Coördinatenstelsel', 'enabled')
-    this._mathToggleRow(pop, 'Raster', 'showGrid')
-    this._mathToggleRow(pop, 'X-as', 'showAxesX')
-    this._mathToggleRow(pop, 'Y-as', 'showAxesY')
-    this._mathToggleRow(pop, 'Snapping', 'snap')
+    cap('Coördinaten & instellingen', true)
+    this._mathToggleRow(secBody, 'Coördinatenstelsel', 'enabled')
+    this._mathToggleRow(secBody, 'Raster', 'showGrid')
+    this._mathToggleRow(secBody, 'X-as', 'showAxesX')
+    this._mathToggleRow(secBody, 'Y-as', 'showAxesY')
+    this._mathToggleRow(secBody, 'Snapping', 'snap')
 
     // object-interactie: selecteren/verplaatsen + eigen undo/redo
     const selRow = document.createElement('label')
@@ -3267,6 +3280,45 @@ class App {
     window.addEventListener('keydown', onKey, true)
   }
 
+  // Sleep een gebied → PNG naar het klembord (voor Magister/Teams/plak).
+  // Valt de clipboard-API weg (bv. WebView-restricties), dan een PNG-download.
+  async _copyRegionImage() {
+    if (!this.qd?.editor || !this.active) return
+    this._exportRect = null
+    this._toast('Sleep een gebied op het canvas — laat los om te kopiëren, Esc annuleert')
+    this._startAreaPick(async () => {
+      const R = this._exportRect
+      this._exportRect = null
+      if (!R || R.w < 4 || R.h < 4) return
+      try {
+        if (!this._exporter) this._exporter = new ExportRenderer()
+        const page = this.active
+        await prefetchPdfImages([page])
+        const [pxW, pxH] = exportPixels(R, 'auto')
+        const canvas = await this._exporter.renderRegion(page, R, pxW, pxH, {
+          docTheme: this.doc.settings.theme,
+          docPattern: this.doc.settings.grid,
+        })
+        const blob = await new Promise((r) => canvas.toBlob(r, 'image/png'))
+        try {
+          await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+          this._toast('Schermafbeelding gekopieerd naar klembord')
+        } catch (ce) {
+          // clipboard niet beschikbaar → download als fallback
+          const a = document.createElement('a')
+          a.href = URL.createObjectURL(blob)
+          a.download = `bord-${Date.now()}.png`
+          document.body.appendChild(a); a.click(); a.remove()
+          setTimeout(() => URL.revokeObjectURL(a.href), 10000)
+          this._toast('Klembord niet beschikbaar — afbeelding gedownload')
+        }
+      } catch (e) {
+        console.warn('copy-region mislukt', e)
+        this._toast('Kopiëren mislukt: ' + (e?.message || e))
+      }
+    })
+  }
+
   async _runExport(pages, areaMode, format) {
     if (!this._exporter) this._exporter = new ExportRenderer()
     const ex = this._exporter
@@ -3314,9 +3366,20 @@ class App {
           docTheme: this.doc.settings.theme,
           docPattern: this.doc.settings.grid,
         })
-        images.push({ dataUrl: canvas.toDataURL('image/png'), pxW, pxH })
+        images.push({
+          jpeg: dataUrlBytes(canvas.toDataURL('image/jpeg', 0.92)),
+          pxW, pxH,
+        })
       }
-      await printPages(images, format, this.doc.document_name)
+      // echte PDF-bestand (geen printdialoog): JPEG-XObjects per pagina
+      const bytes = buildPdf(images, format === 'auto' ? null : format)
+      const blob = pdfBlob(bytes)
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(blob)
+      a.download = `${(this.doc.document_name || 'whiteboard').replace(/[\\/:*?"<>|]/g, '_')}.pdf`
+      document.body.appendChild(a); a.click(); a.remove()
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000)
+      this._toast(`PDF opgeslagen: ${a.download}`)
     } catch (e) {
       console.error('PDF-export mislukt:', e)
       alert('PDF-export is mislukt: ' + (e.message || e))

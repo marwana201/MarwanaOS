@@ -30,8 +30,11 @@ export function parseDuration(text) {
 }
 
 export class LessonTimer {
-  constructor({ root = document.body } = {}) {
+  constructor({ root = document.body, boardEl = null } = {}) {
     this.root = root
+    this.boardEl = boardEl // optioneel: countdown-chip op het canvas
+    this.boardChip = null
+    this.boardOn = false
     this.el = null
     this.mode = 'up' // 'up' | 'down'
     this.running = false
@@ -72,6 +75,7 @@ export class LessonTimer {
         <button class="lt-btn lt-mode" data-mode title="Wissel stopwatch/countdown">⇅</button>
         <button class="lt-btn lt-time" data-time title="Countdown-tijd instellen">🕒</button>
         <button class="lt-btn lt-reset" data-reset title="Reset">↺</button>
+        <button class="lt-btn lt-board" data-board title=" Toon/verberg countdown op het bord">▣</button>
         <button class="lt-btn lt-start primary" data-start>Start</button>
       </div>`
     this.root.appendChild(this.el)
@@ -82,17 +86,43 @@ export class LessonTimer {
     this.el.querySelector('[data-mode]').onclick = () => this._toggleMode()
     this.el.querySelector('[data-time]').onclick = () => this._editDuration()
     this.el.querySelector('[data-reset]').onclick = () => this.reset()
+    this.el.querySelector('[data-board]').onclick = () => this.toggleBoard()
     this.el.querySelector('[data-start]').onclick = () => this.toggleRun()
     this.el.tabIndex = 0
     this.el.addEventListener('keydown', (e) => this._onKey(e))
     this._tick()
     this._arm()
+    if (this.boardOn) this._showBoardChip()
   }
 
   hide() {
     this.pause()
     if (this.el) { this.el.remove(); this.el = null }
+    this._hideBoardChip()
     clearInterval(this._timer); this._timer = null
+  }
+
+  // ---------- bord-chip: countdown direct op het canvas ----------
+  // Losse overlay (geen documentdata) — voor het klassikaal "nog 5 min"-
+  // signaal: pulseert onder 5:00, flits bij einde. Verbergen van de
+  // timer verbergt de chip ook.
+  toggleBoard() {
+    this.boardOn = !this.boardOn
+    if (this.boardOn) this._showBoardChip(); else this._hideBoardChip()
+    this._sync()
+  }
+
+  _showBoardChip() {
+    if (this.boardChip || !this.boardEl) return
+    const c = document.createElement('div')
+    c.className = 'lt-board-chip'
+    c.textContent = '–:––'
+    this.boardEl.appendChild(c)
+    this.boardChip = c
+  }
+
+  _hideBoardChip() {
+    if (this.boardChip) { this.boardChip.remove(); this.boardChip = null }
   }
 
   destroy() { this.hide() }
@@ -184,6 +214,18 @@ export class LessonTimer {
     startBtn.textContent = this.running ? 'Pauze' : (this._ended || this.elapsed > 0 ? 'Hervat' : 'Start')
     startBtn.classList.toggle('lt-paused', !this.running && (this.elapsed > 0 || this._ended))
     this.el.querySelector('[data-mode]').textContent = this.mode === 'up' ? '⇅' : '⇅'
+    this.el.querySelector('[data-board]').classList.toggle('lt-on', this.boardOn)
+    this._syncBoardChip()
+  }
+
+  _syncBoardChip() {
+    const c = this.boardChip
+    if (!c) return
+    const ms = this.mode === 'up' ? this.elapsed : this.remaining
+    c.textContent = (this.mode === 'up' ? '' : 'nog ') + fmtDuration(ms)
+    const warn = this.mode === 'down' && !this._ended && this.remaining <= 5 * 60 * 1000
+    c.classList.toggle('lt-warn', warn)
+    c.classList.toggle('lt-end', this._ended)
   }
 
   _beep() {

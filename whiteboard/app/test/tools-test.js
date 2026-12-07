@@ -6,6 +6,7 @@ import { WhiteboardDocument } from '../src/document.js'
 import { TemplateStore, documentFromTemplate, sanitizeTemplates, TEMPLATE_KEY } from '../src/templates.js'
 import { calcEval, fmtCalc } from '../src/calculator.js'
 import { LessonTimer, fmtDuration, parseDuration } from '../src/timer.js'
+import { buildPdf, pdfPageSize, pdfBlob, dataUrlBytes } from '../src/pdfDocument.js'
 
 const results = document.getElementById('results')
 const summary = document.getElementById('summary')
@@ -165,6 +166,59 @@ async function main() {
     report('app: sjabloon-picker', !!document.querySelector('.lib-tpl-list .lib-tpl-row'), `${document.querySelectorAll('.lib-tpl-row').length} rijen`)
     document.querySelector('.lib-modal-wrap')?.remove()
     app.library.hide()
+  }
+
+  // ===================== E. PDF-GENERATOR (echt bestand) =====================
+  {
+    const sz = pdfPageSize(1600, 900)
+    report('pdf: pageSize A4-fit', sz.w <= 595.3 && sz.h <= 841.9 && sz.w / sz.h > 1.6, `${sz.w}x${sz.h}`)
+    // echte jpeg via canvas
+    const cv = document.createElement('canvas'); cv.width = 40; cv.height = 20
+    const cx = cv.getContext('2d'); cx.fillStyle = '#369'; cx.fillRect(0, 0, 40, 20)
+    const jpeg = dataUrlBytes(cv.toDataURL('image/jpeg', 0.9))
+    const bytes = buildPdf([{ jpeg, pxW: 40, pxH: 20 }], 'a4-portrait')
+    const head = new TextDecoder().decode(bytes.slice(0, 8))
+    const tail = new TextDecoder().decode(bytes.slice(-32))
+    const body = new TextDecoder('latin1').decode(bytes)
+    report('pdf: header/footer', head.startsWith('%PDF-1.4') && tail.includes('%%EOF'))
+    report('pdf: objecten', body.includes('/Type /Catalog') && body.includes('/DCTDecode') &&
+      body.includes('/Count 1') && body.includes('xref') && body.includes('/MediaBox [0 0 595.28 841.89]'))
+    report('pdf: blob', pdfBlob(bytes).size === bytes.length && pdfBlob(bytes).type === 'application/pdf')
+    const b2 = buildPdf([
+      { jpeg, pxW: 40, pxH: 20 }, { jpeg, pxW: 20, pxH: 40 },
+    ], null)
+    report('pdf: multi-pagina auto', new TextDecoder('latin1').decode(b2).includes('/Count 2'))
+  }
+
+  // ===================== F. LESKLOK op het bord =====================
+  {
+    const t = app.lessonTimer
+    t.show()
+    t.toggleBoard()
+    const chip = document.querySelector('.lt-board-chip')
+    report('timer: bord-chip bestaat', !!chip && chip.parentElement === app.boardEl)
+    // countdown 4 min → "nog"-prefix + warn-class
+    t.setDuration(4 * 60 * 1000)
+    t.mode = 'down'; t.reset()
+    t.toggleRun()
+    await sleep(300)
+    report('timer: chip toont resttijd', /^nog \d{2}:\d{2}/.test(chip.textContent), chip.textContent)
+    report('timer: <5min → warn', chip.classList.contains('lt-warn'))
+    t.hide() // chip moet meeklikken
+    report('timer: hide ruimt chip op', !document.querySelector('.lt-board-chip'))
+  }
+
+  // ===================== G. WISKUNDE-popover secties =====================
+  {
+    app._openMathHub(document.getElementById('tb-math'))
+    await sleep(30)
+    const secs = [...document.querySelectorAll('#math-pop .math-sec')]
+    report('mathpop: secties', secs.length >= 5, `${secs.length} secties`)
+    const openSecs = secs.filter((d) => d.open)
+    report('mathpop: opensecties', openSecs.length >= 2 && openSecs.length <= 4, `${openSecs.length} open`)
+    report('mathpop: formule-item', !!document.querySelector('#math-pop [class]') &&
+      [...document.querySelectorAll('#math-pop .bg-opt-label')].some((s) => s.textContent.includes('Formule')))
+    app._closeMathPopover()
   }
 
   finish()
