@@ -241,6 +241,7 @@
 
 .qd-geo-pop { display: flex; gap: 2px; flex-wrap: wrap; }
 .qd-geo-pop .qd-tool { color: var(--qd-ink); }
+.qd-geo-sep { flex-basis: 100%; border-top: 1px solid var(--qd-border); margin: 5px 3px 3px; }
 
 /* overflow tools ("more" flyout / folded kit) */
 .qd-grid-pop { display: grid; grid-template-columns: repeat(4, 32px); gap: 2px; }

@@ -98,9 +98,9 @@ const TIPS = {
 }
 
 // dock buttons in visual order (styles/more/menu ride at the end, always)
-const DOCK_NAMES = ['select', 'hand', 'draw', 'highlight', 'eraser', 'laser', 'line', 'arrow', 'geo', 'text', 'note', 'image']
+const DOCK_NAMES = ['select', 'hand', 'draw', 'highlight', 'eraser', 'laser', 'line', 'geo', 'text', 'note', 'image']
 // what gives way first as the frame narrows (select and draw never yield)
-const DROP_ORDER = ['hand', 'laser', 'line', 'note', 'image', 'highlight', 'text', 'arrow', 'eraser', 'geo']
+const DROP_ORDER = ['hand', 'laser', 'line', 'note', 'image', 'highlight', 'text', 'eraser', 'geo']
 
 export function buildUI(editor, { hidden = false, onSave, themeToggle = true, gridControl = true } = {}) {
   const root = editor.container
@@ -165,6 +165,21 @@ export function buildUI(editor, { hidden = false, onSave, themeToggle = true, gr
         })
         p.appendChild(gb)
       }
+      // de pijl-tool woont bij de vormen: een los fitting onderaan het
+      // vormen-menu (bij re-kinden van een selectie heeft hij geen zin)
+      if (!rekind) {
+        const sep = el('i', 'qd-geo-sep')
+        p.appendChild(sep)
+        const ab = el('button', 'qd-tool' + (editor.tool === 'arrow' ? ' on' : ''))
+        ab.innerHTML = ICONS.arrow
+        ab.title = TIPS.arrow
+        ab.addEventListener('click', (ev) => {
+          ev.stopPropagation()
+          editor.setTool('arrow')
+          closePopover()
+        })
+        p.appendChild(ab)
+      }
     }, b)
   }
 
@@ -196,7 +211,7 @@ export function buildUI(editor, { hidden = false, onSave, themeToggle = true, gr
   divider()
   addBtn('draw'); addBtn('highlight'); addBtn('eraser'); addBtn('laser')
   divider()
-  addBtn('line'); addBtn('arrow')
+  addBtn('line')
   addBtn('geo').classList.add('qd-geo-btn')
   addBtn('text'); addBtn('note'); addBtn('image')
   divider()

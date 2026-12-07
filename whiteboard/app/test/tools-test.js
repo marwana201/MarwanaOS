@@ -276,6 +276,18 @@ async function main() {
     const hit = ed.hitTest?.(150, 100) // midden van de pijl
     report('geo: rarrow hit-test', !!hit, hit ? hit.type : 'miss')
     page.store.remove(id)
+
+    // de pijl-tool is uit de hoofddock en woont nu in het vormen-menu
+    const dockArrow = document.querySelector('.qd-dock [data-name="arrow"]')
+    report('geo-pop: geen pijl in hoofddock', !dockArrow)
+    document.querySelector('.qd-geo-btn')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await sleep(60)
+    const pop = document.querySelector('.qd-geo-pop')
+    const last = pop ? [...pop.querySelectorAll('.qd-tool')].at(-1) : null
+    report('geo-pop: pijl staat onderaan', !!last && last.title === 'Arrow — A', last?.title)
+    last?.click()
+    await sleep(30)
+    report('geo-pop: pijl activeert arrow-tool', app.qd.editor.tool === 'arrow', app.qd.editor.tool)
   }
 
   finish()
