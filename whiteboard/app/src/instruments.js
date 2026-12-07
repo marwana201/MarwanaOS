@@ -264,6 +264,9 @@ export class InstrumentLayer {
     this._drag = null
     this._fwdId = null
     this._hide()
+    // _hide zet alleen pointer-events uit; zonder _render blijft de
+    // laatste frame als "geest" op het canvas staan
+    this._render()
     this.hooks.onChange?.()
   }
 
