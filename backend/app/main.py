@@ -28,6 +28,7 @@ from api.v1 import admin_collab as admin_collab_router
 from api.v1 import admin_workspaces as admin_workspaces_router
 from api.v1 import collaboration as collab_router
 from api.v1.router import router as v1_router
+from app import netprobe
 from app.config import get_settings
 
 
@@ -51,6 +52,9 @@ def create_app() -> FastAPI:
         ),
         docs_url="/api/docs",
         openapi_url="/api/openapi.json",
+        # WP-Connected-7L: one-shot async network probe (DNS/TCP/TLS) —
+        # daemon thread, never blocks startup, logs NETPROBE lines only.
+        on_startup=[netprobe.start],
     )
 
     origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]
