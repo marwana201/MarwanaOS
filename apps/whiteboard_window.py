@@ -47,6 +47,7 @@ def _web_root() -> Path:
 
 _pending: list = []
 _pending_lock = threading.Lock()
+_version_cache = None  # (timestamp, body) voor /__wb_version
 _win = None
 _win_ready = threading.Event()
 _shown_once = False
@@ -174,6 +175,37 @@ class _Handler(SimpleHTTPRequestHandler):
         super().end_headers()
 
     def do_GET(self):
+        if self.path == "/__wb_version":
+            # Fingerprint van de webapp-bestanden (mtime-max). De pagina
+            # pollt dit endpoint; is de host nieuwer gaan dan was de
+            # pagina bij warmup met oudere JS geladen → hij herlaadt
+            # zichzelf. Zo zijn JS-fixes zichtbaar zónder herstart.
+            global _version_cache
+            now = time.time()
+            if _version_cache and now - _version_cache[0] < 10:
+                body = _version_cache[1]
+            else:
+                try:
+                    root = _web_root()
+                    fp = 0
+                    for sub in ("app", "quickdraw"):
+                        base = root / sub
+                        if not base.is_dir():
+                            continue
+                        for f in base.rglob("*"):
+                            if (f.is_file() and f.suffix.lower()
+                                    in (".js", ".css", ".html")):
+                                fp = max(fp, int(f.stat().st_mtime * 1000))
+                    body = json.dumps({"v": fp}).encode()
+                except Exception:
+                    body = b'{"v":0}'
+                _version_cache = (now, body)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path == "/__wb_pending":
             with _pending_lock:
                 items = _pending[:]

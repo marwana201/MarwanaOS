@@ -48,7 +48,7 @@ async function main() {
   const pop = document.getElementById('math-pop')
   report('hub popover opent', !!pop)
   const cats = [...pop.querySelectorAll('.ins-cat')].map((c) => c.textContent)
-  report('hub secties', cats.includes('Wiskundige objecten') && cats.includes('Algebra & functies') && cats.includes('Coördinaten & instellingen'), cats.join('|'))
+  report('hub secties', cats.includes('Veel gebruikt') && cats.includes('Objecten') && cats.includes('Weergave & instellingen'), cats.join('|'))
   const labels = popButtons(pop)
   const need = ['Punt', 'Lijnstuk', 'Rechte', 'Halve rechte', 'Vector', 'Cirkel', 'Driehoek', 'Veelhoek', 'Hoek',
     'Coördinatenpunt', 'Vector uit oorsprong', 'Getallenlijn',
@@ -189,7 +189,7 @@ async function main() {
   click(document.getElementById('lb-math'))
   await sleep(30)
   const lpop = document.getElementById('math-pop')
-  report('lesmodus→hub', !!lpop && lpop.textContent.includes('Wiskundige objecten'))
+  report('lesmodus→hub', !!lpop && lpop.textContent.includes('Objecten'))
   document.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
   await sleep(20)
 

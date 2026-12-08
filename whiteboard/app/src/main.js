@@ -1724,22 +1724,21 @@ class App {
       secBody.appendChild(b)
     }
 
-    // --- wiskundige objecten ---
-    cap('Wiskundige objecten')
-    for (const id of ['point', 'segment', 'line', 'ray', 'vector', 'circle', 'triangle', 'polygon', 'angle'])
-      item(id)
-    cap('Coördinaten')
-    for (const id of ['coordinatenpunt', 'vectorOrigin', 'numberline'])
-      item(id)
-
-    // --- algebra & functies ---
-    cap('Algebra & functies')
+    // --- veel gebruikt: directe les-items, open by default ---
+    cap('Veel gebruikt', true)
     item('formule', 'Formule invoegen', 'MathLive — typ bijv. x^2 of \frac{a}{b}')
     item('function', 'Functie / grafiek')
     item('expressie', 'Wiskundige tekst')
+    item('coordinatenpunt')
+    item('numberline')
 
-    // --- constructiegeometrie (G0-C): optioneel, eigen categorie ---
-    cap('Constructiegeometrie')
+    // --- objecten & meetkunde ---
+    cap('Objecten')
+    for (const id of ['point', 'segment', 'line', 'ray', 'vector', 'vectorOrigin', 'circle', 'triangle', 'polygon', 'angle'])
+      item(id)
+
+    // --- constructiegeometrie: geavanceerd, eigen categorie ---
+    cap('Constructies')
     item('midpoint', 'Middelpunt', '2 punten aanklikken')
     item('perpBisector', 'Middelloodlijn', '2 punten aanklikken')
     item('parLine', 'Evenwijdige lijn', 'lijn of 2 punten + punt')
@@ -1779,8 +1778,8 @@ class App {
     instItem('setsquare', 'Geodriehoek', 'verplaatsen · draaien · langs zijden tekenen')
     instItem('compass', 'Passer', 'plaatsen · straal · cirkelbogen tekenen')
 
-    // --- coördinaten & instellingen ---
-    cap('Coördinaten & instellingen')
+    // --- weergave & instellingen: toggles, select, history, advanced ---
+    cap('Weergave & instellingen')
     this._mathToggleRow(secBody, 'Coördinatenstelsel', 'enabled')
     this._mathToggleRow(secBody, 'Raster', 'showGrid')
     this._mathToggleRow(secBody, 'X-as', 'showAxesX')
@@ -1799,7 +1798,7 @@ class App {
     })
     const selT = document.createElement('span'); selT.textContent = 'Objecten selecteren/verplaatsen'
     selRow.append(selCb, selT)
-    pop.appendChild(selRow)
+    secBody.appendChild(selRow)
 
     const hist = document.createElement('div')
     hist.className = 'bg-theme'
@@ -1814,13 +1813,13 @@ class App {
       mkH('↶ Ongedaan', () => this._mathUndo(), mathCanUndo(page)),
       mkH('↷ Opnieuw', () => this._mathRedo(), mathCanRedo(page)),
     )
-    pop.appendChild(hist)
+    secBody.appendChild(hist)
 
     const gear = document.createElement('button')
     gear.className = 'bg-opt'
     gear.innerHTML = '<span class="bg-opt-label">Instellingen…</span>'
     gear.addEventListener('click', () => this._openMathSettings(anchor))
-    pop.appendChild(gear)
+    secBody.appendChild(gear)
 
     document.body.appendChild(pop)
     this._placePopover(pop, anchor)
@@ -3726,6 +3725,30 @@ export async function boot() {
   app.libraryStore.recordOpen(app.doc.document_id)
   app.library.show()
   window.__wb = app // debug/toegang voor tests
+
+  // Versie-check (alleen in de pywebview-host; browser-dev krijgt 404):
+  // de pagina laadt JS eenmalig bij warmup. Serveert de host intussen
+  // nieuwere bestanden (develop-fix), dan herlaadt de pagina zichzelf —
+  // maar nooit midden in een les of open dialoog.
+  try {
+    const v0 = await fetch('/__wb_version', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => j?.v)
+      .catch(() => null)
+    if (v0) {
+      setInterval(async () => {
+        try {
+          const v = await fetch('/__wb_version', { cache: 'no-store' })
+            .then((r) => (r.ok ? r.json() : null))
+          if (!v || v.v === v0) return
+          const busy = document.body.classList.contains('lesson-mode') ||
+            !!document.querySelector('.modal-backdrop, #math-pop, #math-set, #bg-pop, #doc-menu, #lesson-timer')
+          if (busy) { app._toast?.('Update beschikbaar — herlaad het whiteboard voor de nieuwste versie'); return }
+          location.reload()
+        } catch { /* host weg of offline — negeren */ }
+      }, 20000)
+    }
+  } catch { /* geen host-endpoint (browser) */ }
   // externe invoeg-queue (pywebview-brug): items die vóór de boot
   // binnenkwamen worden hier in één insertExternal-verwerking verwerkt
   // G4.7.4: gedeelde drain voor __wbQueue en /__wb_pending. Normale

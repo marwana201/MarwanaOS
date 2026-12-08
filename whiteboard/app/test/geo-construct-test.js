@@ -427,13 +427,13 @@ async function main() {
 
   // ===================== X. UX =====================
   {
-    // hub bevat Constructiegeometrie-categorie met 4 items
+    // hub bevat Constructies-categorie
     const anchor = document.createElement('button')
     document.body.appendChild(anchor)
     app._openMathHub(anchor)
     const pop = document.getElementById('math-pop')
     const texts = pop ? [...pop.querySelectorAll('.ins-cat, .bg-opt-label')].map((e) => e.textContent) : []
-    report('ux: hub heeft Constructiegeometrie', texts.includes('Constructiegeometrie'), texts.filter((t) => t.includes('Constructie')).join('|'))
+    report('ux: hub heeft Constructies', texts.includes('Constructies'), texts.filter((t) => t.includes('Constructie')).join('|'))
     for (const lbl of ['Middelpunt', 'Middelloodlijn', 'Evenwijdige lijn', 'Loodrechte lijn', 'Lijn door twee punten', 'Snijpunt', 'Loodrechte projectie', 'Interne bissectrice', 'Externe bissectrice', 'Snijpunt met cirkel', 'Cirkel door drie punten', 'Zwaartepunt', 'Incentrum', 'Omcentrum', 'Raaklijn in cirkelpunt', 'Raaklijnen vanuit punt']) {
       report(`ux: hub item ${lbl}`, texts.includes(lbl))
     }
