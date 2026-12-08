@@ -1234,8 +1234,9 @@ body.lesson-mode #statusbar { display: none !important; }
 
 /* ---------- lesklok-chip op het bord ---------- */
 .lt-board-chip {
-  position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%);
-  z-index: 30; pointer-events: none;
+  position: absolute; left: 50%; bottom: 72px; transform: translateX(-50%);
+  /* boven .qd-ui (z 40) en crop-overlay (45): de dock ligt exact hier */
+  z-index: 55; pointer-events: none;
   padding: 8px 22px; border-radius: 12px;
   background: rgba(12,14,20,0.82); color: #fff;
   border: 1.5px solid rgba(255,255,255,0.25);
