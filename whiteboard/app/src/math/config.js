@@ -21,6 +21,13 @@ export const MATH_DEFAULTS = {
   gridStep: 1,
   snap: false, // B3: snapping staat standaard uit
   snapTolerance: 10, // 3C.9S1: snap-afstand in CSS-px (zoom-invariant)
+  // as-maatvoering: alles 0/false = automatisch. Stap = label/tick-afstand
+  // in wiskundige eenheden (0 → niceStep obv zoom); extent = aslengte in
+  // wiskundige eenheden vanaf de origin (0 →hele viewport, meebewegend
+  // met zoomen). positiveOnly tekent alleen de +helft van de assen.
+  positiveOnly: false,
+  axisStepX: 0, axisStepY: 0,
+  axisExtentX: 0, axisExtentY: 0,
 }
 
 const num = (v, d) => (Number.isFinite(v) ? v : d)
@@ -49,6 +56,11 @@ export function mathConfig(page) {
     gridStep: Math.max(0.001, num(m.gridStep, d.gridStep)),
     snap: !!m.snap,
     snapTolerance: Math.min(32, Math.max(4, num(m.snapTolerance, d.snapTolerance))),
+    positiveOnly: !!m.positiveOnly,
+    axisStepX: Math.max(0, num(m.axisStepX, 0)),
+    axisStepY: Math.max(0, num(m.axisStepY, 0)),
+    axisExtentX: Math.max(0, num(m.axisExtentX, 0)),
+    axisExtentY: Math.max(0, num(m.axisExtentY, 0)),
   }
 }
 
@@ -68,12 +80,21 @@ export function setMathConfig(page, patch) {
     gridStep: patch.gridStep ?? cur.gridStep,
     snap: patch.snap ?? cur.snap,
     snapTolerance: patch.snapTolerance ?? cur.snapTolerance,
+    positiveOnly: patch.positiveOnly ?? cur.positiveOnly,
+    axisStepX: patch.axisStepX ?? cur.axisStepX,
+    axisStepY: patch.axisStepY ?? cur.axisStepY,
+    axisExtentX: patch.axisExtentX ?? cur.axisExtentX,
+    axisExtentY: patch.axisExtentY ?? cur.axisExtentY,
   }
   // opschonen: scale/gridStep valideren
   next.scale.x = Math.max(1, num(next.scale.x, 48))
   next.scale.y = Math.max(1, num(next.scale.y, 48))
   next.gridStep = Math.max(0.001, num(next.gridStep, 1))
   next.snapTolerance = Math.min(32, Math.max(4, num(next.snapTolerance, 10)))
+  next.axisStepX = Math.max(0, num(next.axisStepX, 0))
+  next.axisStepY = Math.max(0, num(next.axisStepY, 0))
+  next.axisExtentX = Math.max(0, num(next.axisExtentX, 0))
+  next.axisExtentY = Math.max(0, num(next.axisExtentY, 0))
   bag.cfg = { v: MATH_VERSION, ...next }
   return bag.cfg
 }

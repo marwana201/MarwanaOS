@@ -1866,9 +1866,30 @@ class App {
     field('Schaal Y (px/eenh.)', () => cfg.scale.y, (v) => this._setMath({ scale: { y: Math.max(1, v) } }))
     field('Rasterafstand (wiskundig)', () => cfg.gridStep, (v) => this._setMath({ gridStep: Math.max(0.001, v) }))
     field('Snaptolerantie (px)', () => cfg.snapTolerance, (v) => this._setMath({ snapTolerance: v }))
+
+    // --- assen: richtingen + handmatige maatvoering (standaard auto) ---
+    const axCap = document.createElement('div')
+    axCap.className = 'bg-pop-head'
+    axCap.textContent = 'Assen'
+    pop.appendChild(axCap)
+    const check = (label, get, set) => {
+      const row = document.createElement('label')
+      row.className = 'bg-opt bg-math-toggle'
+      const cb = document.createElement('input')
+      cb.type = 'checkbox'; cb.checked = get()
+      cb.addEventListener('change', () => set(cb.checked))
+      const t = document.createElement('span'); t.textContent = label
+      row.append(cb, t)
+      pop.appendChild(row)
+    }
+    check('Alleen positieve assen', () => !!cfg.positiveOnly, (v) => this._setMath({ positiveOnly: v }))
+    field('Stap X-as (0 = auto)', () => cfg.axisStepX, (v) => this._setMath({ axisStepX: v > 0 ? v : 0 }))
+    field('Stap Y-as (0 = auto)', () => cfg.axisStepY, (v) => this._setMath({ axisStepY: v > 0 ? v : 0 }))
+    field('Aslengte X (0 = auto)', () => cfg.axisExtentX, (v) => this._setMath({ axisExtentX: v > 0 ? v : 0 }))
+    field('Aslengte Y (0 = auto)', () => cfg.axisExtentY, (v) => this._setMath({ axisExtentY: v > 0 ? v : 0 }))
     const note = document.createElement('div')
     note.className = 'bg-pop-note'
-    note.textContent = 'Y-as wijst omhoog; 1 wiskundige eenheid = schaal px op het canvas.'
+    note.textContent = 'Y-as wijst omhoog; 1 wiskundige eenheid = schaal px op het canvas. Assen: 0 = automatisch — stap past zich aan de zoom aan, lengte = hele weergave.'
     pop.appendChild(note)
 
     document.body.appendChild(pop)

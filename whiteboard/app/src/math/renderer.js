@@ -63,32 +63,77 @@ export function renderMathLayer(ctx, cam, W, H, dpr, cfg, themeObj) {
     const pos = isYAxis ? devX(pageCoord) : devY(pageCoord)
     const lim = isYAxis ? W : H
     if (pos < -8 || pos > lim + 8) return
+
+    const posOnly = !!cfg.positiveOnly
+    const extent = isYAxis ? cfg.axisExtentY : cfg.axisExtentX
+    const originAlong = isYAxis ? devY(o.y) : devX(o.x)
+    const visLo = 0, visHi = isYAxis ? H : W
+
+    // segStart/segEnd = as-segment langs de as-richting (scherm-px);
+    // tip = pijlpunt aan de +wiskundige kant
+    let segStart, segEnd, tip
+    if (extent > 0) {
+      // handmatige lengte: -E..+E wiskundige eenheden (0..+E bij posOnly)
+      const mA = isYAxis ? mathToPage(0, posOnly ? 0 : -extent, cfg)
+                         : mathToPage(posOnly ? 0 : -extent, 0, cfg)
+      const mB = isYAxis ? mathToPage(0, extent, cfg) : mathToPage(extent, 0, cfg)
+      const sA = isYAxis ? devY(mA.y) : devX(mA.x)
+      const sB = isYAxis ? devY(mB.y) : devX(mB.x)
+      segStart = Math.min(sA, sB); segEnd = Math.max(sA, sB)
+      tip = sB
+    } else if (posOnly) {
+      // automatisch + alleen positief: van de origin tot het scherm-einde
+      if (isYAxis) {
+        // +y = omhoog = kleiner scherm-y; zichtbaar deel = [0, originAlong]
+        segStart = visLo
+        segEnd = Math.min(visHi, originAlong)
+        tip = visLo
+        if (segEnd <= visLo) return // origine ligt boven het scherm
+      } else {
+        // +x = rechts; zichtbaar deel = [originAlong, W]
+        segStart = Math.max(visLo, originAlong)
+        segEnd = visHi
+        tip = visHi
+        if (segStart >= visHi) return // origine ligt rechts van het scherm
+      }
+    } else {
+      segStart = visLo; segEnd = visHi
+      tip = isYAxis ? visLo : visHi
+    }
+    if (segEnd - segStart < 2) return
+
     ctx.strokeStyle = axisInk
     ctx.lineWidth = 1.4 * dpr
     ctx.beginPath()
-    if (isYAxis) { ctx.moveTo(pos, H); ctx.lineTo(pos, 0) } else { ctx.moveTo(0, pos); ctx.lineTo(W, pos) }
+    if (isYAxis) { ctx.moveTo(pos, segStart); ctx.lineTo(pos, segEnd) }
+    else { ctx.moveTo(segStart, pos); ctx.lineTo(segEnd, pos) }
     // pijlpunt in positieve math-richting: +x → rechts, +y → boven
     const hl = 7 * dpr
-    if (isYAxis) {
-      ctx.moveTo(pos, 0)
-      ctx.lineTo(pos - hl * 0.7, hl * 0.7)
-      ctx.moveTo(pos, 0)
-      ctx.lineTo(pos + hl * 0.7, hl * 0.7)
-    } else {
-      ctx.moveTo(W, pos)
-      ctx.lineTo(W - hl * 0.7, pos - hl * 0.7)
-      ctx.moveTo(W, pos)
-      ctx.lineTo(W - hl * 0.7, pos + hl * 0.7)
-    }
+    const dirX = isYAxis ? 0 : 1, dirY = isYAxis ? -1 : 0
+    const tipX = isYAxis ? pos : tip
+    const tipY = isYAxis ? tip : pos
+    const bx = tipX - dirX * hl, by = tipY - dirY * hl
+    const px = -dirY * hl * 0.7, py = dirX * hl * 0.7
+    ctx.moveTo(tipX, tipY); ctx.lineTo(bx + px, by + py)
+    ctx.moveTo(tipX, tipY); ctx.lineTo(bx - px, by - py)
     ctx.stroke()
 
-    // labelstap: smallest nice getal dat LABEL_PX schermruimte respecteert
+    // labelstap: handmatig (cfg) of smallest nice getal dat LABEL_PX
+    // schermruimte respecteert
     const scaleAlong = isYAxis ? s.y : s.x
     const needed = LABEL_PX / Math.max(scaleAlong * z, 1e-9)
-    const step = niceStep(Math.max(needed, gridStep * 0.5))
-    const lo = isYAxis ? mb.minY : mb.minX
-    const hi = isYAxis ? mb.maxY : mb.maxX
-    const k0 = Math.ceil(lo / step), k1 = Math.floor(hi / step)
+    const autoStep = niceStep(Math.max(needed, gridStep * 0.5))
+    const manualStep = isYAxis ? cfg.axisStepY : cfg.axisStepX
+    const step = manualStep > 0 ? manualStep : autoStep
+    let lo, hi
+    if (extent > 0) {
+      lo = posOnly ? 0 : -extent
+      hi = extent
+    } else {
+      lo = isYAxis ? mb.minY : mb.minX
+      hi = isYAxis ? mb.maxY : mb.maxX
+    }
+    const k0 = Math.ceil(lo / step - 1e-9), k1 = Math.floor(hi / step + 1e-9)
     ctx.fillStyle = axisInk
     ctx.font = `${11 * dpr}px ${FONTS.sans}`
     ctx.textBaseline = 'middle'
@@ -97,6 +142,7 @@ export function renderMathLayer(ctx, cam, W, H, dpr, cfg, themeObj) {
     for (let k = k0; k <= k1; k++) {
       const v = k * step
       if (Math.abs(v) < 1e-9) continue
+      if (posOnly && v < 0) continue // negatieve labels meeklikken mee
       const mp = isYAxis ? mathToPage(0, v, cfg) : mathToPage(v, 0, cfg)
       const dpos = isYAxis ? devY(mp.y) : devX(mp.x)
       if (isYAxis) {

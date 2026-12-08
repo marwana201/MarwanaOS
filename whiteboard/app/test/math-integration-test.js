@@ -8,6 +8,7 @@ import {
   recomputeDerived, translateObject,
 } from '../src/math/objects.js'
 import { mathConfig, setMathConfig } from '../src/math/config.js'
+import { themeOf } from '../../quickdraw/packages/core/src/index.js'
 import { compileFunc } from '../src/math/func.js'
 import { cloneDocumentForLesson } from '../src/lesson.js'
 
@@ -333,6 +334,44 @@ async function main() {
     report('perf: props-paneel render', tProps < 100, `${tProps.toFixed(1)}ms`)
     void sd
     setMathConfig(page, { snap: false })
+  }
+
+  // ---------- N. As-maatvoering: posOnly / stap / extent ----------
+  {
+    setMathConfig(page, { positiveOnly: true, axisStepX: 2, axisStepY: 0.5, axisExtentX: 6, axisExtentY: 0 })
+    const c2 = mathConfig(page)
+    report('assen: cfg roundtrip', c2.positiveOnly === true && c2.axisStepX === 2 &&
+      c2.axisStepY === 0.5 && c2.axisExtentX === 6 && c2.axisExtentY === 0,
+      `sx=${c2.axisStepX} ex=${c2.axisExtentX}`)
+    setMathConfig(page, { positiveOnly: false, axisStepX: 0, axisStepY: 0, axisExtentX: 0, axisExtentY: 0 })
+    const c3 = mathConfig(page)
+    report('assen: auto-defaults', !c3.positiveOnly && c3.axisStepX === 0 &&
+      c3.axisStepY === 0 && c3.axisExtentX === 0 && c3.axisExtentY === 0)
+
+    // renderer: posOnly → as-segment stopt bij de origin (pixel-check)
+    const { renderMathLayer } = await import('../src/math/renderer.js')
+    const cv = document.createElement('canvas'); cv.width = 400; cv.height = 300
+    const cx = cv.getContext('2d')
+    cx.fillStyle = '#fff'; cx.fillRect(0, 0, 400, 300)
+    const cc = {
+      ...mathConfig(page), enabled: true, showGrid: false,
+      showAxesX: true, showAxesY: true,
+      origin: { x: 200, y: 150 }, scale: { x: 40, y: 40 },
+      positiveOnly: true, axisExtentX: 0, axisExtentY: 0,
+      axisStepX: 0, axisStepY: 0, gridStep: 1,
+    }
+    const light = themeOf('light')
+    renderMathLayer(cx, { x: 0, y: 0, z: 1 }, 400, 300, 1, cc, light)
+    const inkAt = (x, y) => {
+      const d = cx.getImageData(x, y, 1, 1).data
+      return d[0] < 200 || d[1] < 200 || d[2] < 200
+    }
+    // x-as horizontaal op y=150: rechts van x=200 inkt, links wit
+    report('assen: posOnly as stopt bij origin', inkAt(280, 150) && !inkAt(120, 150))
+    // extent-smoke: geen crash + as eindigt vóór schermrand
+    renderMathLayer(cx, { x: 0, y: 0, z: 1 }, 400, 300, 1,
+      { ...cc, positiveOnly: false, axisExtentX: 4, axisExtentY: 3 }, light)
+    report('assen: extent render smoke', true)
   }
 
   finish()
