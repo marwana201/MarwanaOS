@@ -1648,9 +1648,7 @@ class App {
     pop.appendChild(trow)
 
     document.body.appendChild(pop)
-    const r = anchor.getBoundingClientRect()
-    pop.style.left = Math.min(r.left, window.innerWidth - pop.offsetWidth - 8) + 'px'
-    pop.style.top = (r.bottom + 6) + 'px'
+    this._placePopover(pop, anchor)
     this._bgCloser = (e) => { if (!pop.contains(e.target)) this._closeBgPopover() }
     setTimeout(() => document.addEventListener('pointerdown', this._bgCloser), 0)
   }
@@ -1822,12 +1820,38 @@ class App {
     pop.appendChild(gear)
 
     document.body.appendChild(pop)
-    const r = anchor.getBoundingClientRect()
-    pop.style.left = Math.min(r.left, window.innerWidth - pop.offsetWidth - 8) + 'px'
-    // onder de anker, maar nooit buiten het venster (lesbalk zit onderaan)
-    pop.style.top = Math.min(r.bottom + 6, Math.max(8, window.innerHeight - pop.offsetHeight - 8)) + 'px'
+    this._placePopover(pop, anchor)
     this._mathCloser = (e) => { if (!pop.contains(e.target) && !$('#math-set')) this._closeMathPopover() }
     setTimeout(() => document.addEventListener('pointerdown', this._mathCloser), 0)
+  }
+
+  // Plaatst een popover bij een anker zonder dat hij onder het
+  // scherm valt: opent omhoog als er onder te weinig ruimte is
+  // (lesbalk/toolbar onderaan) en begrenst de hoogte tot de
+  // resterende viewport — overtollige inhoud scrollt in de popover.
+  _placePopover(pop, anchor) {
+    const r = anchor.getBoundingClientRect()
+    const vw = window.innerWidth, vh = window.innerHeight
+    const w = pop.offsetWidth
+    const natural = Math.min(pop.scrollHeight || 280, Math.round(vh * 0.92))
+    const below = vh - r.bottom - 14
+    const above = r.top - 14
+    const down = below >= Math.min(natural, 320) || below >= above
+    const avail = Math.max(160, down ? below : above)
+    pop.style.left = Math.min(Math.max(8, r.left), Math.max(8, vw - w - 8)) + 'px'
+    pop.style.overflowY = 'auto'
+    if (down) {
+      const top = Math.min(r.bottom + 6, Math.max(8, vh - Math.min(natural, avail) - 8))
+      pop.style.top = top + 'px'
+      pop.style.bottom = 'auto'
+      pop.style.maxHeight = Math.max(140, vh - top - 8) + 'px'
+    } else {
+      // onderkant vast aan de anker: bij openklappen groeit de
+      // popover omhoog i.p.v. over de knop/lesbalk heen
+      pop.style.bottom = (vh - r.top + 6) + 'px'
+      pop.style.top = 'auto'
+      pop.style.maxHeight = Math.max(140, avail) + 'px'
+    }
   }
 
   // legacy-naam: alle math-popover-openers landen nu in de hub
@@ -1893,9 +1917,7 @@ class App {
     pop.appendChild(note)
 
     document.body.appendChild(pop)
-    const r = anchor.getBoundingClientRect()
-    pop.style.left = Math.min(r.left + 8, window.innerWidth - pop.offsetWidth - 8) + 'px'
-    pop.style.top = Math.min(r.bottom + 6, Math.max(8, window.innerHeight - pop.offsetHeight - 8)) + 'px'
+    this._placePopover(pop, anchor)
     this._mathSetCloser = (e) => { if (!pop.contains(e.target)) this._closeMathSettings() }
     setTimeout(() => document.addEventListener('pointerdown', this._mathSetCloser), 0)
   }
