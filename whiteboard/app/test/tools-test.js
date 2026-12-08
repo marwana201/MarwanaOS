@@ -299,6 +299,30 @@ async function main() {
     app.qd?.editor?.setTool?.('select')
   }
 
+  // ===================== K. Cijfer-toetsen + spotlight =====================
+  {
+    const n = app.doc.pages.length
+    const key = (k) => window.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }))
+    if (n >= 2) {
+      key('2')
+      await sleep(30)
+      report('klikker: cijfer → pagina N', app.doc.pages.indexOf(app.active) === 1)
+      key('1')
+      await sleep(30)
+      report('klikker: cijfer 1 → eerste', app.doc.pages.indexOf(app.active) === 0)
+    }
+    // spotlight: X togglet, Esc sluit
+    app._toggleSpotlight()
+    report('spot: overlay staat', !!document.getElementById('wb-spot'))
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', bubbles: true, cancelable: true }))
+    await sleep(20)
+    report('spot: X togglet uit', !document.getElementById('wb-spot'))
+    app._toggleSpotlight()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await sleep(20)
+    report('spot: Esc sluit', !document.getElementById('wb-spot'))
+  }
+
   finish()
 }
 

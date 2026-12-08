@@ -556,6 +556,7 @@ class App {
     item('Opdrachtblok invoegen…', () => this._openBlockDialog())
     item('Lesklok', () => this.lessonTimer.toggle(), this.lessonTimer.visible ? 'verberg' : 'toon')
     item('Rekenmachine', () => this.calculator.toggle(), this.calculator.visible ? 'verberg' : 'toon')
+    item('Aandacht-scherm', () => this._toggleSpotlight(), 'X — dim + spotlight')
     sep()
     if (!inLesson) {
       const recent = this.docStore.backend.list().slice(0, 8)
@@ -1128,7 +1129,7 @@ class App {
   _lbMaybeHide() {
     if (!this.lesson) return
     const busy = this._lbPointers > 0 ||
-      !!document.querySelector('#math-pop, #insert-pop, #math-set, #doc-menu, .modal-backdrop')
+      !!document.querySelector('#math-pop, #insert-pop, #math-set, #doc-menu, #wb-spot, .modal-backdrop')
     if (busy) { this._lbWake(); return }
     const bar = $('#lesson-bar')
     if (bar) bar.classList.add('idle')
@@ -1279,6 +1280,26 @@ class App {
     if (b) b.innerHTML = document.fullscreenElement ? '&#x274C;' : '&#x26F6;'
   }
 
+  // ---------- aandacht/spotlight ----------
+  // X of het menu-item dimt het hele scherm en laat alleen een
+  // lichtvlek rond de cursor zien — klassiek "let op hier"-signaal
+  // voor de klas. Esc, X of een klik sluit het weer.
+  _toggleSpotlight() {
+    const old = $('#wb-spot')
+    if (old) { old.remove(); return }
+    const ov = document.createElement('div')
+    ov.id = 'wb-spot'
+    ov.className = 'wb-spot'
+    document.body.appendChild(ov)
+    const move = (e) => {
+      ov.style.setProperty('--mx', (e.clientX ?? innerWidth / 2) + 'px')
+      ov.style.setProperty('--my', (e.clientY ?? innerHeight / 2) + 'px')
+    }
+    move({})
+    ov.addEventListener('pointermove', move)
+    ov.addEventListener('pointerdown', () => this._toggleSpotlight())
+  }
+
   _promptLessonExit() {
     const old = $('#lesson-exit-modal')
     if (old) old.remove()
@@ -1376,6 +1397,7 @@ class App {
       // window-capture; zonder immediate zou die de Escape zien nádat
       // de popover al dicht is en alsnog de selectie wissen.
       const esc = (fn) => { e.preventDefault(); e.stopImmediatePropagation(); fn() }
+      if (document.querySelector('#wb-spot')) return esc(() => this._toggleSpotlight())
       if (document.querySelector('#math-set')) return esc(() => this._closeMathSettings())
       if (document.querySelector('#fn-ctx')) return esc(() => this._closeFuncMenu())
       if (document.querySelector('#math-pop')) return esc(() => this._closeMathPopover())
@@ -1394,6 +1416,16 @@ class App {
     // (de ✕-greep bestaat ook, maar Delete is de natuurlijke reflex)
     if ((e.key === 'Delete' || e.key === 'Backspace') && this.instruments?.active) {
       return handled(() => { this.instruments.deactivate(); this._updateModeChip() })
+    }
+    // Cijferstoetsen 1-9 (klikkers): direct naar paginanummer.
+    // '1' was voorheen QD's select-sneltoets — 'v' blijft die .
+    if (/^[1-9]$/.test(e.key) && !meta && !e.altKey) {
+      const n = Number(e.key)
+      if (n <= this.doc.pages.length) return handled(() => this.jumpPage(n - 1))
+    }
+    // X → aandacht/spotlight: scherm dimmen met een lichtvlek-volger
+    if ((e.key === 'x' || e.key === 'X') && !meta && !e.altKey) {
+      return handled(() => this._toggleSpotlight())
     }
     if (e.key === 'PageDown') return handled(() => this.stepPage(+1))
     if (e.key === 'PageUp') return handled(() => this.stepPage(-1))
