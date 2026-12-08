@@ -116,9 +116,17 @@ export function drawMathBackground(ctx, cam, W, H, dpr, bg) {
   } else if (info.kind === 'axes' || info.kind === 'axes-num' || info.kind === 'numline') {
     const numbered = info.kind === 'axes-num'
     const numline = info.kind === 'numline'
+    // assen-voorkeuren uit Wiskunde → Instellingen → Assen. Voor een
+    // achtergrondpatroon zijn de "eenheden" de patron-eigen paginawaarden;
+    // 0 = automatisch (adaptieve labelafstand, hele viewport).
+    const ax = bg.axes || {}
+    const posOnly = !!ax.positiveOnly
+    const extX = ax.axisExtentX > 0 ? ax.axisExtentX : 0
+    const extY = ax.axisExtentY > 0 ? ax.axisExtentY : 0
+    const customized = posOnly || extX > 0 || extY > 0
     // adaptieve labelafstand: 1-2-5-reeks zodat labels nooit overlappen
     // en bij normale zoom (~2 dev-px per unit) zichtbaar zijn
-    const lstep = (() => {
+    const autoStep = (() => {
       for (let e = 0; e < 10; e++)
         for (const m of [1, 2, 5]) {
           const s = m * 10 ** e
@@ -126,6 +134,8 @@ export function drawMathBackground(ctx, cam, W, H, dpr, bg) {
         }
       return 5e9
     })()
+    const lstepX = ax.axisStepX > 0 ? ax.axisStepX : autoStep
+    const lstepY = ax.axisStepY > 0 ? ax.axisStepY : autoStep
 
     // assen door de origin met pijltjes
     const drawAxis = (x1d, y1d, x2d, y2d) => {
@@ -143,10 +153,28 @@ export function drawMathBackground(ctx, cam, W, H, dpr, bg) {
       ctx.stroke()
     }
     const axY = devY(0), axX = devX(0)
+    const clipSeg = (a, b, lim) => [Math.max(0, Math.min(a, b)), Math.min(lim, Math.max(a, b))]
+    // x-as: + = rechts; y-as: + = omlaag (labelrichting). seg = het
+    // getekende deel in device-px; bij custom-instellingen komt de
+    // pijl aan het +einde.
+    const xSeg = clipSeg(
+      extX > 0 ? devX(posOnly ? 0 : -extX) : (posOnly ? axX : 0),
+      extX > 0 ? devX(extX) : W, W)
+    const ySeg = clipSeg(
+      extY > 0 ? devY(posOnly ? 0 : -extY) : (posOnly ? axY : 0),
+      extY > 0 ? devY(extY) : H, H)
     if (!numline) {
+      const showX = pMinY <= 0 && pMaxY >= 0 // x-as in beeld
+      const showY = pMinX <= 0 && pMaxX >= 0 // y-as in beeld
       // x-as en y-as (alleen de zichtbare segmenten)
-      if (pMinY <= 0 && pMaxY >= 0) drawAxis(0, axY, W, axY)
-      if (pMinX <= 0 && pMaxX >= 0) drawAxis(axX, H, axX, 0)
+      if (showX) {
+        if (customized) { if (xSeg[1] - xSeg[0] > 2) drawAxis(xSeg[0], axY, xSeg[1], axY) }
+        else drawAxis(0, axY, W, axY)
+      }
+      if (showY) {
+        if (customized) { if (ySeg[1] - ySeg[0] > 2) drawAxis(axX, ySeg[0], axX, ySeg[1]) }
+        else drawAxis(axX, H, axX, 0)
+      }
       // genummerde assen: ticks + labels elke lstep eenheden
       if (numbered) {
         ctx.strokeStyle = axisInk
@@ -155,16 +183,16 @@ export function drawMathBackground(ctx, cam, W, H, dpr, bg) {
         ctx.textAlign = 'center'
         ctx.textBaseline = 'middle'
         ctx.lineWidth = 1 * dpr
-        const showX = pMinY <= 0 && pMaxY >= 0 // x-as in beeld
-        const showY = pMinX <= 0 && pMaxX >= 0 // y-as in beeld
-        const n0 = Math.floor(pMinX / lstep), n1 = Math.ceil(pMaxX / lstep)
-        const m0 = Math.floor(pMinY / lstep), m1 = Math.ceil(pMaxY / lstep)
+        const n0 = Math.floor((posOnly ? 0 : -extX || pMinX) / lstepX)
+        const n1 = Math.ceil((extX || pMaxX) / lstepX)
+        const m0 = Math.floor((posOnly ? 0 : -extY || pMinY) / lstepY)
+        const m1 = Math.ceil((extY || pMaxY) / lstepY)
         if (showX) {
           for (let n = n0; n <= n1; n++) {
-            const v = n * lstep
-            if (v === 0) continue
+            const v = n * lstepX
+            if (v === 0 || (posOnly && v < 0)) continue
             const x = devX(v)
-            if (x < 8 || x > W - 8) continue
+            if (x < 8 || x > W - 8 || x < xSeg[0] - 1 || x > xSeg[1] + 1) continue
             ctx.beginPath()
             ctx.moveTo(x, axY - 4 * dpr); ctx.lineTo(x, axY + 4 * dpr)
             ctx.stroke()
@@ -175,10 +203,10 @@ export function drawMathBackground(ctx, cam, W, H, dpr, bg) {
         if (showY) {
           ctx.textAlign = 'right'
           for (let m = m0; m <= m1; m++) {
-            const v = m * lstep
-            if (v === 0) continue
+            const v = m * lstepY
+            if (v === 0 || (posOnly && v < 0)) continue
             const y = devY(v)
-            if (y < 8 || y > H - 8 || axX - 9 * dpr < 4) continue
+            if (y < 8 || y > H - 8 || axX - 9 * dpr < 4 || y < ySeg[0] - 1 || y > ySeg[1] + 1) continue
             ctx.beginPath()
             ctx.moveTo(axX - 4 * dpr, y); ctx.lineTo(axX + 4 * dpr, y)
             ctx.stroke()
@@ -188,20 +216,23 @@ export function drawMathBackground(ctx, cam, W, H, dpr, bg) {
         }
       }
     } else {
-      // getallenlijn: x-as door y=0 met ticks + labels elke lstep
+      // getallenlijn: x-as door y=0 met ticks + labels
       if (axY >= -4 * dpr && axY <= H + 4 * dpr) {
-        drawAxis(0, axY, W, axY)
+        if (customized) { if (xSeg[1] - xSeg[0] > 2) drawAxis(xSeg[0], axY, xSeg[1], axY) }
+        else drawAxis(0, axY, W, axY)
       }
       ctx.strokeStyle = axisInk
       ctx.fillStyle = axisInk
       ctx.font = `${11 * dpr}px ${FONTS.sans}`
       ctx.textAlign = 'center'
       ctx.textBaseline = 'middle'
-      const n0 = Math.floor(pMinX / lstep), n1 = Math.ceil(pMaxX / lstep)
+      const n0 = Math.floor((posOnly ? 0 : -extX || pMinX) / lstepX)
+      const n1 = Math.ceil((extX || pMaxX) / lstepX)
       for (let n = n0; n <= n1; n++) {
-        const v = n * lstep
+        const v = n * lstepX
+        if (posOnly && v < 0) continue
         const x = devX(v)
-        if (x < 0 || x > W) continue
+        if (x < 0 || x > W || x < xSeg[0] - 1 || x > xSeg[1] + 1) continue
         ctx.beginPath()
         ctx.moveTo(x, axY - 5 * dpr); ctx.lineTo(x, axY + 5 * dpr)
         ctx.stroke()
@@ -254,6 +285,10 @@ export function installBackground(editor, getBg) {
       pattern: bg.pattern || 'blank',
       spacing: bg.spacing,
       theme,
+      // assen-matvoering uit de coördinateninstellingen (Wiskunde →
+      // Instellingen): geldt ook voor áls de assen uit een
+      // achtergrondpatroon komen i.p.v. de math-laag
+      axes: bg.math?.cfg || null,
     })
     // wiskundelaag in dezelfde device-px pass; objecten renderen
     // ongeacht of het coördinatenstelsel zichtbaar is
