@@ -51,6 +51,52 @@ _win = None
 _win_ready = threading.Event()
 _shown_once = False
 
+
+def _force_foreground() -> None:
+    """Breng het whiteboard-venster naar voren op OS-niveau.
+
+    pywebview's show()/restore() laten het venster soms achter het
+   calling-venster achter of zonder taskbar-focus Endslaan; deze
+    Win32-pass zoekt het venster bij titel en doet SW_RESTORE +
+    SetForegroundWindow. Best-effort: faalt stil."""
+    try:
+        import ctypes
+        user32 = ctypes.windll.user32
+        hits = []
+
+        @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+        def _cb(hwnd, _lp):
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            n = user32.GetWindowTextLengthW(hwnd)
+            if not n:
+                return True
+            buf = ctypes.create_unicode_buffer(n + 1)
+            user32.GetWindowTextW(hwnd, buf, n + 1)
+            if "whiteboard" in buf.value.lower():
+                hits.append(hwnd)
+            return True
+
+        user32.EnumWindows(_cb, 0)
+        if not hits:
+            return
+        hwnd = hits[0]
+        user32.ShowWindow(hwnd, 9)      # SW_RESTORE
+        user32.SetForegroundWindow(hwnd)
+        # SetForegroundWindow mag falen als ons proces de foreground
+        # niet bezit; AttachThreadInput-truc om het toch af te dwingen.
+        fg = user32.GetForegroundWindow()
+        if fg and fg != hwnd:
+            cur = ctypes.windll.kernel32.GetCurrentThreadId()
+            ft = user32.GetWindowThreadProcessId(fg, None)
+            if ft and ft != cur:
+                user32.AttachThreadInput(cur, ft, True)
+                user32.SetForegroundWindow(hwnd)
+                user32.BringWindowToTop(hwnd)
+                user32.AttachThreadInput(cur, ft, False)
+    except Exception:
+        pass
+
 # G4.7.4 — lesson delivery + read-back.
 # /__wb_lesson queues a {"__lesson__": …} item on the SAME pending
 # queue (ordering preserved); the webapp drains it via insertLesson()
@@ -216,34 +262,40 @@ class _Handler(SimpleHTTPRequestHandler):
             def _do():
                 global _shown_once
                 try:
-                    if _win_ready.wait(30):
-                        # Self-heal: de pagina is bij warmup éénmalig
-                        # geladen en wordt daarna nooit herladen. Was de
-                        # webapp op dat moment kapot (bv. syntaxfout
-                        # tijdens development) dan blijft het venster
-                        # eeuwig dood. Check of de app echt bootte;
-                        # zo niet → herlaad. evaluate_js faalt stil bij
-                        # navigatie/mid-load → dan niet herladen.
+                    # 'shown'-event kan uitblijven voor hidden-vensters;
+                    # wacht max 30s maar toon sowieso — de gate hier
+                    # blokkeerde het venster eeuwig onzichtbaar.
+                    _win_ready.wait(30)
+                    # Self-heal: de pagina is bij warmup éénmalig
+                    # geladen en wordt daarna nooit herladen. Was de
+                    # webapp op dat moment kapot (bv. syntaxfout
+                    # tijdens development) dan blijft het venster
+                    # eeuwig dood. Check of de app echt bootte;
+                    # zo niet → herlaad. evaluate_js faalt stil bij
+                    # navigatie/mid-load → dan niet herladen.
+                    try:
+                        healthy = _win.evaluate_js(
+                            "!!(window.__wb"
+                            " && document.querySelector('#board'))")
+                    except Exception:
+                        healthy = True
+                    # None = evaluatie niet mogelijk (mid-load e.d.)
+                    # → niet herladen; alleen een expliciete
+                    # 'app niet geboot' triggert de reload.
+                    if healthy is False or healthy == "false":
                         try:
-                            healthy = _win.evaluate_js(
-                                "!!(window.__wb"
-                                " && document.querySelector('#board'))")
+                            _win.evaluate_js("location.reload()")
                         except Exception:
-                            healthy = True
-                        # None = evaluatie niet mogelijk (mid-load e.d.)
-                        # → niet herladen; alleen een expliciete
-                        # 'app niet geboot' triggert de reload.
-                        if healthy is False or healthy == "false":
-                            try:
-                                _win.evaluate_js("location.reload()")
-                            except Exception:
-                                pass
-                        _win.show()
-                        if not _shown_once:
-                            _win.maximize()
-                            _shown_once = True
-                        else:
-                            _win.restore()
+                            pass
+                    _win.show()
+                    if not _shown_once:
+                        _win.maximize()
+                        _shown_once = True
+                    else:
+                        _win.restore()
+                    # venster eindigt soms achter de opener of
+                    # zonder taskbar-aandacht → force foreground
+                    _force_foreground()
                 except Exception:
                     pass
             threading.Thread(target=_do, daemon=True).start()
@@ -259,6 +311,18 @@ class _Handler(SimpleHTTPRequestHandler):
             if isinstance(items, list):
                 with _pending_lock:
                     _pending.extend(items)
+            self.send_response(204)
+            self.end_headers()
+            return
+        if self.path == "/__wb_fullscreen":
+            # F11/toolbar-knop → OS-fullscreen van het pywebview-venster
+            def _do():
+                try:
+                    if _win is not None:
+                        _win.toggle_fullscreen()
+                except Exception:
+                    pass
+            threading.Thread(target=_do, daemon=True).start()
             self.send_response(204)
             self.end_headers()
             return

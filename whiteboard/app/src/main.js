@@ -455,6 +455,11 @@ class App {
       e.stopPropagation()
       this._openMathHub(math)
     })
+    const fs = $('#tb-fs')
+    if (fs) fs.addEventListener('click', (e) => {
+      e.stopPropagation()
+      this._toggleFullscreen()
+    })
     // statusbalk-paginanavigatie (altijd zichtbaar, ook zonder sidebar)
     $('#st-prev')?.addEventListener('click', () => this.stepPage(-1))
     $('#st-next')?.addEventListener('click', () => this.stepPage(+1))
@@ -974,6 +979,20 @@ class App {
     return 'browser'
   }
 
+  // F11 of de ⛶-knop: in de pywebview-host togglet de host het
+  // OS-venster (endpoint /__wb_fullscreen); in een gewone browser
+  // valt dit terug op de Fullscreen API van het document.
+  async _toggleFullscreen() {
+    try {
+      const r = await fetch('/__wb_fullscreen', { method: 'POST' })
+      if (r.ok) return
+    } catch { /* geen host → browser-pad */ }
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen()
+      else await document.documentElement.requestFullscreen()
+    } catch { /* fullscreen niet toegestaan → negeer */ }
+  }
+
   // .mwbd-export (3C.6.5): standalone ZIP-archief met document.json +
   // manifest + alle benodigde archiefafbeeldingen. Strikt: bij één
   // ontbrekende/corrupte blob wordt er géén download gestart.
@@ -1335,6 +1354,12 @@ class App {
   // ---------- globale toetsenbordnavigatie ----------
   _onGlobalKey(e) {
     if (this._areaPick) return // sleep-selectie Captureert alle toetsen
+    // F11 → fullscreen (pywebview-host of browser-API)
+    if (e.key === 'F11') {
+      e.preventDefault(); e.stopPropagation()
+      this._toggleFullscreen()
+      return
+    }
     if (isEditable(e.target)) return
     const meta = e.ctrlKey || e.metaKey
     if (meta && e.altKey) return // browser/OS-reserved combinaties
