@@ -1397,6 +1397,19 @@ class App {
     }
     if (e.key === 'PageDown') return handled(() => this.stepPage(+1))
     if (e.key === 'PageUp') return handled(() => this.stepPage(-1))
+    // Klikkers/afstandsbediening: ←/→ = vorige/volgende pagina. Alleen
+    // als er géén objectselectie is — met een selectie is een pijltje
+    // de QD-nudge (object vers CLOCKZWAAR). PageUp/Down blijft de
+    // selector-onafhankelijke variant.
+    if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') &&
+        !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+      const qdSel = this.qd?.editor?.selection
+      const hasQd = !!(qdSel && (qdSel.size > 0))
+      const hasMath = !!(this.mathOverlay?.selection?.size > 0)
+      if (!hasQd && !hasMath) {
+        return handled(() => this.stepPage(e.key === 'ArrowRight' ? +1 : -1))
+      }
+    }
     if (e.altKey && e.key === 'ArrowDown') return handled(() => this.moveActive(this.active, +1))
     if (e.altKey && e.key === 'ArrowUp') return handled(() => this.moveActive(this.active, -1))
     if (e.key === 'Home' && !meta) return handled(() => this.jumpPage(0))

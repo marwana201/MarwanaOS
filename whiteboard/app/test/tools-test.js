@@ -273,6 +273,32 @@ async function main() {
     report('geo-pop: pijl activeert arrow-tool', app.qd.editor.tool === 'arrow', app.qd.editor.tool)
   }
 
+  // ===================== J. Klikker-toetsen (pijltjes = paginanav) =====================
+  {
+    const i0 = app.doc.pages.indexOf(app.active)
+    const key = (k) => window.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }))
+    key('ArrowRight')
+    await sleep(30)
+    const i1 = app.doc.pages.indexOf(app.active)
+    report('klikker: → volgende pagina', i1 === Math.min(i0 + 1, app.doc.pages.length - 1), `${i0}→${i1}`)
+    key('ArrowLeft')
+    await sleep(30)
+    report('klikker: ← terug', app.doc.pages.indexOf(app.active) === i0)
+    // met een QD-selectie is een pijltje de object-nudge, géén paginanav
+    const pg = app.active
+    const sid = pg.store.all().find((r) => ['geo', 'draw', 'ink'].includes(r.type))?.id
+    if (sid != null) {
+      pg.store.select?.(sid)
+      app.qd?.editor?.selection?.add?.(sid)
+      const i2 = app.doc.pages.indexOf(app.active)
+      key('ArrowRight')
+      await sleep(30)
+      report('klikker: pijltje met selectie = géén paginanav', app.doc.pages.indexOf(app.active) === i2)
+      app.qd?.editor?.selection?.delete?.(sid)
+    }
+    app.qd?.editor?.setTool?.('select')
+  }
+
   finish()
 }
 
