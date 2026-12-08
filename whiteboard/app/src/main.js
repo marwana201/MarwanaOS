@@ -558,6 +558,7 @@ class App {
     item('Rekenmachine', () => this.calculator.toggle(), this.calculator.visible ? 'verberg' : 'toon')
     item('Aandacht-scherm', () => this._toggleSpotlight(), 'X — dim + spotlight')
     sep()
+    item('Whiteboard herladen', () => location.reload(), 'update laden')
     if (!inLesson) {
       const recent = this.docStore.backend.list().slice(0, 8)
       if (recent.length) {
@@ -3835,6 +3836,8 @@ export async function boot() {
       .then((j) => j?.v)
       .catch(() => null)
     if (v0) {
+      let busyTicks = 0
+      let busyToasted = false
       setInterval(async () => {
         // iek state-report: de host-read-back (/__wb_state)
         // blijft zo ook zonder save-activiteit vers
@@ -3842,10 +3845,23 @@ export async function boot() {
         try {
           const v = await fetch('/__wb_version', { cache: 'no-store' })
             .then((r) => (r.ok ? r.json() : null))
-          if (!v || v.v === v0) return
+          if (!v || v.v === v0) { busyTicks = 0; busyToasted = false; return }
           const busy = document.body.classList.contains('lesson-mode') ||
             !!document.querySelector('.modal-backdrop, #math-pop, #math-set, #bg-pop, #doc-menu, #lesson-timer')
-          if (busy) { app._toast?.('Update beschikbaar — herlaad het whiteboard voor de nieuwste versie'); return }
+          if (busy) {
+            busyTicks++
+            // Blijft de app continue "bezig" (open menu/paneel) dan
+            // blokkeerde de auto-herlaad ONEINDIG — de pagina draaide
+            // dan eindeloos verouderde JS. Na ~5 min toch herladen:
+            // een Update is beter dan permanent stale.
+            if (busyTicks < 15) {
+              if (!busyToasted) {
+                busyToasted = true
+                app._toast?.('Update beschikbaar — sluit menu's of gebruik ⋮ → "Whiteboard herladen"')
+              }
+              return
+            }
+          }
           location.reload()
         } catch { /* host weg of offline — negeren */ }
       }, 20000)
