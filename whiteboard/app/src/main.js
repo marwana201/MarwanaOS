@@ -1838,6 +1838,9 @@ class App {
     this._mathToggleRow(secBody, 'X-as', 'showAxesX')
     this._mathToggleRow(secBody, 'Y-as', 'showAxesY')
     this._mathToggleRow(secBody, 'Snapping', 'snap')
+    // assen-matvoering: het meest gevraagde direct zichtbaar;
+    // stap/aslengte/origin blijven in Instellingen…
+    this._mathToggleRow(secBody, 'Alleen positieve assen', 'positiveOnly')
 
     // object-interactie: selecteren/verplaatsen + eigen undo/redo
     const selRow = document.createElement('label')
