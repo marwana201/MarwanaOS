@@ -224,6 +224,17 @@ async function main() {
       `${openSecs.length} open`)
     report('mathpop: formule-item', !!document.querySelector('#math-pop [class]') &&
       [...document.querySelectorAll('#math-pop .bg-opt-label')].some((s) => s.textContent.includes('Formule')))
+    // Assen = eigen sectie met alle assen-controls op één plek
+    const assenSec = secs.find((d) => d.querySelector('.math-sec-head')?.textContent === 'Assen')
+    const assenTxt = assenSec ? assenSec.textContent : ''
+    report('mathpop: Assen-sectie compleet',
+      !!assenSec && assenTxt.includes('positieve assen') &&
+      assenTxt.includes('Stap X') && assenTxt.includes('Aslengte Y'),
+      assenTxt.slice(0, 120))
+    // Weergave bevat geen assen-dubbelingen meer
+    const dispSec = secs.find((d) => d.querySelector('.math-sec-head')?.textContent === 'Weergave & instellingen')
+    const dispTxt = dispSec ? dispSec.textContent : ''
+    report('mathpop: Weergave zonder assen-dups', !dispTxt.includes('positieve assen') && !dispTxt.includes('Stap X'))
     app._closeMathPopover()
   }
 

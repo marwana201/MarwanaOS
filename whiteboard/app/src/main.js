@@ -1731,6 +1731,23 @@ class App {
     return cb
   }
 
+  // numeriek instelveld (origin/schaal/stap/aslengte); 'change' = bij blur/Enter
+  _mathNumRow(pop, label, get, set) {
+    const row = document.createElement('div')
+    row.className = 'bg-spacing'
+    const lab = document.createElement('label'); lab.textContent = label
+    const inp = document.createElement('input')
+    inp.type = 'number'; inp.step = 'any'
+    inp.value = get()
+    inp.addEventListener('change', () => {
+      const v = Number(inp.value)
+      if (Number.isFinite(v)) set(v)
+    })
+    row.appendChild(lab); row.appendChild(inp)
+    pop.appendChild(row)
+    return inp
+  }
+
   // ---------- verenigde wiskundewerkplek ----------
   // Eén popover voor alle wiskundige functies: objecten, algebra &
   // functies, en coördinaten/instellingen. Vervangt de vroegere
@@ -1831,16 +1848,26 @@ class App {
     instItem('setsquare', 'Geodriehoek', 'verplaatsen · draaien · langs zijden tekenen')
     instItem('compass', 'Passer', 'plaatsen · straal · cirkelbogen tekenen')
 
-    // --- weergave & instellingen: toggles, select, history, advanced ---
-    cap('Weergave & instellingen')
-    this._mathToggleRow(secBody, 'Coördinatenstelsel', 'enabled')
-    this._mathToggleRow(secBody, 'Raster', 'showGrid')
+    // --- assen: alles op één plek (visibility, positief, maatvoering) ---
+    cap('Assen')
+    this._mathToggleRow(secBody, 'Coördinatenstelsel tonen', 'enabled')
     this._mathToggleRow(secBody, 'X-as', 'showAxesX')
     this._mathToggleRow(secBody, 'Y-as', 'showAxesY')
-    this._mathToggleRow(secBody, 'Snapping', 'snap')
-    // assen-matvoering: het meest gevraagde direct zichtbaar;
-    // stap/aslengte/origin blijven in Instellingen…
     this._mathToggleRow(secBody, 'Alleen positieve assen', 'positiveOnly')
+    const mcfg = mathConfig(page)
+    this._mathNumRow(secBody, 'Stap X-as (0 = auto)', () => mcfg.axisStepX, (v) => this._setMath({ axisStepX: v > 0 ? v : 0 }))
+    this._mathNumRow(secBody, 'Stap Y-as (0 = auto)', () => mcfg.axisStepY, (v) => this._setMath({ axisStepY: v > 0 ? v : 0 }))
+    this._mathNumRow(secBody, 'Aslengte X (0 = hele weergave)', () => mcfg.axisExtentX, (v) => this._setMath({ axisExtentX: v > 0 ? v : 0 }))
+    this._mathNumRow(secBody, 'Aslengte Y (0 = hele weergave)', () => mcfg.axisExtentY, (v) => this._setMath({ axisExtentY: v > 0 ? v : 0 }))
+    const axNote = document.createElement('div')
+    axNote.className = 'bg-pop-note'
+    axNote.textContent = 'Geldt ook voor assen uit Achtergrond ("Assen met getallen" e.d.). 0 = automatisch.'
+    secBody.appendChild(axNote)
+
+    // --- weergave & instellingen: raster, snapping, object-interactie ---
+    cap('Weergave & instellingen')
+    this._mathToggleRow(secBody, 'Raster', 'showGrid')
+    this._mathToggleRow(secBody, 'Snapping', 'snap')
 
     // object-interactie: selecteren/verplaatsen + eigen undo/redo
     const selRow = document.createElement('label')
@@ -1928,50 +1955,17 @@ class App {
     head.textContent = 'Coördinatenstelsel — geometrie'
     pop.appendChild(head)
 
-    const field = (label, get, set) => {
-      const row = document.createElement('div')
-      row.className = 'bg-spacing'
-      const lab = document.createElement('label'); lab.textContent = label
-      const inp = document.createElement('input')
-      inp.type = 'number'; inp.step = 'any'
-      inp.value = get()
-      inp.addEventListener('change', () => {
-        const v = Number(inp.value)
-        if (Number.isFinite(v)) set(v)
-      })
-      row.appendChild(lab); row.appendChild(inp)
-      pop.appendChild(row)
-    }
-    field('Oorsprong X (pagina-px)', () => cfg.origin.x, (v) => this._setMath({ origin: { x: v } }))
-    field('Oorsprong Y (pagina-px)', () => cfg.origin.y, (v) => this._setMath({ origin: { y: v } }))
-    field('Schaal X (px/eenh.)', () => cfg.scale.x, (v) => this._setMath({ scale: { x: Math.max(1, v) } }))
-    field('Schaal Y (px/eenh.)', () => cfg.scale.y, (v) => this._setMath({ scale: { y: Math.max(1, v) } }))
-    field('Rasterafstand (wiskundig)', () => cfg.gridStep, (v) => this._setMath({ gridStep: Math.max(0.001, v) }))
-    field('Snaptolerantie (px)', () => cfg.snapTolerance, (v) => this._setMath({ snapTolerance: v }))
-
-    // --- assen: richtingen + handmatige maatvoering (standaard auto) ---
-    const axCap = document.createElement('div')
-    axCap.className = 'bg-pop-head'
-    axCap.textContent = 'Assen'
-    pop.appendChild(axCap)
-    const check = (label, get, set) => {
-      const row = document.createElement('label')
-      row.className = 'bg-opt bg-math-toggle'
-      const cb = document.createElement('input')
-      cb.type = 'checkbox'; cb.checked = get()
-      cb.addEventListener('change', () => set(cb.checked))
-      const t = document.createElement('span'); t.textContent = label
-      row.append(cb, t)
-      pop.appendChild(row)
-    }
-    check('Alleen positieve assen', () => !!cfg.positiveOnly, (v) => this._setMath({ positiveOnly: v }))
-    field('Stap X-as (0 = auto)', () => cfg.axisStepX, (v) => this._setMath({ axisStepX: v > 0 ? v : 0 }))
-    field('Stap Y-as (0 = auto)', () => cfg.axisStepY, (v) => this._setMath({ axisStepY: v > 0 ? v : 0 }))
-    field('Aslengte X (0 = auto)', () => cfg.axisExtentX, (v) => this._setMath({ axisExtentX: v > 0 ? v : 0 }))
-    field('Aslengte Y (0 = auto)', () => cfg.axisExtentY, (v) => this._setMath({ axisExtentY: v > 0 ? v : 0 }))
+    // coördinatenstelsel: origin/schaal/raster (assen-instellingen
+    // staan in de hub-sectie 'Assen' — daar is alles op één plek)
+    this._mathNumRow(pop, 'Oorsprong X (pagina-px)', () => cfg.origin.x, (v) => this._setMath({ origin: { x: v } }))
+    this._mathNumRow(pop, 'Oorsprong Y (pagina-px)', () => cfg.origin.y, (v) => this._setMath({ origin: { y: v } }))
+    this._mathNumRow(pop, 'Schaal X (px/eenh.)', () => cfg.scale.x, (v) => this._setMath({ scale: { x: Math.max(1, v) } }))
+    this._mathNumRow(pop, 'Schaal Y (px/eenh.)', () => cfg.scale.y, (v) => this._setMath({ scale: { y: Math.max(1, v) } }))
+    this._mathNumRow(pop, 'Rasterafstand (wiskundig)', () => cfg.gridStep, (v) => this._setMath({ gridStep: Math.max(0.001, v) }))
+    this._mathNumRow(pop, 'Snaptolerantie (px)', () => cfg.snapTolerance, (v) => this._setMath({ snapTolerance: v }))
     const note = document.createElement('div')
     note.className = 'bg-pop-note'
-    note.textContent = 'Y-as wijst omhoog; 1 wiskundige eenheid = schaal px op het canvas. Assen: 0 = automatisch — stap past zich aan de zoom aan, lengte = hele weergave.'
+    note.textContent = 'Y-as wijst omhoog; 1 wiskundige eenheid = schaal px op het canvas. Assen (stap, lengte, positief) stel je in via Wiskunde → Assen.'
     pop.appendChild(note)
 
     document.body.appendChild(pop)
