@@ -22,6 +22,7 @@ Frozen: MarwanaOS-Whiteboard.exe (zie MarwanaOS-Whiteboard.spec)
 """
 from __future__ import annotations
 
+import base64
 import functools
 import json
 import os
@@ -260,6 +261,59 @@ class _Handler(SimpleHTTPRequestHandler):
                     _pending.extend(items)
             self.send_response(204)
             self.end_headers()
+            return
+        if self.path == "/__wb_save":
+            # Bestands-export vanuit de webapp: WebView2 levert
+            # anchor-downloads niet betrouwbaar af, dus de bytes komen
+            # hier binnen en worden direct naar de Downloads-map
+            # geschreven. Antwoord bevat het echte pad voor de toast.
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                if n > 96 * 1024 * 1024:
+                    self.rfile.read(min(n, 96 * 1024 * 1024))
+                    self.send_response(413)
+                    self.end_headers()
+                    return
+                data = json.loads(self.rfile.read(n) or b"{}")
+            except Exception:
+                data = None
+            name = data.get("name") if isinstance(data, dict) else None
+            b64 = data.get("data") if isinstance(data, dict) else None
+            ok = False
+            path = ""
+            if isinstance(name, str) and isinstance(b64, str) and b64:
+                safe = "".join(
+                    c for c in name if c.isalnum() or c in "._- ()")[:120]
+                ext = Path(safe).suffix.lower()
+                if ext not in (".pdf", ".mwbd", ".png", ".jpg", ".jpeg"):
+                    self.send_response(400)
+                    self.end_headers()
+                    return
+                try:
+                    raw = base64.b64decode(b64)
+                    outdir = Path.home() / "Downloads"
+                    try:
+                        outdir.mkdir(parents=True, exist_ok=True)
+                    except Exception:
+                        outdir = Path.home() / "Documents"
+                        outdir.mkdir(parents=True, exist_ok=True)
+                    target = outdir / safe
+                    stem, suf = target.stem, target.suffix
+                    i = 1
+                    while target.exists():
+                        target = outdir / f"{stem} ({i}){suf}"
+                        i += 1
+                    target.write_bytes(raw)
+                    ok = True
+                    path = str(target)
+                except Exception:
+                    ok = False
+            body = json.dumps({"ok": ok, "path": path}).encode()
+            self.send_response(200 if ok else 500)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
             return
         if self.path == "/__wb_lesson":
             # G4.7.4: queue a lesson payload for insertLesson() in the

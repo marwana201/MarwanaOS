@@ -940,6 +940,40 @@ class App {
     this.library?.render?.()
   }
 
+  // Sla een blob op. In de pywebview-host levert WebView2
+  // anchor-downloads niet betrouwbaar af; die host heeft /__wb_save
+  // die de bytes naar de Downloads-map schrijft en het pad teruggeeft.
+  // Zonder endpoint (browser/dev-server) → gewone download.
+  // Retour: 'host' | 'browser'
+  async _saveBlob(blob, filename) {
+    try {
+      const b64 = await new Promise((res, rej) => {
+        const fr = new FileReader()
+        fr.onload = () => res(String(fr.result).split(',')[1] || '')
+        fr.onerror = rej
+        fr.readAsDataURL(blob)
+      })
+      const r = await fetch('/__wb_save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: filename, data: b64 }),
+      })
+      if (r.ok) {
+        const j = await r.json().catch(() => ({}))
+        if (j.ok) {
+          this._toast(`Opgeslagen: ${j.path}`)
+          return 'host'
+        }
+      }
+    } catch { /* geen host-endpoint → browser-pad */ }
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(blob)
+    a.download = filename
+    document.body.appendChild(a); a.click(); a.remove()
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000)
+    return 'browser'
+  }
+
   // .mwbd-export (3C.6.5): standalone ZIP-archief met document.json +
   // manifest + alle benodigde archiefafbeeldingen. Strikt: bij één
   // ontbrekende/corrupte blob wordt er géén download gestart.
@@ -947,11 +981,9 @@ class App {
     if (!this.docStore.serialize()) return // bump modified_at + null-check
     try {
       const blob = await buildMwbdArchive(this.doc)
-      const a = document.createElement('a')
-      a.href = URL.createObjectURL(blob)
-      a.download = this.doc.document_name.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').toLowerCase() + '.mwbd'
-      a.click()
-      setTimeout(() => URL.revokeObjectURL(a.href), 5000)
+      const fname = (this.doc.document_name.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').toLowerCase() || 'document') + '.mwbd'
+      const how = await this._saveBlob(blob, fname)
+      if (how === 'browser') this._toast(`Document geëxporteerd: ${fname}`)
     } catch (e) {
       alert('Export mislukt: ' + (e.message || e))
     }
@@ -3454,13 +3486,12 @@ class App {
           await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
           this._toast('Schermafbeelding gekopieerd naar klembord')
         } catch (ce) {
-          // clipboard niet beschikbaar → download als fallback
-          const a = document.createElement('a')
-          a.href = URL.createObjectURL(blob)
-          a.download = `bord-${Date.now()}.png`
-          document.body.appendChild(a); a.click(); a.remove()
-          setTimeout(() => URL.revokeObjectURL(a.href), 10000)
-          this._toast('Klembord niet beschikbaar — afbeelding gedownload')
+          // clipboard niet beschikbaar → bestand opslaan als fallback
+          const fname = `bord-${Date.now()}.png`
+          const how = await this._saveBlob(blob, fname)
+          this._toast(how === 'host'
+            ? 'Klembord niet beschikbaar — afbeelding opgeslagen'
+            : 'Klembord niet beschikbaar — afbeelding gedownload')
         }
       } catch (e) {
         console.warn('copy-region mislukt', e)
@@ -3524,12 +3555,9 @@ class App {
       // echte PDF-bestand (geen printdialoog): JPEG-XObjects per pagina
       const bytes = buildPdf(images, format === 'auto' ? null : format)
       const blob = pdfBlob(bytes)
-      const a = document.createElement('a')
-      a.href = URL.createObjectURL(blob)
-      a.download = `${(this.doc.document_name || 'whiteboard').replace(/[\\/:*?"<>|]/g, '_')}.pdf`
-      document.body.appendChild(a); a.click(); a.remove()
-      setTimeout(() => URL.revokeObjectURL(a.href), 10000)
-      this._toast(`PDF opgeslagen: ${a.download}`)
+      const fname = `${(this.doc.document_name || 'whiteboard').replace(/[\\/:*?"<>|]/g, '_')}.pdf`
+      const how = await this._saveBlob(blob, fname)
+      if (how === 'browser') this._toast(`PDF opgeslagen: ${fname}`)
     } catch (e) {
       console.error('PDF-export mislukt:', e)
       alert('PDF-export is mislukt: ' + (e.message || e))
