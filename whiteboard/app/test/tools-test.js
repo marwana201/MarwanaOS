@@ -215,7 +215,7 @@ async function main() {
     const secs = [...document.querySelectorAll('#math-pop .math-sec')]
     report('mathpop: secties', secs.length >= 5, `${secs.length} secties`)
     const openSecs = secs.filter((d) => d.open)
-    report('mathpop: opensecties', openSecs.length >= 2 && openSecs.length <= 4, `${openSecs.length} open`)
+    report('mathpop: alles standaard ingeklapt', openSecs.length === 0, `${openSecs.length} open`)
     report('mathpop: formule-item', !!document.querySelector('#math-pop [class]') &&
       [...document.querySelectorAll('#math-pop .bg-opt-label')].some((s) => s.textContent.includes('Formule')))
     app._closeMathPopover()

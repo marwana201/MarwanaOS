@@ -1669,8 +1669,8 @@ class App {
     head.textContent = 'Wiskunde — alleen deze pagina'
     pop.appendChild(head)
 
-    // secties zijn inklapbaar (<details>) — de popover telde voorheen
-    // ~40 items in één lange lijst; nu open je alleen wat je nodig hebt
+    // secties zijn inklapbaar (<details>) en ALLES is standaard
+    // ingeklapt — de popover is zo in één oogopslag te overzien
     let secBody = pop
     const cap = (text, open = false) => {
       const det = document.createElement('details')
@@ -1699,7 +1699,7 @@ class App {
     }
 
     // --- wiskundige objecten ---
-    cap('Wiskundige objecten', true)
+    cap('Wiskundige objecten')
     for (const id of ['point', 'segment', 'line', 'ray', 'vector', 'circle', 'triangle', 'polygon', 'angle'])
       item(id)
     cap('Coördinaten')
@@ -1707,7 +1707,7 @@ class App {
       item(id)
 
     // --- algebra & functies ---
-    cap('Algebra & functies', true)
+    cap('Algebra & functies')
     item('formule', 'Formule invoegen', 'MathLive — typ bijv. x^2 of \frac{a}{b}')
     item('function', 'Functie / grafiek')
     item('expressie', 'Wiskundige tekst')
@@ -1754,7 +1754,7 @@ class App {
     instItem('compass', 'Passer', 'plaatsen · straal · cirkelbogen tekenen')
 
     // --- coördinaten & instellingen ---
-    cap('Coördinaten & instellingen', true)
+    cap('Coördinaten & instellingen')
     this._mathToggleRow(secBody, 'Coördinatenstelsel', 'enabled')
     this._mathToggleRow(secBody, 'Raster', 'showGrid')
     this._mathToggleRow(secBody, 'X-as', 'showAxesX')
