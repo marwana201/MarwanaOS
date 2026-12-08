@@ -94,6 +94,18 @@ def _force_foreground() -> None:
                 user32.SetForegroundWindow(hwnd)
                 user32.BringWindowToTop(hwnd)
                 user32.AttachThreadInput(cur, ft, False)
+        # FG-lock blijft voor HTTP-threads gelden → TOPMOST-flash:
+        # even boven álles (incl. taskbar vensters) paints het venster
+        # zichtbaar, daarna normale z-order. Werkt uit élke thread.
+        swp = 0x0001 | 0x0002 | 0x0040  # NOSIZE|NOMOVE|SHOWWINDOW
+        try:
+            user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, swp)   # TOPMOST
+            time.sleep(0.6)
+            user32.SetWindowPos(hwnd, -2, 0, 0, 0, 0, swp)   # NOTOPMOST
+            user32.BringWindowToTop(hwnd)
+            user32.SetForegroundWindow(hwnd)
+        except Exception:
+            pass
     except Exception:
         pass
 
