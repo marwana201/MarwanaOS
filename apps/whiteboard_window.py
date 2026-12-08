@@ -172,6 +172,13 @@ class _Handler(SimpleHTTPRequestHandler):
         # index.js + oude palette.js) gaf een module-SyntaxError en
         # dus een volledig dode whiteboard-pagina.
         self.send_header("Cache-Control", "no-store")
+        # Clear-Site-Data op HTML: no-store voorkomt NIEUWE cache-
+        #.entries, maar een reeds gecachte oude module (van vóór
+        # no-store) kan heuristic served blijven — precies de
+        # "nieuwe main.js + oude config.js"-mix die we_live zag.
+        # "cache" wist alleen de HTTP-cache, nooit localStorage.
+        if self.path.split("?", 1)[0].endswith(".html"):
+            self.send_header("Clear-Site-Data", '"cache"')
         super().end_headers()
 
     def do_GET(self):
@@ -302,6 +309,23 @@ class _Handler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        clean_path = self.path.split("?", 1)[0]
+        if clean_path.endswith(".html"):
+            fs_path = Path(self.translate_path(clean_path))
+            if fs_path.is_file():
+                try:
+                    from core.webview_i18n import inject_webview_i18n
+
+                    html_text = fs_path.read_text(encoding="utf-8")
+                    body = inject_webview_i18n(html_text, prefixes=("whiteboard.",)).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                except Exception:
+                    pass
         return super().do_GET()
 
     def do_POST(self):
