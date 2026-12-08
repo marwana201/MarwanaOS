@@ -45,6 +45,7 @@ export class LessonTimer {
     this._timer = null
     this._drag = null
     this._pos = null      // {x,y} css px; null = default rechtsonder
+    this._chipPos = null  // {x,y} css px binnen boardEl; null = default
   }
 
   get elapsed() {
@@ -96,10 +97,14 @@ export class LessonTimer {
   }
 
   hide() {
-    this.pause()
+    // Met de bord-chip aan blijft de klok doorlopen: de chip ís dan
+    // de zichtbare timer ("nog 5 min"-signaal voor de klas). Alleen
+    // zonder chip pauzeert/verbergt dit paneel de meting.
+    if (!this.boardOn) this.pause()
     if (this.el) { this.el.remove(); this.el = null }
-    this._hideBoardChip()
+    if (!this.boardOn) this._hideBoardChip()
     clearInterval(this._timer); this._timer = null
+    this._arm() // chip moet blijven tikken zonder paneel
   }
 
   // ---------- bord-chip: countdown direct op het canvas ----------
@@ -117,15 +122,59 @@ export class LessonTimer {
     const c = document.createElement('div')
     c.className = 'lt-board-chip'
     c.textContent = '–:––'
+    if (this._chipPos) {
+      c.style.left = this._chipPos.x + 'px'
+      c.style.top = this._chipPos.y + 'px'
+      c.style.bottom = 'auto'
+      c.style.transform = 'none'
+    }
     this.boardEl.appendChild(c)
     this.boardChip = c
+    this._bindChip(c)
   }
 
   _hideBoardChip() {
     if (this.boardChip) { this.boardChip.remove(); this.boardChip = null }
   }
 
-  destroy() { this.hide() }
+  destroy() { this.boardOn = false; this.hide(); this._hideBoardChip() }
+
+  // ---------- bord-chip: slepen + klik=pauze ----------
+  // De chip is versleepbaar binnen het bordvlak; een klik zonder
+  // Sleep start/pauzeert de meting. Positie blijft bewaard zolang
+  // de app draait (chip overleeft het verbergen van het paneel).
+  _bindChip(c) {
+    let sx = 0, sy = 0, ox = 0, oy = 0, moved = false
+    const down = (e) => {
+      if (e.button !== 0) return
+      const r = c.getBoundingClientRect()
+      const br = this.boardEl.getBoundingClientRect()
+      sx = e.clientX; sy = e.clientY
+      ox = r.left - br.left; oy = r.top - br.top
+      moved = false
+      const move = (ev) => {
+        const dx = ev.clientX - sx, dy = ev.clientY - sy
+        if (!moved && Math.hypot(dx, dy) < 4) return
+        moved = true
+        const cw = c.offsetWidth, ch = c.offsetHeight
+        const bw = br.width, bh = br.height
+        const x = Math.min(Math.max(0, ox + dx), Math.max(0, bw - cw))
+        const y = Math.min(Math.max(0, oy + dy), Math.max(0, bh - ch))
+        this._chipPos = { x, y }
+        c.style.left = x + 'px'; c.style.top = y + 'px'
+        c.style.bottom = 'auto'; c.style.transform = 'none'
+      }
+      const up = () => {
+        window.removeEventListener('pointermove', move)
+        window.removeEventListener('pointerup', up)
+        if (!moved) this.toggleRun() // tik = start/pauze
+      }
+      window.addEventListener('pointermove', move)
+      window.addEventListener('pointerup', up)
+      e.preventDefault()
+    }
+    c.addEventListener('pointerdown', down)
+  }
 
   // -----------besturing ----------
   toggleRun() {
@@ -185,15 +234,19 @@ export class LessonTimer {
   }
 
   _tick() {
-    if (!this.el) return
+    if (!this.el && !this.boardChip) {
+      clearInterval(this._timer); this._timer = null
+      return
+    }
     if (this.mode === 'down' && !this._ended && this.remaining <= 0 && (this.running || this.elapsed >= this._duration)) {
       this._ended = true
       this.running = false
       this._base = this._duration
-      this.el.classList.add('lt-ended')
+      this.el?.classList.add('lt-ended')
       this._beep()
     }
-    this._sync()
+    if (this.el) this._sync()
+    else this._syncBoardChip()
   }
 
   _sync() {

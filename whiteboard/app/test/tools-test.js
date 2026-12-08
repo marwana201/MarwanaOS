@@ -204,8 +204,12 @@ async function main() {
     await sleep(300)
     report('timer: chip toont resttijd', /^nog \d{2}:\d{2}/.test(chip.textContent), chip.textContent)
     report('timer: <5min → warn', chip.classList.contains('lt-warn'))
-    t.hide() // chip moet meeklikken
-    report('timer: hide ruimt chip op', !document.querySelector('.lt-board-chip'))
+    t.hide() // paneel weg, maar de bord-chip blijft doorlopen
+    report('timer: hide behoudt bord-chip', !!document.querySelector('.lt-board-chip'))
+    t.show()
+    t.toggleBoard() // bord-weergave uit → chip weg
+    report('timer: toggleBoard ruimt chip op', !document.querySelector('.lt-board-chip'))
+    t.hide()
   }
 
   // ===================== G. WISKUNDE-popover secties =====================
