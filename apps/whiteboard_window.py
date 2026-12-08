@@ -206,6 +206,27 @@ class _Handler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if self.path.startswith("/__wb_eval"):
+            # Live-diagnostiek: evaluated een JS-expressie in het
+            # webview en returned het resultaat. Voor debug/read-back
+            # (bv. window.__wbProbe()). Alleen localhost-bereikbaar.
+            from urllib.parse import urlparse, parse_qs
+            qs = parse_qs(urlparse(self.path).query)
+            expr = (qs.get("expr") or [""])[0][:8000]
+            result = None
+            if _win is not None and expr:
+                try:
+                    result = _win.evaluate_js(expr)
+                except Exception as exc:
+                    result = f"__eval_error__ {exc}"
+            body = json.dumps({"ok": result is not None,
+                               "result": result}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path == "/__wb_pending":
             with _pending_lock:
                 items = _pending[:]

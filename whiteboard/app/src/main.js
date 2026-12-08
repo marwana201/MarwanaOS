@@ -3789,6 +3789,41 @@ export async function boot() {
   app.libraryStore.recordOpen(app.doc.document_id)
   app.library.show()
   window.__wb = app // debug/toegang voor tests
+  // Live-diagnostiek voor de host (/__wb_eval): synchronisch JSON-
+  // snapshot van de echte config — geen promises, geen imports.
+  window.__wbProbe = () => {
+    try {
+      const d = app.doc, p = app.active
+      const mc = p ? mathConfig(p) : null
+      return JSON.stringify({
+        href: location.href,
+        doc: d?.document_name ?? null,
+        pages: d?.pages?.length ?? 0,
+        active: p && d ? d.pages.indexOf(p) : -1,
+        lesson: !!app.lesson,
+        tool: app.qd?.editor?.tool ?? null,
+        docGrid: d?.settings?.grid ?? null,
+        math: mc ? {
+          enabled: !!mc.enabled, positiveOnly: !!mc.positiveOnly,
+          showAxesX: !!mc.showAxesX, showAxesY: !!mc.showAxesY,
+          showGrid: !!mc.showGrid, snap: !!mc.snap,
+          axisStepX: mc.axisStepX, axisStepY: mc.axisStepY,
+          axisExtentX: mc.axisExtentX, axisExtentY: mc.axisExtentY,
+          origin: mc.origin, scale: mc.scale, gridStep: mc.gridStep,
+        } : null,
+        pattern: p && d ? p.effectivePattern(d.settings.grid) : null,
+        pagePattern: p?.background?.pattern ?? null,
+        bgSpacing: p?.background?.spacing ?? null,
+        overlays: {
+          mathPop: !!document.getElementById('math-pop'),
+          mathSet: !!document.getElementById('math-set'),
+          bgPop: !!document.getElementById('bg-pop'),
+          docMenu: !!document.getElementById('doc-menu'),
+          timer: !!document.getElementById('lesson-timer'),
+        },
+      })
+    } catch (e) { return JSON.stringify({ err: String(e) }) }
+  }
 
   // Versie-check (alleen in de pywebview-host; browser-dev krijgt 404):
   // de pagina laadt JS eenmalig bij warmup. Serveert de host intussen
