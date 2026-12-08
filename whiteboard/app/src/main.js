@@ -2484,6 +2484,19 @@ class App {
     this._lastReportedSig = sig
     try {
       const activeIdx = this.active ? doc.pages.indexOf(this.active) : -1
+      // diagnostiek: welke assen-config staat er écht op de-active
+      // pagina (host kan zelf geen JS evalueren; dit is de read-back)
+      const mp = this.active
+      const mc = mp ? mathConfig(mp) : null
+      const mdiag = mc ? {
+        enabled: !!mc.enabled, positiveOnly: !!mc.positiveOnly,
+        showAxesX: !!mc.showAxesX, showAxesY: !!mc.showAxesY,
+        axisStepX: mc.axisStepX, axisStepY: mc.axisStepY,
+        axisExtentX: mc.axisExtentX, axisExtentY: mc.axisExtentY,
+        pattern: mp.effectivePattern(doc.settings.grid),
+        docGrid: doc.settings.grid,
+        pagePattern: mp.background?.pattern ?? null,
+      } : null
       fetch('/__wb_state_report', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2499,6 +2512,7 @@ class App {
           doc_bytes: st.doc_bytes,
           storage_warning: st.storage_warning,
           last_save_error: st.last_save_error,
+          math: mdiag,
         }),
       }).catch(() => {})
     } catch { /* niet-fataal */ }
@@ -3796,6 +3810,9 @@ export async function boot() {
           if (busy) { app._toast?.('Update beschikbaar — herlaad het whiteboard voor de nieuwste versie'); return }
           location.reload()
         } catch { /* host weg of offline — negeren */ }
+        // iek state-report: de host-read-back (/__wb_state)
+        // blijft zo ook zonder save-activiteit vers
+        try { app._reportState() } catch { /* niet-fataal */ }
       }, 20000)
     }
   } catch { /* geen host-endpoint (browser) */ }
