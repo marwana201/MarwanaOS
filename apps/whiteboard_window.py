@@ -301,7 +301,12 @@ class _Handler(SimpleHTTPRequestHandler):
                             pass
                     _win.show()
                     if not _shown_once:
-                        _win.maximize()
+                        # Standaard fullscreen (echte OS-fullscreen, zoals
+                        # F11) i.p.v. alleen maximaliseren — de whiteboard
+                        # is les-materiaal en moet de hele schermvulling
+                        # gebruiken. restore() bij her-openen respecteert
+                        # de fullscreen-status van dat moment.
+                        _win.toggle_fullscreen()
                         _shown_once = True
                     else:
                         _win.restore()
