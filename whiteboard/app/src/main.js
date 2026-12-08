@@ -3788,7 +3788,15 @@ export async function boot() {
   // WP-Library: de lessenbibliotheek is het startscherm; het board
   // blijft erachter klaar staan voor directe terugkeer.
   app.libraryStore.recordOpen(app.doc.document_id)
-  app.library.show()
+  // De bibliotheek is het startscherm maar mag de boot NOOIT breken:
+  // een fout hier doodde voorheen de hele app (window.__wb werd nooit
+  // gezet → geen poll, geen menu's, dode UI).
+  try {
+    app.library.show()
+  } catch (e) {
+    console.warn('Bibliotheek kon niet starten:', e)
+    try { localStorage.setItem('__wb_lib_error', String(e?.stack || e)) } catch { /* negeren */ }
+  }
   window.__wb = app // debug/toegang voor tests
   // live module-handLES voor /__wb_eval-diagnostiek
   window.__wbMath = { mathConfig, setMathConfig }
@@ -3981,5 +3989,8 @@ export async function boot() {
 
 boot().catch((e) => {
   console.error('Opstarten mislukt:', e)
+  // Boot-fouten zijn zonder console onzichtbaar (en doodden de
+  // auto-herlaad) — bewaar ze in localStorage voor /__wb_eval.
+  try { localStorage.setItem('__wb_boot_error', String(e?.stack || e)) } catch { /* negeren */ }
   $('#save-state').textContent = 'Opstartfout: ' + e.message
 })
