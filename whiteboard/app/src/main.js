@@ -3801,6 +3801,9 @@ export async function boot() {
       .catch(() => null)
     if (v0) {
       setInterval(async () => {
+        // iek state-report: de host-read-back (/__wb_state)
+        // blijft zo ook zonder save-activiteit vers
+        try { app._reportState() } catch { /* niet-fataal */ }
         try {
           const v = await fetch('/__wb_version', { cache: 'no-store' })
             .then((r) => (r.ok ? r.json() : null))
@@ -3810,9 +3813,6 @@ export async function boot() {
           if (busy) { app._toast?.('Update beschikbaar — herlaad het whiteboard voor de nieuwste versie'); return }
           location.reload()
         } catch { /* host weg of offline — negeren */ }
-        // iek state-report: de host-read-back (/__wb_state)
-        // blijft zo ook zonder save-activiteit vers
-        try { app._reportState() } catch { /* niet-fataal */ }
       }, 20000)
     }
   } catch { /* geen host-endpoint (browser) */ }
