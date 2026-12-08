@@ -229,6 +229,9 @@ class App {
       e.stopPropagation(); this._lbWake(); this._openMathHub(e.currentTarget)
     })
     $('#lb-full')?.addEventListener('click', () => this._toggleFullscreen())
+    $('#lb-menu')?.addEventListener('click', (e) => {
+      e.stopPropagation(); this._lbWake(); this._toggleDocMenu(e.currentTarget)
+    })
     $('#lb-exit')?.addEventListener('click', (e) => {
       e.stopPropagation(); this._lbWake(); this._promptLessonExit()
     })
@@ -1125,7 +1128,7 @@ class App {
   _lbMaybeHide() {
     if (!this.lesson) return
     const busy = this._lbPointers > 0 ||
-      !!document.querySelector('#math-pop, #insert-pop, #math-set, .modal-backdrop')
+      !!document.querySelector('#math-pop, #insert-pop, #math-set, #doc-menu, .modal-backdrop')
     if (busy) { this._lbWake(); return }
     const bar = $('#lesson-bar')
     if (bar) bar.classList.add('idle')

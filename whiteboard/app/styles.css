@@ -313,6 +313,11 @@ body {
   cursor: pointer;
 }
 .tb-btn:hover { border-color: var(--accent-dim); }
+.tb-sep {
+  flex: none; width: 1px; height: 18px;
+  background: var(--border); margin: 0 2px;
+}
+.tb-icon { min-width: 30px; padding: 4px 8px; font-size: 14px; line-height: 1; }
 
 /* ---------- achtergrond-popover ---------- */
 .bg-pop {
