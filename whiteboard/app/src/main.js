@@ -3857,7 +3857,7 @@ export async function boot() {
             if (busyTicks < 15) {
               if (!busyToasted) {
                 busyToasted = true
-                app._toast?.('Update beschikbaar — sluit menu's of gebruik ⋮ → "Whiteboard herladen"')
+                app._toast?.('Update beschikbaar — sluit open menu’s of gebruik ⋮ → "Whiteboard herladen"')
               }
               return
             }
