@@ -1417,6 +1417,14 @@ class App {
     if ((e.key === 'Delete' || e.key === 'Backspace') && this.instruments?.active) {
       return handled(() => { this.instruments.deactivate(); this._updateModeChip() })
     }
+    // Media-/KDE-Connect-toetsen: "volgende/vorige nummer" op de
+    // telefoon of klikker stuurt MediaTrack*-events — map die op
+    // paginanavigatie; play/pause bedient de lesklok.
+    if (e.key === 'MediaTrackNext') return handled(() => this.stepPage(+1))
+    if (e.key === 'MediaTrackPrevious') return handled(() => this.stepPage(-1))
+    if (e.key === 'MediaPlayPause' || e.key === 'MediaPause' || e.key === 'MediaPlay') {
+      if (this.lessonTimer?.visible) return handled(() => this.lessonTimer.toggleRun())
+    }
     // Cijferstoetsen 1-9 (klikkers): direct naar paginanummer.
     // '1' was voorheen QD's select-sneltoets — 'v' blijft die .
     if (/^[1-9]$/.test(e.key) && !meta && !e.altKey) {

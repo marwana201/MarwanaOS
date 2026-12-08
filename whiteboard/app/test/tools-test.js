@@ -321,6 +321,16 @@ async function main() {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
     await sleep(20)
     report('spot: Esc sluit', !document.getElementById('wb-spot'))
+    // KDE Connect / mediatoetsen: volgende/vorige nummer = paginanav
+    if (n >= 2) {
+      const i0 = app.doc.pages.indexOf(app.active)
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'MediaTrackNext', bubbles: true, cancelable: true }))
+      await sleep(30)
+      report('media: TrackNext → volgende pagina', app.doc.pages.indexOf(app.active) === Math.min(i0 + 1, n - 1))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'MediaTrackPrevious', bubbles: true, cancelable: true }))
+      await sleep(30)
+      report('media: TrackPrevious → terug', app.doc.pages.indexOf(app.active) === i0)
+    }
   }
 
   finish()
