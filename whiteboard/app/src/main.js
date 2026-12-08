@@ -1265,17 +1265,6 @@ class App {
     })
   }
 
-  // ---------- fullscreen (lesmodus) ----------
-  async _toggleFullscreen() {
-    try {
-      if (document.fullscreenElement) await document.exitFullscreen()
-      else await document.documentElement.requestFullscreen()
-    } catch (e) {
-      console.warn('Fullscreen niet beschikbaar:', e)
-      this._toast('Fullscreen is niet beschikbaar in deze browser')
-    }
-  }
-
   _syncFullscreenBtn() {
     const b = $('#lb-full')
     if (b) b.innerHTML = document.fullscreenElement ? '&#x274C;' : '&#x26F6;'
