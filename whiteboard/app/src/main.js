@@ -3790,6 +3790,8 @@ export async function boot() {
   app.libraryStore.recordOpen(app.doc.document_id)
   app.library.show()
   window.__wb = app // debug/toegang voor tests
+  // live module-handLES voor /__wb_eval-diagnostiek
+  window.__wbMath = { mathConfig, setMathConfig }
   // Live-diagnostiek voor de host (/__wb_eval): synchronisch JSON-
   // snapshot van de echte config — geen promises, geen imports.
   window.__wbProbe = () => {
