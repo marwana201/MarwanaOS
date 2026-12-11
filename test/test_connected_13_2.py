@@ -147,10 +147,13 @@ class TestHelpers(unittest.TestCase):
         self.assertFalse(ct._resource_openable({}))
 
     def test_workspace_stats(self):
+        # Locale-agnostic: stat labels come from tr(), so derive the
+        # expected keys the same way instead of hardcoding English.
+        from core.i18n import tr
         stats = dict(ct._workspace_stats(_workspace()))
-        self.assertEqual(stats["members"], 3)
-        self.assertEqual(stats["projects"], 1)
-        self.assertEqual(stats["owner"], "Mevr. Jansen")
+        self.assertEqual(stats[tr("ws.stat.members")], 3)
+        self.assertEqual(stats[tr("ws.stat.projects")], 1)
+        self.assertEqual(stats[tr("ws.stat.owner")], "Mevr. Jansen")
 
 
 # --------------------------------------------------------- selection ---

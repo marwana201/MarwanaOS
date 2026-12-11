@@ -1184,5 +1184,6 @@
   "connected.team_link_doc": "Kies een document om aan dit team te koppelen",
   "connected.team_create": "Team aanmaken",
   "connected.team_left": "Team verlaten.",
-  "connected.open_in": "Openen in Connected"
+  "connected.open_in": "Openen in Connected",
+  "connected.open_notif_center": "Meldingenoverzicht openen"
 }

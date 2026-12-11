@@ -745,6 +745,17 @@ class _Controller:
         except Exception as exc:  # noqa: BLE001
             self._set_status(f"Uitnodigingen: {exc}")
 
+    def _open_notification_center(self) -> None:
+        """WP-13.5: Activity is a triage surface only — the full
+        notification center (archive-all, mark-all-read, preferences)
+        remains the standalone window. Boundary documented per blueprint
+        §5.5; no inbox functionality is duplicated."""
+        try:
+            from ui.notifications_window import open_notifications_window
+            open_notifications_window(self.app or self.window.master)
+        except Exception:  # noqa: BLE001
+            self._set_status(tr("connected.action_failed"))
+
     # --------------------------------------------------------- Teams ----
     # The whole Teams surface (workspace list, workspace home with
     # overview/members/resources/projects/activity, everyday operations)
@@ -814,6 +825,15 @@ class _Controller:
         self._activity_inner = inner
         self._activity_detail = ctk.CTkFrame(card, fg_color="transparent")
         self._activity_detail.pack(fill="x", padx=10, pady=(0, 10))
+        # WP-13.5 escape hatch: archive-all/preferences live in the
+        # standalone Notifications window — no second inbox here.
+        ctk.CTkButton(
+            card, text=tr("connected.open_notif_center"), width=170,
+            height=26, fg_color="transparent", hover_color=CARD,
+            text_color=ACCENT, border_width=1, border_color=BORDER,
+            font=("Segoe UI", 10),
+            command=self._open_notification_center
+            ).pack(anchor="e", padx=14, pady=(0, 10))
         self._activity_items = []
         self._activity_selected_id = None
         self._load_activity()
