@@ -290,6 +290,14 @@ class _Controller:
         f.pack(fill="x", pady=(0, 10))
         ctk.CTkLabel(f, text=title, font=("Segoe UI", 15, "bold"),
                      text_color=TEXT_COLOR).pack(side="left")
+        if self.current is not None and self.current.get("id"):
+            ctk.CTkButton(
+                f, text=T("connected.open_in"), width=120, height=26,
+                corner_radius=6, fg_color="transparent",
+                text_color=TEXT_COLOR, border_width=1,
+                border_color=BORDER_COLOR, font=("Segoe UI", 9),
+                command=self._open_in_connected
+                ).pack(side="right")
         return f
 
     def _card(self, parent) -> ctk.CTkFrame:
@@ -882,6 +890,23 @@ class _Controller:
             else:
                 self._err(res)
         self._bg(lambda: workspace_service.delete(wid), done)
+
+    def _open_in_connected(self) -> None:
+        """WP-Connected-13.3: open this workspace's home inside
+        Connected — typed navigation contract, window reuse, and
+        server-side re-authorization on the Connected side."""
+        w = self.current
+        if not w or not w.get("id"):
+            return
+        from core.connected import navigation as connected_nav
+        app = self.app or self.window.master
+        dest = connected_nav.parse_destination("workspace",
+                                               str(w["id"]))
+        if dest is None:
+            self.status_lbl.configure(
+                text=T("connected.nav_unavailable"))
+            return
+        connected_nav.activate_connected(app, dest)
 
     def _open_chat(self) -> None:
         wid = self.current["id"]

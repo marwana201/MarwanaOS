@@ -1178,5 +1178,6 @@
   "connected.team_no_docs": "No own documents to link — publish one in Share first.",
   "connected.team_link_doc": "Choose a document to link to this team",
   "connected.team_create": "Create team",
-  "connected.team_left": "Left the team."
+  "connected.team_left": "Left the team.",
+  "connected.open_in": "Open in Connected"
 }

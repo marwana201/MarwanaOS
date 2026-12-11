@@ -807,6 +807,14 @@ class _Controller:
                             count=d.get("member_count", 0)),
                 font=("Segoe UI", 9), text_color=MUTED_COLOR
             ).pack(side="left", padx=(10, 0))
+        if self.active_id:
+            ctk.CTkButton(
+                hdr, text=T("connected.open_in"), width=118, height=24,
+                corner_radius=6, fg_color="transparent",
+                text_color=TEXT_COLOR, border_width=1,
+                border_color=BORDER_COLOR, font=("Segoe UI", 9),
+                command=self._open_in_connected
+            ).pack(side="right", padx=(0, 10))
         ctk.CTkButton(
             hdr, text=T("chat.info.toggle"), width=70, height=24,
             corner_radius=6, fg_color=ACCENT, hover_color=ACCENT_HOVER,
@@ -856,6 +864,26 @@ class _Controller:
         self._update_header_sub()
         if self.typing_users:
             self.window.after(1500, self._update_typing_label)
+
+    def _open_in_connected(self) -> None:
+        """WP-Connected-13.3: open this conversation inside Connected.
+
+        Uses the typed navigation contract — Connected re-fetches the
+        conversation through chat_service and re-checks membership, so
+        a deleted or inaccessible chat surfaces there as an honest
+        status, never as a bypass. Reuses a live Connected window.
+        """
+        cid = self.active_id
+        if not cid:
+            return
+        from core.connected import navigation as connected_nav
+        app = self.app or self.window.master
+        dest = connected_nav.parse_destination("conversation",
+                                               str(cid))
+        if dest is None:
+            self._set_status(T("connected.nav_unavailable"))
+            return
+        connected_nav.activate_connected(app, dest)
 
     # ------------------------------------------------------------ info panel
     def _toggle_info(self, conv_id: str | None = None) -> None:
