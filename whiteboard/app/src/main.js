@@ -15,9 +15,10 @@ import { Sidebar } from './sidebar.js'
 import { installBackground, BG_PATTERNS, patternInfo } from './backgrounds.js'
 import {
   mathConfig, setMathConfig, patternConflicts, mathObjects, mutateMath, restoreMathObjects, mathUndo, mathRedo, mathCanUndo, mathCanRedo, MathOverlay, OBJECT_TYPES, INSERT_LIBRARY, parseExpr,
-  mathPageBounds,
+  mathPageBounds, createAnimationObject,
   ensureFormulaImage, pageToMath, mathViewportBounds, compileFunc, funcY, funcRoots, funcYAxisHit, createObject,
   isDerivedObject, GEO_STATUS_LABEL, resolveDependencies,
+  pruneAnimationSessions, playAnimationObject, pauseAnimationObject, stopAnimationObject, seekAnimationObject, tickAnimationObjects, hasPlayingAnimationObjects,
 } from './math/index.js'
 import { openFormulaEditor } from './math/formulaEditor.js'
 import {
@@ -1516,6 +1517,9 @@ class App {
     }
     this._wire(page)
     this.active = page
+    // Alleen de actieve pagina bezit live playback-sessies; zo blijft een
+    // documentwissel vrij van achtergebleven rAF- of runtime-resources.
+    pruneAnimationSessions(mathObjects(page))
     const theme = page.effectiveTheme(this.doc.settings.theme)
     this.qd = createQuickdraw({
       container: this.boardEl,
@@ -1969,6 +1973,8 @@ class App {
     if (p) p.remove()
     if (this._mathCloser) document.removeEventListener('pointerdown', this._mathCloser)
     this._mathCloser = null
+    this._animationRAF = 0
+    this._animationLast = 0
   }
 
   _closeMathSettings() {
@@ -1992,8 +1998,31 @@ class App {
   }
 
   _mathSceneChanged() {
+    // Alleen daadwerkelijk verwijderde objecten verliezen hun runtime-session;
+    // een gewone edit/undo mag lopende playback niet stopzetten.
+    if (this.active) pruneAnimationSessions(mathObjects(this.active))
     this._pageHistoryApplied(this.active)
   }
+
+  // Eén redraw-lus voor alle actieve objecten op de actieve pagina. De
+  // runtime heeft geen DOM of netwerk; alleen Quickdraw wordt per frame gevraagd.
+  _ensureAnimationFrame() {
+    if (this._animationRAF || !this.active || !hasPlayingAnimationObjects(mathObjects(this.active))) return
+    const frame = (now) => {
+      const elapsed = this._animationLast ? Math.min(100, now - this._animationLast) : 0
+      this._animationLast = now
+      if (!this.active) { this._animationRAF = 0; this._animationLast = 0; return }
+      const objects = mathObjects(this.active); tickAnimationObjects(objects, elapsed)
+      this.qd?.editor.requestRender?.()
+      if (hasPlayingAnimationObjects(objects)) this._animationRAF = requestAnimationFrame(frame)
+      else { this._animationRAF = 0; this._animationLast = 0 }
+    }
+    this._animationRAF = requestAnimationFrame(frame)
+  }
+  playAnimation (id) { const o = mathObjects(this.active || {}).find((x) => x.id === id && x.type === 'animation'); if (o) { playAnimationObject(o); this._ensureAnimationFrame() } }
+  pauseAnimation (id) { const o = mathObjects(this.active || {}).find((x) => x.id === id && x.type === 'animation'); if (o) pauseAnimationObject(o) }
+  stopAnimation (id) { const o = mathObjects(this.active || {}).find((x) => x.id === id && x.type === 'animation'); if (o) { stopAnimationObject(o); this.qd?.editor.requestRender?.() } }
+  seekAnimation (id, time) { const o = mathObjects(this.active || {}).find((x) => x.id === id && x.type === 'animation'); if (o) { seekAnimationObject(o, time); this.qd?.editor.requestRender?.() } }
 
   // ---------- externe invoeg-API (MarwanaOS-koppelingen) ----------
   // Neutrale items in PAGINA-coördinaten (y omlaag, QD-ruimte) —
@@ -2001,11 +2030,11 @@ class App {
   // mixed-actie-discipline: prepare → één commit → precies één
   // history-item ('x' wanneer beide domeinen meedoen, anders 'q'/'m').
   // Bekende kinds: text, ellipse (QD-geo), formula, expressie, function,
-  // segment, circle, triangle, polygon.
+  // segment, circle, triangle, polygon, animation.
   // G4.7.4: neutrale items → {qRecs, mObjs} voor één pagina. Pure
   // conversie — pagina's hoeven niet actief te zijn.
   _convertExternalItems(page, items) {
-    const MATH_KINDS = new Set(['formula', 'expressie', 'function', 'segment', 'circle', 'triangle', 'polygon', 'point'])
+    const MATH_KINDS = new Set(['formula', 'expressie', 'function', 'segment', 'circle', 'triangle', 'polygon', 'point', 'animation'])
     if (items.some((i) => i && MATH_KINDS.has(i.kind)) && !mathConfig(page).enabled) {
       setMathConfig(page, { enabled: true })
     }
@@ -2065,6 +2094,16 @@ class App {
             const o = createObject('function', [{ x: mp.x, y: mp.y - f0 }], { expr })
             if (it.label) o.label = String(it.label)
             if (col(it.color)) o.color = it.color
+            mObjs.push(o)
+            break
+          }
+          case 'animation': {
+            const mp = P(it.x, it.y)
+            const o = createAnimationObject(it.spec, {
+              x: mp.x, y: mp.y,
+              width: Math.max(80, Number(it.width) || 480),
+              height: Math.max(60, Number(it.height) || 300),
+            })
             mObjs.push(o)
             break
           }

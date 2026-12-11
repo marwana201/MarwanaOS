@@ -6,6 +6,7 @@
 
 import { newId } from '../../../quickdraw/packages/core/src/index.js'
 import { parseExpr } from './expr.js'
+import { createAnimationObject, animationBounds } from './animationObject.js'
 import { mathToPage } from './transform.js'
 import { resolveAnchors, topoOrder } from './deps.js'
 import {
@@ -17,6 +18,7 @@ import {
 } from './solve.js'
 
 export const OBJECT_TYPES = {
+  animation: { label: 'Math Animation', cat: 'animatie', clicks: 0, minPts: 1 },
   point:     { label: 'Punt',            cat: 'meetkunde', clicks: 1, minPts: 1 },
   coordinatenpunt: { label: 'Coördinatenpunt', cat: 'coordinaten', clicks: 0, minPts: 1, dialog: 'xy' },
   segment:   { label: 'Lijnstuk',        cat: 'meetkunde', clicks: 2, minPts: 2 },
@@ -76,6 +78,7 @@ export const INSERT_LIBRARY = [
 const isNum = (v) => Number.isFinite(v)
 
 export function createObject(type, pts = [], extra = {}) {
+  if (type === 'animation') return createAnimationObject(extra.spec, extra)
   const def = OBJECT_TYPES[type]
   if (!def) throw new Error(`Onbekend objecttype: ${type}`)
   // constructietypes vereisen anchors — ze ontstaan alleen via
@@ -318,6 +321,10 @@ export function hitTestObject(o, m, tol, env) {
   const pt = (i) => (okPt(P[i]) ? P[i] : null)
   const pr = o.props && typeof o.props === 'object' ? o.props : {}
   switch (o.type) {
+    case 'animation': {
+      const b = animationBounds(o)
+      return !!b && m.x >= b.x0 - t && m.x <= b.x1 + t && m.y >= b.y0 - t && m.y <= b.y1 + t
+    }
     case 'point':
     case 'coordinatenpunt':
     case 'midpoint':
@@ -436,6 +443,7 @@ export function objectMathBounds(o, opts = {}) {
   const view = opts.view || null
   const sx = cfg?.scale?.x > 0 ? cfg.scale.x : 48
   const sy = cfg?.scale?.y > 0 ? cfg.scale.y : 48
+  if (o?.type === 'animation') return animationBounds(o)
   // formule: bbox uit anker + w/h (pts is maar één ankerpunt)
   if (o.type === 'formule' && P[0] && pr.w > 0) {
     const cx = P[0].x, cy = P[0].y, hw = pr.w / 2, hh = pr.h / 2

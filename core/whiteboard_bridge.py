@@ -15,6 +15,7 @@ Item-kinds (geconsumeerd door whiteboard/app/src/main.js):
     circle    {cx, cy, rx, color}              → math 'circle'
     triangle  {pts: [[x,y]×3]}                 → math 'triangle'
     polygon   {pts: [[x,y]×n≥3]}               → math 'polygon'
+    animation {x, y, spec, width, height}      → math 'animation'
     ellipse   {cx, cy, rx, ry, color}          → QD geo 'ellipse'
 """
 from __future__ import annotations
@@ -32,7 +33,7 @@ ANSWER_COLOR = "#7EE2A8"
 # benaderde renderhoogtes per kind (pagina-eenheden) voor de layout
 _H = {
     "title": 34.0, "text": 24.0, "formula": 30.0, "function": GRAPH_HEIGHT,
-    "figure": 140.0, "caption": 18.0,
+    "figure": 140.0, "caption": 18.0, "animation": 300.0,
 }
 
 
@@ -137,6 +138,24 @@ def document_to_items(document: dict[str, Any],
         if kind == "text":
             items.append(_text(x, y, prompt, size=16.0))
             y = _advance(y, _H["text"], gap)
+            continue
+
+        if kind == "animation":
+            items.append(_text(x, y, f"Animation: {prompt}", size=17.0))
+            y = _advance(y, _H["text"], gap)
+            spec = block.get("animation")
+            try:
+                from core.math_animation import validate_or_raise
+                clean_spec = validate_or_raise(spec)
+            except (TypeError, ValueError):
+                items.append(_text(x, y, "(animatie kon niet worden overgezet)",
+                                   size=13.0, color=MUTED_COLOR))
+                y = _advance(y, _H["animation"], gap)
+            else:
+                items.append({"kind": "animation", "x": x, "y": y,
+                              "width": 480.0, "height": 300.0,
+                              "spec": clean_spec})
+                y = _advance(y, _H["animation"], gap)
             continue
 
         question_no += 1
