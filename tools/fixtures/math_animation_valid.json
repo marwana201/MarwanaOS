@@ -1,0 +1,22 @@
+{
+  "format": "MarwanaMathAnimation",
+  "schema_version": 1,
+  "id": "quadratic-transform",
+  "title_key": "math_animation.quadratic_transform",
+  "duration_ms": 4000,
+  "loop": false,
+  "scene": {
+    "coordinate_system": {"xmin": -6, "xmax": 6, "ymin": -4, "ymax": 8},
+    "entities": [
+      {"id": "curve", "type": "curve", "position": {"x": 0, "y": 0}, "expression": "x^2"},
+      {"id": "label", "type": "label", "position": {"x": 1, "y": 2}, "text_key": "math_animation.vertex"}
+    ]
+  },
+  "timeline": [
+    {"at_ms": 0, "action": "show", "target": "curve", "interpolation": "step"},
+    {"at_ms": 800, "action": "show", "target": "label"},
+    {"at_ms": 1200, "action": "morph", "target": "curve", "duration_ms": 1800, "interpolation": "ease_in_out", "to": {"expression": "(x-2)^2+1"}}
+  ],
+  "math": {"expressions": ["x^2", "(x-2)^2+1"], "verification": {"status": "pending"}},
+  "provenance": {"source": "manual"}
+}
