@@ -618,6 +618,7 @@
   "notif.action.mark_read": "Markeer als gelezen",
   "notif.action.mark_unread": "Markeer als ongelezen",
   "notif.action.archive": "Archiveer",
+  "notif.open_link": "Openen",
   "notif.action.unarchive_hint": "Gearchiveerd",
   "notif.expires": "Verloopt: {when}",
   "notif.prefs.title": "Meldingsvoorkeuren",
@@ -1129,5 +1130,6 @@
 "connected.org_prompt": "Bij welke organisatie werk je?",
 "connected.org_other_placeholder": "Andere organisatie…",
 "connected.save": "Opslaan",
-"connected.no_colleagues_found": "Geen collega's gevonden."
+"connected.no_colleagues_found": "Geen collega's gevonden.",
+"connected.nav_unavailable": "Bestemming niet meer beschikbaar."
 }
