@@ -1131,5 +1131,14 @@
 "connected.org_other_placeholder": "Andere organisatie…",
 "connected.save": "Opslaan",
 "connected.no_colleagues_found": "Geen collega's gevonden.",
-"connected.nav_unavailable": "Bestemming niet meer beschikbaar."
+"connected.nav_unavailable": "Bestemming niet meer beschikbaar.",
+"connected.chat_fallback": "Gesprek",
+"connected.you": "Jij",
+"connected.msg_deleted": "bericht verwijderd",
+"connected.msg_edited": "bewerkt",
+"connected.recent_notifications": "Recente meldingen",
+"connected.notif_fallback": "Melding",
+"connected.select_notification": "Selecteer een melding voor details en acties.",
+"connected.no_destination": "Geen bestemming beschikbaar voor deze melding.",
+"connected.action_failed": "Actie mislukt — probeer het opnieuw."
 }

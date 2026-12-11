@@ -1131,5 +1131,14 @@
 "connected.org_other_placeholder": "Other organization…",
 "connected.save": "Save",
 "connected.no_colleagues_found": "No colleagues found.",
-"connected.nav_unavailable": "Destination no longer available."
+"connected.nav_unavailable": "Destination no longer available.",
+"connected.chat_fallback": "Conversation",
+"connected.you": "You",
+"connected.msg_deleted": "message deleted",
+"connected.msg_edited": "edited",
+"connected.recent_notifications": "Recent notifications",
+"connected.notif_fallback": "Notification",
+"connected.select_notification": "Select a notification to see details and actions.",
+"connected.no_destination": "No destination available for this notification.",
+"connected.action_failed": "Action failed — please try again."
 }

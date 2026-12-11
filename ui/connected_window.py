@@ -32,6 +32,7 @@ from core.connected.directory import directory_service
 from core.connected.status import connection_status
 from core.connected.session import session_manager
 from core.connected.auth import account_auth
+from core.connected import navigation as connected_nav
 from core.i18n import tr
 from core.logger import get_logger
 from core.window_manager import clear_window_content, register_window
@@ -45,6 +46,7 @@ CARD = "#1B2436"
 BORDER = "#26314A"
 ACCENT = "#4C7DFF"
 ACCENT_HOVER = "#5E8FFF"
+OWN_BUBBLE = "#22304F"  # subtle accent tint for the user's own messages
 
 TABS = ("overview", "conversations", "teams", "activity")
 TAB_LABELS = {
@@ -77,6 +79,54 @@ def _fmt_time(iso: str | None) -> str:
         return ""
 
 
+def _items_list(data: Any) -> list:
+    """Normalize list endpoints that return ``{"items": [...]}``,
+    ``{"conversations": [...]}``, ``{"workspaces": [...]}`` or
+    ``{"messages": [...]}`` — or a bare list. Anything else -> []."""
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict):
+        for key in ("items", "conversations", "workspaces",
+                    "messages", "notifications"):
+            val = data.get(key)
+            if isinstance(val, list):
+                return val
+    return []
+
+
+def _conv_display_title(c: dict) -> str:
+    """Conversation label: explicit title, else the DM counterpart's
+    display name/username (direct conversations carry no title)."""
+    title = c.get("title") or c.get("name")
+    if title:
+        return str(title)
+    other = c.get("other_user") or {}
+    if isinstance(other, dict):
+        return str(other.get("display_name")
+                   or other.get("username")
+                   or tr("connected.chat_fallback"))
+    return tr("connected.chat_fallback")
+
+
+def _message_sender_id(m: dict) -> str | None:
+    """Stable sender identity for ownership checks — the authenticated
+    account id, never a display name."""
+    sender = m.get("sender")
+    if isinstance(sender, dict):
+        sid = sender.get("id")
+        if sid:
+            return str(sid)
+    sid = m.get("sender_id")
+    return str(sid) if sid else None
+
+
+def _is_own_message(m: dict, my_id: str | None) -> bool:
+    """True only when the sender id provably equals the session user id."""
+    if not my_id:
+        return False
+    return _message_sender_id(m) == str(my_id)
+
+
 def open_connected_window(app: Any,
                           navigate_to: Any = None) -> ctk.CTkToplevel:
     window = ctk.CTkToplevel(app)
@@ -106,8 +156,10 @@ class _Controller:
         self._stream_token = None
         self._notif_sub = None
         self._activity_inner = None
+        self._activity_selected_id = None
         self._pending_nav = pending_nav
         self._nav_buttons: dict[str, ctk.CTkButton] = {}
+        self._conv_seq = 0
         self._build()
         self._start()
         window.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -281,22 +333,10 @@ class _Controller:
         self._refresh_badges()
 
     def _on_notif_event(self, evt: dict) -> None:
-        """Notification SSE ping — refresh the activity panel."""
+        """Notification SSE ping — refresh activity + badge."""
         if self._closed:
             return
-        inner = self._activity_inner
-        if inner is None:
-            return
-        def notif_done(res):
-            items = []
-            if getattr(res, "ok", False):
-                data = res.data or {}
-                items = data.get("notifications") \
-                    if isinstance(data, dict) else (data or [])
-            self._activity_items = list(items or [])[:15]
-            if inner.winfo_exists():
-                self._fill_activity(inner)
-        self._bg(lambda: notification_center.inbox(), notif_done)
+        self._load_activity()
 
     def _bg(self, fn, done):
         def work():
@@ -339,11 +379,7 @@ class _Controller:
 
     def _convs_done(self, res) -> None:
         if getattr(res, "ok", False):
-            data = res.data or {}
-            self._convs = data.get("conversations") \
-                if isinstance(data, dict) else (data or [])
-            if isinstance(self._convs, dict):
-                self._convs = self._convs.get("items") or []
+            self._convs = _items_list(res.data)
         if self.tab == "overview":
             self._render_overview()
         elif self.tab == "conversations":
@@ -351,32 +387,69 @@ class _Controller:
 
     def _docs_done(self, res) -> None:
         if getattr(res, "ok", False):
-            self._docs = res.data or []
+            self._docs = _items_list(res.data)
             if self.tab in ("overview", "activity", "teams"):
                 getattr(self, f"_render_{self.tab}")()
 
     def _ws_done(self, res) -> None:
         if getattr(res, "ok", False):
-            data = res.data or {}
-            self._workspaces = data.get("workspaces") \
-                if isinstance(data, dict) else (data or [])
-            if isinstance(self._workspaces, dict):
-                self._workspaces = self._workspaces.get("items") or []
+            self._workspaces = _items_list(res.data)
             if self.tab == "teams":
                 self._render_teams()
 
     def _refresh_badges(self) -> None:
+        """Live unread state (WP-Connected-12B): one conversations fetch
+        updates BOTH the nav badge and the conversation list's per-item
+        unread markers — previously the list badges went stale because
+        only the tab counter was refreshed. A sequence guard drops
+        stale async responses."""
+        self._conv_seq += 1
+        seq = self._conv_seq
+
         def done(res):
-            if getattr(res, "ok", False):
-                n = res.data if isinstance(res.data, int) \
-                    else (res.data or {}).get("unread", 0)
-                label = TAB_LABELS["conversations"]
-                if n:
-                    label = f"{label}  •{n}"
-                self._nav_buttons["conversations"].configure(
-                    text=label)
+            if self._closed or seq != self._conv_seq:
+                return
+            if not getattr(res, "ok", False):
+                return
+            convs = _items_list(res.data)
+            if convs:
+                self._convs = convs
+            total = sum(int(c.get("unread") or c.get("unread_count") or 0)
+                        for c in self._convs)
+            label = TAB_LABELS["conversations"]
+            if total:
+                label = f"{label}  •{total}"
+            try:
+                self._nav_buttons["conversations"].configure(text=label)
+            except Exception:
+                pass
+            if self.tab == "conversations" and \
+                    hasattr(self, "conv_list"):
+                try:
+                    self._render_conversation_list()
+                except Exception:
+                    pass
         try:
             self._bg(chat_service.conversations, done)
+        except Exception:
+            pass
+        # Notification badge on the Activity tab — separate resource,
+        # one lightweight count call.
+        self._refresh_activity_badge()
+
+    def _refresh_activity_badge(self) -> None:
+        def done(res):
+            if self._closed or not getattr(res, "ok", False):
+                return
+            n = res.data if isinstance(res.data, int) else 0
+            label = TAB_LABELS["activity"]
+            try:
+                self._nav_buttons["activity"].configure(
+                    text=f"{label}  •{n}" if n else label)
+            except Exception:
+                pass
+        try:
+            self._bg(notification_center.unread_count, done)
         except Exception:
             pass
 
@@ -415,8 +488,8 @@ class _Controller:
         inner.pack(fill="x", padx=10, pady=(0, 10))
         shown = 0
         for c in self._convs[:6]:
-            title = c.get("title") or c.get("name") or "Gesprek"
-            unread = c.get("unread_count") or 0
+            title = _conv_display_title(c)
+            unread = c.get("unread") or c.get("unread_count") or 0
             label = f"{title}  •{unread}" if unread else title
             ctk.CTkButton(
                 inner, text=label, anchor="w", height=30,
@@ -509,8 +582,8 @@ class _Controller:
         clear_window_content(self.conv_list)
         for c in self._convs:
             cid = c.get("id")
-            title = c.get("title") or c.get("name") or "Gesprek"
-            unread = c.get("unread_count") or 0
+            title = _conv_display_title(c)
+            unread = c.get("unread") or c.get("unread_count") or 0
             active = self._active_conv and \
                 self._active_conv.get("id") == cid
             label = f"● {title}" if active else title
@@ -525,7 +598,7 @@ class _Controller:
                 ).pack(fill="x", pady=1)
 
     def _conv_title(self, c: dict) -> str:
-        return c.get("title") or c.get("name") or "Gesprek"
+        return _conv_display_title(c)
 
     def _open_conv(self, conv_id: str) -> None:
         def done(res):
@@ -589,10 +662,7 @@ class _Controller:
             return
         def done(res):
             if getattr(res, "ok", False):
-                data = res.data or {}
-                msgs = data.get("messages") if isinstance(data, dict) \
-                    else (data or [])
-                self._messages = msgs or []
+                self._messages = _items_list(res.data)
                 self._render_messages()
             else:
                 self._set_status(self._err(res, "Berichten laden mislukt"))
@@ -609,16 +679,33 @@ class _Controller:
         except Exception:
             pass
 
+    def _my_id(self) -> str | None:
+        """Authenticated account id — the ONLY ownership signal."""
+        try:
+            user = session_manager.get().user or {}
+            return user.get("id") or user.get("user_id")
+        except Exception:
+            return None
+
     def _render_message(self, m: dict) -> None:
-        bubble = ctk.CTkFrame(self.msg_scroll, fg_color=CARD,
-                              corner_radius=10)
+        own = _is_own_message(m, self._my_id())
+        bubble = ctk.CTkFrame(self.msg_scroll, fg_color=OWN_BUBBLE
+                              if own else CARD, corner_radius=10)
         bubble.pack(fill="x", pady=3, padx=(0, 60))
         head = ctk.CTkFrame(bubble, fg_color="transparent")
         head.pack(fill="x", padx=10, pady=(8, 0))
-        sender = m.get("sender_name") or m.get("sender_id") or ""
-        ctk.CTkLabel(head, text=sender,
+        if own:
+            sender = tr("connected.you")
+        else:
+            s = m.get("sender") if isinstance(m.get("sender"), dict) \
+                else {}
+            sender = (s.get("display_name") or s.get("username")
+                      or m.get("sender_name") or m.get("sender_id")
+                      or "?")
+        ctk.CTkLabel(head, text=str(sender),
                      font=("Segoe UI", 10, "bold"),
-                     text_color=ACCENT).pack(side="left")
+                     text_color="#9DB9FF" if own else ACCENT
+                     ).pack(side="left")
         ctk.CTkLabel(head, text=_fmt_time(m.get("created_at")),
                      font=("Segoe UI", 9),
                      text_color=MUTED).pack(side="right")
@@ -626,8 +713,17 @@ class _Controller:
         share_ref = m.get("share_ref")
         if share_ref and share_ref.get("doc_id"):
             self._render_doc_card(bubble, share_ref)
+        elif m.get("deleted"):
+            ctk.CTkLabel(bubble, text=tr("connected.msg_deleted"),
+                         font=("Segoe UI", 10, "italic"),
+                         text_color=MUTED, anchor="w",
+                         wraplength=640, justify="left"
+                         ).pack(fill="x", padx=10, pady=(2, 8))
         else:
-            ctk.CTkLabel(bubble, text=m.get("content") or "",
+            text = m.get("content") or ""
+            if m.get("edited"):
+                text += f"  · {tr('connected.msg_edited')}"
+            ctk.CTkLabel(bubble, text=text,
                          font=("Segoe UI", 11), text_color=TEXT,
                          anchor="w", wraplength=640, justify="left"
                          ).pack(fill="x", padx=10, pady=(2, 8))
@@ -873,11 +969,34 @@ class _Controller:
         self._bg(lambda: workspace_service.get(wid), done)
 
     def _open_ws_chat(self, ws: dict) -> None:
-        # Workspace-linked conversations appear in the regular
-        # conversation list (CHAT_LINKED) — jump there.
+        """Open the workspace's linked group conversation (WP-12B).
+
+        ``workspace_service.chat_link`` is the get-or-create endpoint —
+        the same one the standalone Workspaces window uses — so the id
+        is authoritative, never guessed from the workspace name. A
+        missing/failed link surfaces an honest status, not a wrong chat.
+        """
+        wid = ws.get("id")
+        if not wid:
+            self._set_status(tr("connected.nav_unavailable"))
+            return
         self._select_tab("conversations")
-        self._set_status(f"Team '{ws.get('name')}': zoek het "
-                         "teamgesprek in de lijst")
+
+        def done(res):
+            if self._closed:
+                return
+            if not getattr(res, "ok", False):
+                self._set_status(
+                    self._err(res, tr("connected.nav_unavailable")))
+                return
+            data = res.data or {}
+            conv_id = data.get("conversation_id") \
+                if isinstance(data, dict) else None
+            if not conv_id:
+                self._set_status(tr("connected.nav_unavailable"))
+                return
+            self._open_conv(str(conv_id))
+        self._bg(lambda: workspace_service.chat_link(wid), done)
 
     # ------------------------------------------------------ Activiteit ---
     def _render_activity(self) -> None:
@@ -885,58 +1004,191 @@ class _Controller:
                                       fg_color="transparent")
         wrap.pack(fill="both", expand=True)
 
-        card = self._card(wrap, "Recente notificaties")
+        card = self._card(wrap, tr("connected.recent_notifications"))
         inner = ctk.CTkFrame(card, fg_color="transparent")
         inner.pack(fill="x", padx=10, pady=(0, 10))
-        self._activity_items = []
         self._activity_inner = inner
+        self._activity_detail = ctk.CTkFrame(card, fg_color="transparent")
+        self._activity_detail.pack(fill="x", padx=10, pady=(0, 10))
+        self._activity_items = []
+        self._activity_selected_id = None
+        self._load_activity()
 
+    def _load_activity(self) -> None:
+        """Refetch the inbox (source of truth) and repaint list+detail.
+        Safe to call from SSE pings and after row actions."""
         def notif_done(res):
             items = []
             if getattr(res, "ok", False):
-                data = res.data or {}
-                items = data.get("notifications") \
-                    if isinstance(data, dict) else (data or [])
+                items = _items_list(res.data)
             self._activity_items = list(items or [])[:15]
-            self._fill_activity(inner)
+            inner = getattr(self, "_activity_inner", None)
+            if inner is not None:
+                try:
+                    if inner.winfo_exists():
+                        self._fill_activity(inner)
+                except Exception:
+                    pass
+            self._render_activity_detail()
+            self._refresh_activity_badge()
         self._bg(lambda: notification_center.inbox(), notif_done)
+
+    @staticmethod
+    def _notif_unread(n: dict) -> bool:
+        return not (n.get("read_at") or n.get("read")
+                    or n.get("is_read"))
 
     def _fill_activity(self, inner) -> None:
         clear_window_content(inner)
-        # Group by category, newest first within each group; unread
-        # items get the accent marker. No fabricated events — this is
-        # the real notification inbox only.
-        groups: dict[str, list] = {}
+        # Flat chronological inbox (server order), unread items marked.
+        # No fabricated events — this is the real notification inbox.
         for n in self._activity_items:
-            cat = str(n.get("category") or "overig")
-            groups.setdefault(cat, []).append(n)
-        order = sorted(groups.items(),
-                       key=lambda kv: -len(kv[1]))
-        for cat, items in order:
-            ctk.CTkLabel(inner, text=cat.capitalize(),
-                         font=("Segoe UI", 10, "bold"),
-                         text_color=ACCENT, anchor="w").pack(
-                anchor="w", pady=(8, 2))
-            for n in items:
-                unread = not n.get("read_at") and                     not n.get("is_read")
-                title = n.get("title") or "Melding"
-                prefix = "● " if unread else ""
-                ts = _fmt_time(n.get("created_at"))
-                label = f"{prefix}{title}" + (f"  · {ts}" if ts else "")
-                ctk.CTkLabel(inner, text=label,
-                             font=("Segoe UI", 10,
-                                   "bold" if unread else "normal"),
-                             text_color=TEXT if unread else MUTED,
-                             anchor="w").pack(anchor="w", pady=(1, 0))
-                body = n.get("body") or n.get("message") or ""
-                if body:
-                    ctk.CTkLabel(inner, text=body, text_color=MUTED,
-                                 font=("Segoe UI", 10), anchor="w",
-                                 wraplength=760).pack(anchor="w")
+            nid = n.get("id")
+            unread = self._notif_unread(n)
+            title = n.get("title") or tr("connected.notif_fallback")
+            ts = _fmt_time(n.get("created_at"))
+            label = (f"● {title}" if unread else title) \
+                + (f"  · {ts}" if ts else "")
+            selected = nid == self._activity_selected_id
+            ctk.CTkButton(
+                inner, text=label, anchor="w", height=30,
+                fg_color=PANEL_ACTIVE if selected else "transparent",
+                text_color=TEXT if unread else MUTED,
+                hover_color=CARD,
+                font=("Segoe UI", 10, "bold" if unread else "normal"),
+                command=lambda it=n: self._select_activity(it)
+                ).pack(fill="x", pady=1)
         if not self._activity_items:
-            ctk.CTkLabel(inner, text="Geen recente activiteit.",
+            ctk.CTkLabel(inner, text=tr("connected.no_recent_activity"),
                          text_color=MUTED, font=("Segoe UI", 10),
                          ).pack(anchor="w", pady=6)
+
+    def _select_activity(self, item: dict) -> None:
+        """Select a notification: highlight + detail/actions. Opening
+        marks it read (same semantics as the standalone center)."""
+        self._activity_selected_id = item.get("id")
+        inner = getattr(self, "_activity_inner", None)
+        if inner is not None:
+            try:
+                if inner.winfo_exists():
+                    self._fill_activity(inner)
+            except Exception:
+                pass
+        self._render_activity_detail()
+        if self._notif_unread(item) and item.get("id"):
+            nid = item.get("id")
+            item["read"] = True
+            def _mark():
+                try:
+                    notification_center.mark_read(nid)
+                except Exception:
+                    pass
+            threading.Thread(target=_mark, daemon=True).start()
+
+    def _render_activity_detail(self) -> None:
+        frame = getattr(self, "_activity_detail", None)
+        if frame is None:
+            return
+        try:
+            if not frame.winfo_exists():
+                return
+        except Exception:
+            return
+        clear_window_content(frame)
+        item = next((n for n in self._activity_items
+                     if n.get("id") == self._activity_selected_id), None)
+        if item is None:
+            ctk.CTkLabel(frame, text=tr("connected.select_notification"),
+                         font=("Segoe UI", 10), text_color=MUTED,
+                         anchor="w", wraplength=760,
+                         justify="left").pack(anchor="w", pady=4)
+            return
+
+        ctk.CTkLabel(frame, text=str(item.get("title") or ""),
+                     font=("Segoe UI", 11, "bold"), text_color=TEXT,
+                     anchor="w", wraplength=760, justify="left"
+                     ).pack(anchor="w", pady=(2, 0))
+        meta = " · ".join(p for p in (
+            str(item.get("category") or ""),
+            _fmt_time(item.get("created_at"))) if p)
+        if meta:
+            ctk.CTkLabel(frame, text=meta, font=("Segoe UI", 9),
+                         text_color=MUTED, anchor="w").pack(
+                anchor="w", pady=(0, 2))
+        body = item.get("body") or item.get("message") or ""
+        if body:
+            ctk.CTkLabel(frame, text=str(body), font=("Segoe UI", 10),
+                         text_color=TEXT, anchor="w", wraplength=760,
+                         justify="left").pack(anchor="w", pady=(0, 4))
+
+        row = ctk.CTkFrame(frame, fg_color="transparent")
+        row.pack(fill="x", pady=(4, 0))
+        nid = item.get("id")
+        # Open — only when the metadata yields a valid destination;
+        # _navigate_to re-authorizes everything through the services.
+        dest = connected_nav.destination_from_metadata(
+            item.get("metadata"))
+        if dest is not None:
+            ctk.CTkButton(
+                row, text=tr("notif.open_link"), width=90, height=26,
+                fg_color=ACCENT, hover_color=ACCENT_HOVER,
+                font=("Segoe UI", 10),
+                command=lambda: self._activity_open(item)
+                ).pack(side="left", padx=(0, 6))
+        unread = self._notif_unread(item)
+        ctk.CTkButton(
+            row,
+            text=tr("notif.action.mark_unread") if not unread
+            else tr("notif.action.mark_read"),
+            width=110, height=26, fg_color="transparent",
+            text_color=TEXT, border_width=1, border_color=BORDER,
+            font=("Segoe UI", 10),
+            command=lambda: self._activity_cmd(
+                notification_center.mark_unread if not unread
+                else notification_center.mark_read, nid)
+            ).pack(side="left", padx=(0, 6))
+        if not item.get("archived") and not item.get("is_archived"):
+            ctk.CTkButton(
+                row, text=tr("notif.action.archive"), width=90,
+                height=26, fg_color="transparent", text_color=MUTED,
+                border_width=1, border_color=BORDER,
+                font=("Segoe UI", 10),
+                command=lambda: self._activity_cmd(
+                    notification_center.archive, nid)
+                ).pack(side="left")
+
+    def _activity_open(self, item: dict) -> None:
+        """Deep-link into the destination — re-authorized by
+        ``_navigate_to``; never trusts the payload as permission."""
+        nid = item.get("id")
+        if nid and self._notif_unread(item):
+            def _mark():
+                try:
+                    notification_center.mark_read(nid)
+                except Exception:
+                    pass
+            threading.Thread(target=_mark, daemon=True).start()
+        dest = connected_nav.destination_from_metadata(
+            item.get("metadata"))
+        if dest is None:
+            self._set_status(tr("connected.no_destination"))
+            return
+        self._navigate_to(dest)
+
+    def _activity_cmd(self, fn, nid) -> None:
+        """Run a notification action, then refresh inbox + badge."""
+        if not nid:
+            return
+
+        def done(res):
+            if self._closed:
+                return
+            if getattr(res, "ok", False):
+                self._load_activity()
+            else:
+                self._set_status(self._err(res,
+                                           tr("connected.action_failed")))
+        self._bg(lambda: fn(nid), done)
 
     # ------------------------------------------------------ account ----
     def _current_org(self) -> str:
