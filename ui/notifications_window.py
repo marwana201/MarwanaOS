@@ -91,9 +91,39 @@ class _Controller:
         self.app = app
         self.items: list[dict[str, Any]] = []
         self.selected_id: str | None = None
+        self._sub_token: str | None = None
+        self._closed = False
+        try:
+            self._sub_token = notification_center.subscribe(
+                self._on_sse_event, self._on_sse_status)
+        except Exception:
+            self._sub_token = None
+        self.window.bind("<Destroy>", self._on_destroy)
         self._render()
         from ui import auth_gate
         auth_gate.watch_auth(self.window, lambda _s: self._render())
+
+    def _on_sse_event(self, evt: dict) -> None:
+        """SSE ping — refetch badge + inbox (inbox is source of truth)."""
+        _post(self.window, self._on_sse_event_ui)
+
+    def _on_sse_event_ui(self) -> None:
+        if self._closed or not self.window.winfo_exists():
+            return
+        self._poll_once(force=True)
+        self._apply_filters()
+
+    def _on_sse_status(self, status: str) -> None:
+        pass  # status surfaced via realtime_active() in the poll path
+
+    def _on_destroy(self, event) -> None:
+        if str(getattr(event, "widget", "")) == str(self.window):
+            self._closed = True
+            try:
+                notification_center.unsubscribe(self._sub_token)
+            except Exception:
+                pass
+            self._sub_token = None
 
     # ------------------------------------------------------------ render
     def _render(self) -> None:
@@ -258,11 +288,22 @@ class _Controller:
         inbox refetches; the inbox is the source of truth."""
         self.window.after(2000, self._poll_once)
 
-    def _poll_once(self) -> None:
-        if not self.window.winfo_exists():
+    def _poll_once(self, force: bool = False) -> None:
+        if self._closed or not self.window.winfo_exists():
             return
 
         def _work() -> None:
+            # SSE is the preferred channel: while it is demonstrably
+            # live, pings drive refreshes and polling is suppressed —
+            # unless the caller forces a one-shot refresh (SSE event).
+            if not force and notification_center.realtime_active():
+                def _skip() -> None:
+                    if self.window.winfo_exists():
+                        self.window.after(
+                            notification_center.POLL_INTERVAL_SECONDS
+                            * 1000, self._poll_once)
+                _post(self.window, _skip)
+                return
             res = notification_center.unread_count()
 
             def _done() -> None:

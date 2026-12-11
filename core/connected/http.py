@@ -102,12 +102,18 @@ class HttpClient:
                             params=params)
 
     def stream_sse(self, path: str, token: str | None = None,
-                   timeout: float = 45.0):
+                   timeout: float = 45.0,
+                   include_heartbeat: bool = False):
         """Yield parsed JSON payloads from an SSE endpoint.
 
         Blocking generator — run on a worker thread. Raises
         OfflineError/AuthError on connect failure; socket timeouts
         propagate as TimeoutError so the caller can reconnect.
+
+        With ``include_heartbeat=True`` each ``: heartbeat`` comment is
+        yielded as ``{"type": "_heartbeat"}`` so the caller can detect a
+        live-but-idle connection; default False preserves the existing
+        contract for other consumers.
         """
         url = self.config.endpoint(path)
         headers = {
@@ -132,6 +138,10 @@ class HttpClient:
                 if not line:
                     break
                 line = line.strip()
+                if line.startswith(b":"):
+                    if include_heartbeat and line != b":":
+                        yield {"type": "_heartbeat"}
+                    continue
                 if not line.startswith(b"data:"):
                     continue
                 payload = line[5:].strip()

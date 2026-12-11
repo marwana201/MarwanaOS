@@ -9,8 +9,9 @@ source of truth; the desktop caches nothing authoritative.
 from __future__ import annotations
 
 import threading
+import uuid
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Callable
 
 from core.connected.client import AccountClient
 from core.connected.errors import AuthError, ConnectedError, OfflineError
@@ -39,6 +40,151 @@ class NotificationService:
         self._sessions = sessions or session_manager
         self._lock = threading.RLock()
         self._last_unread: int | None = None
+        # token -> (on_event, on_status); mirrors ChatService.subscribe.
+        self._listeners: dict[str, tuple] = {}
+        self._stream_thread: threading.Thread | None = None
+        self._stop = threading.Event()
+        self._stream_gen = 0
+        self._sse_connected = False
+
+    # ---------------------------------------------------------- realtime
+    def subscribe(self, on_event: Callable[[dict[str, Any]], None]
+                  | None = None,
+                  on_status: Callable[[str], None] | None = None
+                  ) -> str:
+        """Register a realtime consumer; starts the shared stream.
+
+        Returns an opaque token for ``unsubscribe``. SSE events are
+        content-free pings — consumers refetch the inbox, which stays
+        the source of truth, so reconnects cannot duplicate data.
+        """
+        token = uuid.uuid4().hex
+        with self._lock:
+            self._listeners[token] = (on_event, on_status)
+        self.start_stream()
+        return token
+
+    def unsubscribe(self, token: str | None) -> None:
+        """Remove a consumer; stops the stream when none remain."""
+        if not token:
+            return
+        with self._lock:
+            self._listeners.pop(token, None)
+            if not self._listeners:
+                self._stream_gen += 1
+                self._stop.set()
+                self._sse_connected = False
+
+    def listener_count(self) -> int:
+        with self._lock:
+            return len(self._listeners)
+
+    def realtime_active(self) -> bool:
+        """True while the SSE stream is demonstrably live (heartbeat or
+        event received). Drives the polling fallback in consumers."""
+        with self._lock:
+            return self._sse_connected
+
+    def start_stream(self) -> None:
+        """Start the SSE listener thread (idempotent)."""
+        with self._lock:
+            t = self._stream_thread
+            if t is not None and t.is_alive() and not self._stop.is_set():
+                return
+            self._stream_gen += 1
+            gen = self._stream_gen
+            self._stop.clear()
+            self._stream_thread = threading.Thread(
+                target=self._stream_loop, args=(gen,), daemon=True,
+                name="notif-sse")
+            self._stream_thread.start()
+
+    def stop_stream(self) -> None:
+        """Stop the stream and invalidate any in-flight dispatch."""
+        with self._lock:
+            self._stream_gen += 1
+            self._stop.set()
+            self._sse_connected = False
+
+    def _emit_event(self, evt: dict[str, Any], gen: int) -> None:
+        if gen != self._stream_gen:
+            return
+        with self._lock:
+            listeners = list(self._listeners.values())
+        for on_event, _on_status in listeners:
+            if on_event is None:
+                continue
+            try:
+                on_event(evt)
+            except Exception:
+                pass
+
+    def _set_status(self, s: str, gen: int | None = None) -> None:
+        if gen is not None and gen != self._stream_gen:
+            return
+        with self._lock:
+            listeners = list(self._listeners.values())
+        for _on_event, on_status in listeners:
+            if on_status is None:
+                continue
+            try:
+                on_status(s)
+            except Exception:
+                pass
+
+    def _set_sse(self, value: bool, gen: int | None = None) -> None:
+        with self._lock:
+            if value and gen is not None and (
+                    gen != self._stream_gen or self._stop.is_set()):
+                return
+            self._sse_connected = value
+
+    def _stream_loop(self, gen: int) -> None:
+        backoff = 1.0
+        while not self._stop.is_set() and gen == self._stream_gen:
+            token, err = self._token_or_refresh()
+            if err or not token:
+                self._set_sse(False)
+                self._set_status("offline" if (err and err.offline)
+                                 else "signed_out", gen)
+                self._stop.wait(15)
+                continue
+            try:
+                self._set_status("connecting", gen)
+                for evt in self._client.http.stream_sse(
+                        "/notifications/stream", token=token,
+                        timeout=45, include_heartbeat=True):
+                    if self._stop.is_set() or gen != self._stream_gen:
+                        return
+                    backoff = 1.0
+                    self._set_sse(True, gen)
+                    if evt.get("type") == "_heartbeat":
+                        continue
+                    if evt.get("type") == "notification":
+                        self._emit_event(evt, gen)
+                # Clean EOF — server closed; reconnect.
+                self._set_sse(False)
+                self._set_status("reconnecting", gen)
+            except AuthError:
+                # Access token rejected mid-stream — refresh once.
+                session = self._session()
+                try:
+                    tokens = self._client.refresh(session.refresh_token)
+                    self._auth._accept_tokens(tokens)
+                except Exception:
+                    self._set_sse(False)
+                    self._set_status("signed_out", gen)
+                    self._stop.wait(15)
+                    continue
+            except (OfflineError, TimeoutError, OSError,
+                    ConnectedError) as e:
+                self._set_sse(False)
+                self._set_status("offline" if isinstance(
+                    e, OfflineError) else "reconnecting", gen)
+            if self._stop.is_set() or gen != self._stream_gen:
+                return
+            self._stop.wait(backoff)
+            backoff = min(backoff * 2, 30.0)
 
     # ---------------------------------------------------------- plumbing
     def _session(self):

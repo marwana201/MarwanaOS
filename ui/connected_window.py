@@ -102,6 +102,8 @@ class _Controller:
         self._workspaces: list[dict] = []
         self._active_ws: dict | None = None
         self._stream_token = None
+        self._notif_sub = None
+        self._activity_inner = None
         self._nav_buttons: dict[str, ctk.CTkButton] = {}
         self._build()
         self._start()
@@ -196,6 +198,13 @@ class _Controller:
         except Exception as exc:
             logger.warning("connected: chat stream subscribe failed: %s",
                            exc)
+        try:
+            self._notif_sub = notification_center.subscribe(
+                lambda evt: _post(self.window,
+                                  self._on_notif_event, evt))
+        except Exception as exc:
+            logger.warning("connected: notif stream subscribe failed: %s",
+                           exc)
 
     def _probe_done(self, snap) -> None:
         if self._closed:
@@ -217,6 +226,24 @@ class _Controller:
             if cid == self._active_conv.get("id"):
                 self._reload_messages()
         self._refresh_badges()
+
+    def _on_notif_event(self, evt: dict) -> None:
+        """Notification SSE ping — refresh the activity panel."""
+        if self._closed:
+            return
+        inner = self._activity_inner
+        if inner is None:
+            return
+        def notif_done(res):
+            items = []
+            if getattr(res, "ok", False):
+                data = res.data or {}
+                items = data.get("notifications") \
+                    if isinstance(data, dict) else (data or [])
+            self._activity_items = list(items or [])[:15]
+            if inner.winfo_exists():
+                self._fill_activity(inner)
+        self._bg(lambda: notification_center.inbox(), notif_done)
 
     def _bg(self, fn, done):
         def work():
@@ -809,6 +836,7 @@ class _Controller:
         inner = ctk.CTkFrame(card, fg_color="transparent")
         inner.pack(fill="x", padx=10, pady=(0, 10))
         self._activity_items = []
+        self._activity_inner = inner
 
         def notif_done(res):
             items = []
@@ -1005,6 +1033,12 @@ class _Controller:
         except Exception:
             pass
         self._stream_token = None
+        try:
+            if self._notif_sub is not None:
+                notification_center.unsubscribe(self._notif_sub)
+        except Exception:
+            pass
+        self._notif_sub = None
 
     def _on_destroy(self, event) -> None:
         if str(getattr(event, "widget", "")) == str(self.window):
