@@ -2,6 +2,10 @@
 export { mathToPage, pageToMath, mathViewportBounds, niceStep } from './transform.js'
 export { mathConfig, setMathConfig, MATH_DEFAULTS, MATH_VERSION, patternConflicts } from './config.js'
 export { renderMathLayer } from './renderer.js'
+export { AnimationRuntime, AnimationPlayback, AnimationObjectRegistry } from './animationRuntime.js'
+export { CanvasAnimationRenderer } from './animationRenderer.js'
+export { renderAdvanced2D } from './advanced2dRenderer.js'
+export { createAnimationObject, playAnimationObject, pauseAnimationObject, stopAnimationObject, seekAnimationObject, tickAnimationObject, tickAnimationObjects, hasPlayingAnimationObjects, disposeAnimationObject, disposeAnimationObjects, pruneAnimationSessions } from './animationObject.js'
 export { renderMathObjects } from './objectRender.js'
 export {
   OBJECT_TYPES, INSERT_LIBRARY, CONSTRUCT_TYPES, GEO_STATUS_LABEL,

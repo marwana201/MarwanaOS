@@ -9,6 +9,7 @@ import { angleDegrees } from './objects.js'
 import { GEO_STATUS } from './solve.js'
 import { compileFunc } from './func.js'
 import { formulaLayerFor } from './formula.js'
+import { renderAnimationObject } from './animationObject.js'
 
 const INK = '#e8e6df'
 
@@ -52,6 +53,9 @@ export function renderMathObjects(ctx, cam, W, H, dpr, cfg, objects, theme) {
     const col = o.color || null
     try {
       switch (o.type) {
+        case 'animation':
+          renderAnimationObject(ctx, cam, dpr, cfg, o)
+          break
         case 'point':
         case 'coordinatenpunt': {
           const [x, y] = m2d(o.pts[0].x, o.pts[0].y)
