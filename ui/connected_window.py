@@ -37,6 +37,7 @@ from core.i18n import tr
 from core.logger import get_logger
 from core.window_manager import clear_window_content, register_window
 from ui.connected_chat import ConversationPane
+from ui.connected_teams import TeamsPane
 from ui.connected_common import (  # noqa: F401  (re-exported helpers)
     ACCENT, ACCENT_HOVER, BG, BORDER, CARD, MAX_RENDERED, MUTED,
     OWN_BUBBLE, PAGE_SIZE, PANEL, REACTIONS, T, TYPING_TTL, TEXT,
@@ -80,6 +81,7 @@ class _Controller:
         self._convs: list[dict] = []
         self._active_conv: dict | None = None
         self._chat_pane: ConversationPane | None = None
+        self._teams_pane: TeamsPane | None = None
         self._docs: list[dict] = []
         self._workspaces: list[dict] = []
         self._active_ws: dict | None = None
@@ -214,22 +216,7 @@ class _Controller:
             self._open_conv(ident)
         elif kind == "workspace":
             self._select_tab("teams")
-            def ws_done(res):
-                if self._closed:
-                    return
-                if not getattr(res, "ok", False):
-                    self._set_status(
-                        tr("connected.nav_unavailable"))
-                    return
-                data = res.data or {}
-                ws = data.get("workspace", data) \
-                    if isinstance(data, dict) else data
-                if isinstance(ws, dict):
-                    self._show_ws(ws)
-                else:
-                    self._set_status(
-                        tr("connected.nav_unavailable"))
-            self._bg(lambda: workspace_service.get(ident), ws_done)
+            self._teams_surface().select_workspace(str(ident))
         elif kind == "document":
             self._select_tab("conversations")
             self._open_shared_doc({"doc_id": ident})
@@ -330,7 +317,16 @@ class _Controller:
         if getattr(res, "ok", False):
             self._workspaces = _items_list(res.data)
             if self.tab == "teams":
-                self._render_teams()
+                pane = getattr(self, "_teams_pane", None)
+                if pane is not None:
+                    pane.render_list()
+                else:
+                    self._render_teams()
+
+    def _refresh_workspaces(self) -> None:
+        """Refetch the workspace list after a mutation (create/leave)
+        and repaint the Teams surface."""
+        self._bg(workspace_service.list, self._ws_done)
 
     def _refresh_badges(self) -> None:
         """Live unread state (WP-Connected-12B): one conversations fetch
@@ -463,7 +459,7 @@ class _Controller:
                 inner, text=f"⬡ {name}", anchor="w", height=30,
                 fg_color="transparent", text_color=TEXT,
                 hover_color=PANEL_ACTIVE,
-                command=lambda: self._select_tab("teams")
+                command=lambda ws=w: self._open_team(ws)
                 ).pack(fill="x", pady=1)
         if not self._workspaces:
             ctk.CTkLabel(inner, text=tr("connected.no_teams"),
@@ -750,56 +746,20 @@ class _Controller:
             self._set_status(f"Uitnodigingen: {exc}")
 
     # --------------------------------------------------------- Teams ----
-    def _render_teams(self) -> None:
-        wrap = ctk.CTkScrollableFrame(self.content,
-                                      fg_color="transparent")
-        wrap.pack(fill="both", expand=True)
-        if not self._workspaces:
-            ctk.CTkLabel(wrap, text="Geen teams gevonden.",
-                         text_color=MUTED).pack(anchor="w", pady=20)
-            return
-        for w in self._workspaces:
-            card = self._card(wrap, w.get("name") or "Team")
-            inner = ctk.CTkFrame(card, fg_color="transparent")
-            inner.pack(fill="x", padx=12, pady=(0, 10))
-            desc = w.get("description") or ""
-            if desc:
-                ctk.CTkLabel(inner, text=desc, text_color=MUTED,
-                             font=("Segoe UI", 10), anchor="w",
-                             wraplength=700).pack(anchor="w", pady=2)
-            row = ctk.CTkFrame(inner, fg_color="transparent")
-            row.pack(fill="x", pady=(4, 0))
-            ctk.CTkButton(row, text="Leden & resources",
-                          fg_color="transparent", text_color=TEXT,
-                          border_width=1, border_color=BORDER,
-                          height=28,
-                          command=lambda ws=w: self._show_ws(ws)
-                          ).pack(side="left")
-            ctk.CTkButton(row, text="Open teamgesprek",
-                          fg_color=ACCENT, hover_color=ACCENT_HOVER,
-                          height=28,
-                          command=lambda ws=w: self._open_ws_chat(ws)
-                          ).pack(side="left", padx=8)
+    # The whole Teams surface (workspace list, workspace home with
+    # overview/members/resources/projects/activity, everyday operations)
+    # lives in ui.connected_teams.TeamsPane (WP-Connected-13.2, D1).
+    # The shell keeps orchestration: _workspaces data, deep links and
+    # refresh plumbing. Destructive admin stays in Workspaces.
 
-    def _show_ws(self, ws: dict) -> None:
-        wid = ws.get("id")
-        if not wid:
-            return
-
-        def done(res):
-            if not getattr(res, "ok", False):
-                self._set_status(self._err(res, "Team laden mislukt"))
-                return
-            data = res.data or {}
-            members = data.get("members") or []
-            resources = data.get("resources") or []
-            msg = f"{ws.get('name')}: {len(members)} leden"
-            if resources:
-                msg += f", {len(resources)} resources"
-            self._set_status(msg)
-            messagebox.showinfo(ws.get("name") or "Team", msg,
-                                parent=self.window)
-        self._bg(lambda: workspace_service.get(wid), done)
+    def _teams_surface(self) -> TeamsPane:
+        """Lazy pane bound to THIS shell; rebuilt whenever the tab is
+        (re)rendered so stale widgets are never reused."""
+        pane = getattr(self, "_teams_pane", None)
+        if pane is None:
+            pane = TeamsPane(self)
+            self._teams_pane = pane
+        return pane
 
     def _open_ws_chat(self, ws: dict) -> None:
         """Open the workspace's linked group conversation (WP-12B).
@@ -830,6 +790,17 @@ class _Controller:
                 return
             self._open_conv(str(conv_id))
         self._bg(lambda: workspace_service.chat_link(wid), done)
+
+    def _render_teams(self) -> None:
+        self._teams_surface().build()
+
+    def _open_team(self, ws: dict) -> None:
+        """Overview quick action: jump straight into a workspace home."""
+        wid = ws.get("id")
+        if not wid:
+            return
+        self._select_tab("teams")
+        self._teams_surface().select_workspace(wid)
 
     # ------------------------------------------------------ Activiteit ---
     def _render_activity(self) -> None:
@@ -1187,6 +1158,7 @@ class _Controller:
             pass
         self._notif_sub = None
         self._chat_pane = None
+        self._teams_pane = None
 
     def _on_destroy(self, event) -> None:
         if str(getattr(event, "widget", "")) == str(self.window):

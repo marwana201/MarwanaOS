@@ -1171,5 +1171,12 @@
   "connected.new_group_name": "Groepsnaam",
   "connected.new_group_members": "Leden (usernamen of ID's, komma-gescheiden)",
   "connected.create_dm": "DM aanmaken",
-  "connected.create_group": "Groep aanmaken"
+  "connected.create_group": "Groep aanmaken",
+  "connected.team_search": "Teams zoeken…",
+  "connected.team_no_match": "Geen teams gevonden voor je zoekopdracht.",
+  "connected.team_no_open": "Geen preview beschikbaar",
+  "connected.team_no_docs": "Geen eigen documenten om te koppelen — publiceer er eerst een in Share.",
+  "connected.team_link_doc": "Kies een document om aan dit team te koppelen",
+  "connected.team_create": "Team aanmaken",
+  "connected.team_left": "Team verlaten."
 }

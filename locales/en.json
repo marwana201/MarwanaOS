@@ -1171,5 +1171,12 @@
   "connected.new_group_name": "Group name",
   "connected.new_group_members": "Members (usernames or IDs, comma-separated)",
   "connected.create_dm": "Create DM",
-  "connected.create_group": "Create group"
+  "connected.create_group": "Create group",
+  "connected.team_search": "Search teams…",
+  "connected.team_no_match": "No teams match your search.",
+  "connected.team_no_open": "No preview available",
+  "connected.team_no_docs": "No own documents to link — publish one in Share first.",
+  "connected.team_link_doc": "Choose a document to link to this team",
+  "connected.team_create": "Create team",
+  "connected.team_left": "Left the team."
 }

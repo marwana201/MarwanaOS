@@ -258,14 +258,14 @@ class TestI18nConnectedKeys(unittest.TestCase):
 
     def test_en_nl_parity_and_count(self):
         en, nl = self._keys("en"), self._keys("nl")
-        self.assertEqual(len(en), 67)
+        self.assertEqual(len(en), 74)
         self.assertEqual(en, nl)
 
     def test_all_used_keys_defined(self):
         import re
         used = set()
         for name in ("connected_window.py", "connected_chat.py",
-                     "connected_common.py"):
+                     "connected_common.py", "connected_teams.py"):
             src = (self.ROOT / "ui" / name) \
                 .read_text(encoding="utf-8")
             used |= set(re.findall(
