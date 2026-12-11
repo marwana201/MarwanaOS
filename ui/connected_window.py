@@ -36,17 +36,17 @@ from core.connected import navigation as connected_nav
 from core.i18n import tr
 from core.logger import get_logger
 from core.window_manager import clear_window_content, register_window
-from ui.design import DANGER, MUTED, PANEL_ACTIVE, SUCCESS, TEXT, WARNING
+from ui.connected_chat import ConversationPane
+from ui.connected_common import (  # noqa: F401  (re-exported helpers)
+    ACCENT, ACCENT_HOVER, BG, BORDER, CARD, MAX_RENDERED, MUTED,
+    OWN_BUBBLE, PAGE_SIZE, PANEL, REACTIONS, T, TYPING_TTL, TEXT,
+    WARNING, _conv_display_title, _fmt_day, _fmt_time, _is_own_message,
+    _items_list, _member_permissions, _members_list,
+    _message_actions, _message_sender_id, _parse_member_refs,
+    _post, _reaction_is_mine, _sender_name, _typing_prune)
+from ui.design import DANGER, PANEL_ACTIVE, SUCCESS
 
 logger = get_logger("Connected")
-
-BG = "#0E1420"
-PANEL = "#151C2B"
-CARD = "#1B2436"
-BORDER = "#26314A"
-ACCENT = "#4C7DFF"
-ACCENT_HOVER = "#5E8FFF"
-OWN_BUBBLE = "#22304F"  # subtle accent tint for the user's own messages
 
 TABS = ("overview", "conversations", "teams", "activity")
 TAB_LABELS = {
@@ -55,76 +55,6 @@ TAB_LABELS = {
     "teams": "Teams",
     "activity": "Activiteit",
 }
-
-
-def T(key: str) -> str:
-    return tr(key)
-
-
-def _post(window, fn, *args) -> None:
-    try:
-        window.after(0, fn, *args)
-    except Exception:
-        pass
-
-
-def _fmt_time(iso: str | None) -> str:
-    if not iso:
-        return ""
-    try:
-        from datetime import datetime
-        dt = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
-        return dt.strftime("%d-%m %H:%M")
-    except Exception:
-        return ""
-
-
-def _items_list(data: Any) -> list:
-    """Normalize list endpoints that return ``{"items": [...]}``,
-    ``{"conversations": [...]}``, ``{"workspaces": [...]}`` or
-    ``{"messages": [...]}`` — or a bare list. Anything else -> []."""
-    if isinstance(data, list):
-        return data
-    if isinstance(data, dict):
-        for key in ("items", "conversations", "workspaces",
-                    "messages", "notifications"):
-            val = data.get(key)
-            if isinstance(val, list):
-                return val
-    return []
-
-
-def _conv_display_title(c: dict) -> str:
-    """Conversation label: explicit title, else the DM counterpart's
-    display name/username (direct conversations carry no title)."""
-    title = c.get("title") or c.get("name")
-    if title:
-        return str(title)
-    other = c.get("other_user") or {}
-    if isinstance(other, dict):
-        return str(other.get("display_name")
-                   or other.get("username")
-                   or tr("connected.chat_fallback"))
-    return tr("connected.chat_fallback")
-
-
-def _message_sender_id(m: dict) -> str | None:
-    """Stable sender identity for ownership checks — the authenticated
-    account id, never a display name."""
-    sender = m.get("sender")
-    if isinstance(sender, dict):
-        sid = sender.get("id")
-        if sid:
-            return str(sid)
-    sid = m.get("sender_id")
-    return str(sid) if sid else None
-
-
-def _is_own_message(m: dict, my_id: str | None) -> bool:
-    """True only when the sender id provably equals the session user id."""
-    if not my_id:
-        return False
-    return _message_sender_id(m) == str(my_id)
 
 
 def open_connected_window(app: Any,
@@ -149,7 +79,7 @@ class _Controller:
         self._closed = False
         self._convs: list[dict] = []
         self._active_conv: dict | None = None
-        self._messages: list[dict] = []
+        self._chat_pane: ConversationPane | None = None
         self._docs: list[dict] = []
         self._workspaces: list[dict] = []
         self._active_ws: dict | None = None
@@ -325,12 +255,16 @@ class _Controller:
     def _on_chat_event(self, evt: dict) -> None:
         if self._closed:
             return
-        if self.tab == "conversations" and self._active_conv:
-            cid = (evt.get("conversation_id")
-                   or (evt.get("message") or {}).get("conversation_id"))
-            if cid == self._active_conv.get("id"):
-                self._reload_messages()
-        self._refresh_badges()
+        pane = getattr(self, "_chat_pane", None)
+        refresh = True
+        if pane is not None:
+            try:
+                refresh = pane.handle_event(evt)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("connected: chat event handling failed: "
+                               "%s", exc)
+        if refresh:
+            self._refresh_badges()
 
     def _on_notif_event(self, evt: dict) -> None:
         """Notification SSE ping — refresh activity + badge."""
@@ -382,8 +316,9 @@ class _Controller:
             self._convs = _items_list(res.data)
         if self.tab == "overview":
             self._render_overview()
-        elif self.tab == "conversations":
-            self._render_conversation_list()
+        elif self.tab == "conversations" and \
+                self._chat_pane is not None:
+            self._chat_pane.render_list()
 
     def _docs_done(self, res) -> None:
         if getattr(res, "ok", False):
@@ -424,9 +359,9 @@ class _Controller:
             except Exception:
                 pass
             if self.tab == "conversations" and \
-                    hasattr(self, "conv_list"):
+                    self._chat_pane is not None:
                 try:
-                    self._render_conversation_list()
+                    self._chat_pane.render_list()
                 except Exception:
                     pass
         try:
@@ -531,153 +466,35 @@ class _Controller:
                 command=lambda: self._select_tab("teams")
                 ).pack(fill="x", pady=1)
         if not self._workspaces:
-            ctk.CTkLabel(inner, text="Nog geen teams.",
+            ctk.CTkLabel(inner, text=tr("connected.no_teams"),
                          text_color=MUTED, font=("Segoe UI", 10),
                          ).pack(anchor="w", pady=6)
 
     # -------------------------------------------------- Gesprekken ------
+    # The whole Conversations surface (list, history, composer, reply,
+    # reactions, typing/presence, group info) lives in
+    # ui.connected_chat.ConversationPane (WP-Connected-13.1, D3). The
+    # shell keeps orchestration: data (_convs/_active_conv), badges,
+    # SSE dispatch, deep links and the share-doc dialog.
+
+    def _chat_surface(self) -> ConversationPane:
+        """Lazy pane bound to THIS shell; rebuilt whenever the tab is
+        (re)rendered so stale widgets are never reused."""
+        if self._chat_pane is None:
+            self._chat_pane = ConversationPane(self)
+        return self._chat_pane
+
     def _render_conversations(self) -> None:
-        body = ctk.CTkFrame(self.content, fg_color="transparent")
-        body.pack(fill="both", expand=True)
-
-        side = ctk.CTkFrame(body, fg_color=PANEL, corner_radius=12,
-                            width=250)
-        side.pack(side="left", fill="y", padx=(0, 12))
-        side.pack_propagate(False)
-        ctk.CTkLabel(side, text="Gesprekken",
-                     font=("Segoe UI", 12, "bold"),
-                     text_color=TEXT).pack(anchor="w", padx=12,
-                                          pady=(12, 6))
-        ctk.CTkButton(side, text="＋ Nieuw", width=90, height=26,
-                      fg_color=ACCENT, hover_color=ACCENT_HOVER,
-                      command=self._new_conversation_dialog
-                      ).pack(anchor="w", padx=12, pady=(0, 8))
-        # Collega discovery (org-scoped, privacy-filtered server-side)
-        disc = ctk.CTkFrame(side, fg_color="transparent")
-        disc.pack(fill="x", padx=8, pady=(0, 4))
-        self.colleague_entry = ctk.CTkEntry(
-            disc, placeholder_text="🔍 Collega zoeken…",
-            fg_color=CARD, border_color=BORDER, height=28,
-            font=("Segoe UI", 10))
-        self.colleague_entry.pack(fill="x")
-        self.colleague_entry.bind("<Return>",
-                                  lambda e: self._search_colleagues())
-        self.colleague_results = ctk.CTkFrame(side,
-                                               fg_color="transparent")
-        self.colleague_results.pack(fill="x", padx=4)
-
-        self.conv_list = ctk.CTkScrollableFrame(side,
-                                                fg_color="transparent")
-        self.conv_list.pack(fill="both", expand=True, padx=6)
-        self._render_conversation_list()
-
-        self.chat_pane = ctk.CTkFrame(body, fg_color=PANEL,
-                                      corner_radius=12)
-        self.chat_pane.pack(side="left", fill="both", expand=True)
-        self._render_chat_empty()
-
-    def _render_conversation_list(self) -> None:
-        if not hasattr(self, "conv_list"):
-            return
-        clear_window_content(self.conv_list)
-        for c in self._convs:
-            cid = c.get("id")
-            title = _conv_display_title(c)
-            unread = c.get("unread") or c.get("unread_count") or 0
-            active = self._active_conv and \
-                self._active_conv.get("id") == cid
-            label = f"● {title}" if active else title
-            if unread:
-                label += f"  •{unread}"
-            ctk.CTkButton(
-                self.conv_list, text=label, anchor="w", height=32,
-                fg_color=ACCENT if active else "transparent",
-                text_color="#FFFFFF" if active else TEXT,
-                hover_color=CARD,
-                command=lambda i=cid: self._open_conv(i)
-                ).pack(fill="x", pady=1)
-
-    def _conv_title(self, c: dict) -> str:
-        return _conv_display_title(c)
+        self._chat_surface().build()
 
     def _open_conv(self, conv_id: str) -> None:
-        def done(res):
-            if not getattr(res, "ok", False):
-                self._set_status(self._err(res, "Gesprek laden mislukt"))
-                return
-            data = res.data or {}
-            conv = data.get("conversation", data)
-            self._active_conv = conv
-            self._render_conversation_list()
-            self._render_chat()
-            self._reload_messages()
-        self._bg(lambda: chat_service.conversation(conv_id), done)
-
-    def _render_chat_empty(self) -> None:
-        clear_window_content(self.chat_pane)
-        ctk.CTkLabel(self.chat_pane, text="Kies een gesprek",
-                     font=("Segoe UI", 13), text_color=MUTED
-                     ).pack(expand=True)
-
-    def _render_chat(self) -> None:
-        clear_window_content(self.chat_pane)
-        conv = self._active_conv or {}
-        head = ctk.CTkFrame(self.chat_pane, fg_color="transparent")
-        head.pack(fill="x", padx=14, pady=(12, 6))
-        ctk.CTkLabel(head, text=self._conv_title(conv),
-                     font=("Segoe UI", 14, "bold"),
-                     text_color=TEXT, anchor="w").pack(side="left")
-        members = conv.get("member_count") or conv.get("members")
-        if members:
-            ctk.CTkLabel(head, text=f"{members} leden",
-                         font=("Segoe UI", 10),
-                         text_color=MUTED).pack(side="left", padx=10)
-
-        self.msg_scroll = ctk.CTkScrollableFrame(
-            self.chat_pane, fg_color="transparent")
-        self.msg_scroll.pack(fill="both", expand=True, padx=10)
-
-        composer = ctk.CTkFrame(self.chat_pane, fg_color="transparent")
-        composer.pack(fill="x", padx=12, pady=(0, 12))
-        self.msg_input = ctk.CTkTextbox(
-            composer, height=64, fg_color=CARD, border_color=BORDER,
-            border_width=1, font=("Segoe UI", 11), wrap="word")
-        self.msg_input.pack(side="left", fill="both", expand=True,
-                            padx=(0, 8))
-        btns = ctk.CTkFrame(composer, fg_color="transparent")
-        btns.pack(side="right", fill="y")
-        ctk.CTkButton(btns, text="📎", width=40, height=40,
-                      fg_color=CARD, hover_color=PANEL_ACTIVE,
-                      text_color=TEXT, font=("Segoe UI", 14),
-                      command=self._share_doc_dialog
-                      ).pack(pady=(0, 6))
-        ctk.CTkButton(btns, text="Versturen", width=90, height=40,
-                      fg_color=ACCENT, hover_color=ACCENT_HOVER,
-                      command=self._send_message
-                      ).pack()
-
-    def _reload_messages(self) -> None:
-        cid = (self._active_conv or {}).get("id")
-        if not cid or self._closed:
+        """Open a conversation — used by the list, Overview quick
+        actions, team-chat links and notification deep links."""
+        if not conv_id:
             return
-        def done(res):
-            if getattr(res, "ok", False):
-                self._messages = _items_list(res.data)
-                self._render_messages()
-            else:
-                self._set_status(self._err(res, "Berichten laden mislukt"))
-        self._bg(lambda: chat_service.messages(cid), done)
-
-    def _render_messages(self) -> None:
-        if not hasattr(self, "msg_scroll") or self._closed:
-            return
-        clear_window_content(self.msg_scroll)
-        for m in self._messages[-80:]:
-            self._render_message(m)
-        try:
-            self.msg_scroll._parent_canvas.yview_moveto(1.0)
-        except Exception:
-            pass
+        if self.tab != "conversations":
+            self._select_tab("conversations")
+        self._chat_surface().open_conversation(conv_id)
 
     def _my_id(self) -> str | None:
         """Authenticated account id — the ONLY ownership signal."""
@@ -686,47 +503,6 @@ class _Controller:
             return user.get("id") or user.get("user_id")
         except Exception:
             return None
-
-    def _render_message(self, m: dict) -> None:
-        own = _is_own_message(m, self._my_id())
-        bubble = ctk.CTkFrame(self.msg_scroll, fg_color=OWN_BUBBLE
-                              if own else CARD, corner_radius=10)
-        bubble.pack(fill="x", pady=3, padx=(0, 60))
-        head = ctk.CTkFrame(bubble, fg_color="transparent")
-        head.pack(fill="x", padx=10, pady=(8, 0))
-        if own:
-            sender = tr("connected.you")
-        else:
-            s = m.get("sender") if isinstance(m.get("sender"), dict) \
-                else {}
-            sender = (s.get("display_name") or s.get("username")
-                      or m.get("sender_name") or m.get("sender_id")
-                      or "?")
-        ctk.CTkLabel(head, text=str(sender),
-                     font=("Segoe UI", 10, "bold"),
-                     text_color="#9DB9FF" if own else ACCENT
-                     ).pack(side="left")
-        ctk.CTkLabel(head, text=_fmt_time(m.get("created_at")),
-                     font=("Segoe UI", 9),
-                     text_color=MUTED).pack(side="right")
-
-        share_ref = m.get("share_ref")
-        if share_ref and share_ref.get("doc_id"):
-            self._render_doc_card(bubble, share_ref)
-        elif m.get("deleted"):
-            ctk.CTkLabel(bubble, text=tr("connected.msg_deleted"),
-                         font=("Segoe UI", 10, "italic"),
-                         text_color=MUTED, anchor="w",
-                         wraplength=640, justify="left"
-                         ).pack(fill="x", padx=10, pady=(2, 8))
-        else:
-            text = m.get("content") or ""
-            if m.get("edited"):
-                text += f"  · {tr('connected.msg_edited')}"
-            ctk.CTkLabel(bubble, text=text,
-                         font=("Segoe UI", 11), text_color=TEXT,
-                         anchor="w", wraplength=640, justify="left"
-                         ).pack(fill="x", padx=10, pady=(2, 8))
 
     def _render_doc_card(self, parent, ref: dict) -> None:
         card = ctk.CTkFrame(parent, fg_color=PANEL, corner_radius=8,
@@ -827,22 +603,6 @@ class _Controller:
         self._bg(lambda: share_service.document_content(doc_id), done)
 
     # ------------------------------------------------- delen in chat ----
-    def _send_message(self) -> None:
-        cid = (self._active_conv or {}).get("id")
-        text = self.msg_input.get("1.0", "end-1c").strip()
-        if not cid or not text:
-            return
-        key = uuid.uuid4().hex
-
-        def done(res):
-            if getattr(res, "ok", False):
-                self.msg_input.delete("1.0", "end")
-                self._reload_messages()
-            else:
-                self._set_status(self._err(res, "Versturen mislukt"))
-        self._bg(lambda: chat_service.send(cid, text, client_key=key),
-                 done)
-
     def _share_doc_dialog(self) -> None:
         cid = (self._active_conv or {}).get("id")
         if not cid:
@@ -887,27 +647,100 @@ class _Controller:
         key = uuid.uuid4().hex
 
         def done(res):
+            if self._closed:
+                return
             if getattr(res, "ok", False):
-                self._reload_messages()
+                pane = self._chat_pane
+                msg = (res.data or {}).get("message") \
+                    if isinstance(res.data, dict) else None
+                if pane is not None and msg:
+                    pane.append_message(msg)
+                elif pane is not None:
+                    pane.reload_active()
             else:
                 self._set_status(self._err(res, "Delen mislukt"))
         self._bg(lambda: chat_service.send(
             conv_id, caption, share_ref=ref, client_key=key), done)
 
     def _new_conversation_dialog(self) -> None:
-        dlg = ctk.CTkInputDialog(
-            text="Gebruikersnaam of e-mail van de collega:",
-            title="Nieuw gesprek")
-        who = dlg.get_input()
-        if not who:
-            return
-        def done(res):
+        """New DM or group conversation (WP-Connected-13.1) — same
+        ChatService contracts as the standalone Chat window."""
+        dlg = ctk.CTkToplevel(self.window)
+        dlg.title(T("connected.new_chat_title"))
+        dlg.geometry("400x340")
+        dlg.configure(fg_color=PANEL)
+        dlg.transient(self.window)
+        dlg.grab_set()
+
+        ctk.CTkLabel(dlg, text=T("connected.new_chat_dm"),
+                     font=("Segoe UI", 11, "bold"),
+                     text_color=TEXT).pack(anchor="w", padx=16,
+                                          pady=(14, 4))
+        dm_var = ctk.StringVar()
+        ctk.CTkEntry(dlg, textvariable=dm_var, width=360,
+                     placeholder_text=T(
+                         "connected.colleague_username_prompt"),
+                     fg_color=CARD, border_color=BORDER,
+                     text_color=TEXT).pack(padx=16, pady=4)
+
+        ctk.CTkLabel(dlg, text=T("connected.new_chat_group"),
+                     font=("Segoe UI", 11, "bold"),
+                     text_color=TEXT).pack(anchor="w", padx=16,
+                                          pady=(12, 4))
+        gt_var = ctk.StringVar()
+        ctk.CTkEntry(dlg, textvariable=gt_var, width=360,
+                     placeholder_text=T("connected.new_group_name"),
+                     fg_color=CARD, border_color=BORDER,
+                     text_color=TEXT).pack(padx=16, pady=4)
+        gm_var = ctk.StringVar()
+        ctk.CTkEntry(dlg, textvariable=gm_var, width=360,
+                     placeholder_text=T("connected.new_group_members"),
+                     fg_color=CARD, border_color=BORDER,
+                     text_color=TEXT).pack(padx=16, pady=4)
+
+        def _open_created(res):
+            if self._closed:
+                return
             if getattr(res, "ok", False):
+                data = res.data or {}
+                conv = data.get("conversation", data) \
+                    if isinstance(data, dict) else {}
                 self._refresh_all()
-                self._select_tab("conversations")
+                cid = conv.get("id") if isinstance(conv, dict) else None
+                if cid:
+                    self._open_conv(cid)
+                else:
+                    self._select_tab("conversations")
             else:
-                self._set_status(self._err(res, "Aanmaken mislukt"))
-        self._bg(lambda: chat_service.create_direct(who.strip()), done)
+                self._set_status(self._err(res, T("connected.action_failed")))
+
+        def create_dm():
+            ref = dm_var.get().strip()
+            if not ref:
+                return
+            dlg.destroy()
+            self._bg(lambda: chat_service.create_direct(ref),
+                     _open_created)
+
+        def create_group():
+            title = gt_var.get().strip()
+            members = _parse_member_refs(gm_var.get())
+            if not title or not members:
+                return
+            dlg.destroy()
+            self._bg(lambda: chat_service.create_group(title, members),
+                     _open_created)
+
+        btns = ctk.CTkFrame(dlg, fg_color="transparent")
+        btns.pack(fill="x", padx=16, pady=14)
+        ctk.CTkButton(btns, text=T("connected.create_dm"), width=150,
+                      height=30, fg_color=ACCENT,
+                      hover_color=ACCENT_HOVER, font=("Segoe UI", 10),
+                      command=create_dm).pack(side="left", padx=(0, 8))
+        ctk.CTkButton(btns, text=T("connected.create_group"),
+                      width=150, height=30, fg_color=ACCENT,
+                      hover_color=ACCENT_HOVER, font=("Segoe UI", 10),
+                      command=create_group).pack(side="left")
 
     def _open_invitations(self) -> None:
         try:
@@ -1312,10 +1145,19 @@ class _Controller:
         if not who:
             return
         def done(res):
+            if self._closed:
+                return
             if getattr(res, "ok", False):
+                data = res.data or {}
+                conv = data.get("conversation", data) \
+                    if isinstance(data, dict) else {}
                 self._refresh_all()
-                self._select_tab("conversations")
-                self._set_status(f"Gesprek met {who} geopend")
+                cid = conv.get("id") if isinstance(conv, dict) else None
+                if cid:
+                    self._open_conv(cid)
+                else:
+                    self._select_tab("conversations")
+                    self._set_status(f"Gesprek met {who} geopend")
             else:
                 self._set_status(self._err(res, "Starten mislukt"))
         self._bg(lambda: chat_service.create_direct(who), done)
@@ -1344,6 +1186,7 @@ class _Controller:
         except Exception:
             pass
         self._notif_sub = None
+        self._chat_pane = None
 
     def _on_destroy(self, event) -> None:
         if str(getattr(event, "widget", "")) == str(self.window):
