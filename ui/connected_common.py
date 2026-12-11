@@ -178,3 +178,65 @@ def _parse_member_refs(text: str) -> list[str]:
 
 def _typing_prune(typing_users: dict, now: float) -> dict:
     return {u: exp for u, exp in typing_users.items() if exp > now}
+
+
+# ------------------------------------------------- conv list search/filter
+CONV_FILTERS = ("all", "unread", "direct", "group")
+
+
+def _conv_unread(c: dict) -> int:
+    """Unread count tolerant of both backend spellings."""
+    try:
+        return int(c.get("unread") or c.get("unread_count") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _conv_search_text(c: dict) -> str:
+    """Case-folded haystack for conversation-list search.
+
+    Covers the display title, the DM counterpart's display name and
+    username, and the last-message preview — all fields already present
+    in the ``/chat/conversations`` payload. Group member names are NOT
+    in that payload (only ``member_count``), so they cannot be matched
+    without a per-conversation members fetch; documented limitation.
+    """
+    parts = [_conv_display_title(c)]
+    other = c.get("other_user")
+    if isinstance(other, dict):
+        parts.append(str(other.get("display_name") or ""))
+        parts.append(str(other.get("username") or ""))
+    lm = c.get("last_message")
+    if isinstance(lm, dict):
+        parts.append(str(lm.get("preview") or ""))
+    return "\n".join(p for p in parts if p).casefold()
+
+
+def _conv_filter_match(c: dict, filt: str) -> bool:
+    if filt == "unread":
+        return _conv_unread(c) > 0
+    if filt in ("direct", "group"):
+        return c.get("type") == filt
+    return True
+
+
+def _filter_conversations(convs: Any, query: str = "",
+                          filt: str = "all") -> list:
+    """Client-side narrowing of the loaded conversation list.
+
+    There is no server-side conversation-search endpoint
+    (``chat_service.search`` searches *messages*), so this filters the
+    full list returned by ``chat_conversations`` — not just a visible
+    page. Order is preserved; selection/active state is untouched.
+    """
+    q = (query or "").strip().casefold()
+    out = []
+    for c in convs or []:
+        if not isinstance(c, dict):
+            continue
+        if not _conv_filter_match(c, filt):
+            continue
+        if q and q not in _conv_search_text(c):
+            continue
+        out.append(c)
+    return out

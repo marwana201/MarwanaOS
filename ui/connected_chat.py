@@ -29,12 +29,13 @@ from core.i18n import tr
 from core.logger import get_logger
 from core.window_manager import clear_window_content
 from ui.connected_common import (
-    ACCENT, ACCENT_HOVER, BG, BORDER, CARD, MAX_RENDERED, MUTED,
-    OWN_BUBBLE, PAGE_SIZE, PANEL, REACTIONS, T, TYPING_TTL, TEXT,
-    WARNING, _conv_display_title, _fmt_time, _is_own_message,
-    _items_list, _member_permissions, _members_list,
-    _message_actions, _message_sender_id, _parse_member_refs,
-    _post, _reaction_is_mine, _sender_name, _typing_prune)
+    ACCENT, ACCENT_HOVER, BG, BORDER, CARD, CONV_FILTERS, MAX_RENDERED,
+    MUTED, OWN_BUBBLE, PAGE_SIZE, PANEL, REACTIONS, T, TYPING_TTL, TEXT,
+    WARNING, _conv_display_title, _conv_unread, _filter_conversations,
+    _fmt_time, _is_own_message, _items_list, _member_permissions,
+    _members_list, _message_actions, _message_sender_id,
+    _parse_member_refs, _post, _reaction_is_mine, _sender_name,
+    _typing_prune)
 from ui.design import DANGER
 
 logger = get_logger("ConnectedChat")
@@ -79,6 +80,10 @@ class ConversationPane:
         self.reply_bar = None
         self.reply_label = None
         self.info_panel = None
+        self.conv_search_var = None
+        self.conv_search_entry = None
+        self._conv_filter = "all"
+        self._filter_buttons: dict[str, Any] = {}
         self._built = False
 
     # ============================================================ build
@@ -114,6 +119,46 @@ class ConversationPane:
         h.colleague_results = ctk.CTkFrame(side, fg_color="transparent")
         h.colleague_results.pack(fill="x", padx=4)
 
+        # Conversation search + type filters (WP-Connected-13.4).
+        # Client-side over the full loaded list — no server endpoint.
+        self.conv_search_var = ctk.StringVar()
+        self.conv_search_var.trace_add(
+            "write", lambda *_: self.render_list())
+        srow = ctk.CTkFrame(side, fg_color="transparent")
+        srow.pack(fill="x", padx=8, pady=(2, 4))
+        self.conv_search_entry = ctk.CTkEntry(
+            srow, textvariable=self.conv_search_var,
+            placeholder_text=T("chat.search.placeholder"),
+            fg_color=CARD, border_color=BORDER, height=28,
+            font=("Segoe UI", 10))
+        self.conv_search_entry.pack(side="left", fill="x",
+                                    expand=True)
+        self.conv_search_entry.bind(
+            "<Escape>", lambda e: self._clear_conv_search())
+        from core import text_limits
+        text_limits.guard_paste(self.conv_search_entry, "search")
+        ctk.CTkButton(
+            srow, text="✕", width=26, height=26,
+            fg_color="transparent", hover_color=CARD,
+            text_color=MUTED, font=("Segoe UI", 10),
+            command=self._clear_conv_search
+            ).pack(side="left", padx=(4, 0))
+
+        frow = ctk.CTkFrame(side, fg_color="transparent")
+        frow.pack(fill="x", padx=8, pady=(0, 4))
+        self._conv_filter = "all"
+        self._filter_buttons: dict[str, Any] = {}
+        for key in CONV_FILTERS:
+            b = ctk.CTkButton(
+                frow, text=T(f"connected.conv_filter_{key}"),
+                height=22, fg_color=ACCENT if key == "all" else
+                "transparent",
+                text_color="#FFFFFF" if key == "all" else MUTED,
+                hover_color=CARD, font=("Segoe UI", 9),
+                command=lambda k=key: self._set_conv_filter(k))
+            b.pack(side="left", padx=(0, 4))
+            self._filter_buttons[key] = b
+
         self.conv_list = ctk.CTkScrollableFrame(side,
                                                 fg_color="transparent")
         self.conv_list.pack(fill="both", expand=True, padx=6)
@@ -145,10 +190,15 @@ class ConversationPane:
         except Exception:
             return
         clear_window_content(self.conv_list)
-        for c in self.h._convs:
+        query = self.conv_search_var.get() \
+            if getattr(self, "conv_search_var", None) is not None else ""
+        convs = _filter_conversations(
+            self.h._convs, query,
+            getattr(self, "_conv_filter", "all"))
+        for c in convs:
             cid = c.get("id")
             title = _conv_display_title(c)
-            unread = c.get("unread") or c.get("unread_count") or 0
+            unread = _conv_unread(c)
             active = self.h._active_conv and \
                 self.h._active_conv.get("id") == cid
             label = f"● {title}" if active else title
@@ -167,6 +217,30 @@ class ConversationPane:
                          text_color=MUTED, font=("Segoe UI", 10),
                          wraplength=210, justify="left"
                          ).pack(anchor="w", pady=8)
+        elif not convs:
+            ctk.CTkLabel(self.conv_list,
+                         text=T("connected.conv_no_results"),
+                         text_color=MUTED, font=("Segoe UI", 10),
+                         wraplength=210, justify="left"
+                         ).pack(anchor="w", pady=8)
+
+    # --------------------------------------------------- search/filter --
+    def _clear_conv_search(self) -> None:
+        if getattr(self, "conv_search_var", None) is not None:
+            self.conv_search_var.set("")
+
+    def _set_conv_filter(self, key: str) -> None:
+        if key not in CONV_FILTERS:
+            return
+        self._conv_filter = key
+        for k, b in getattr(self, "_filter_buttons", {}).items():
+            on = k == key
+            try:
+                b.configure(fg_color=ACCENT if on else "transparent",
+                            text_color="#FFFFFF" if on else MUTED)
+            except Exception:
+                pass
+        self.render_list()
 
     # ======================================================= open chat
     def open_conversation(self, conv_id: str) -> None:
