@@ -128,6 +128,42 @@ def get_work_area(window: Any) -> tuple[int, int, int, int]:
     return left, top, max(400, width), max(300, height)
 
 
+def clamp_geometry_to_work_area(window: Any, geom: str) -> str:
+    """Clamp a ``WxH[+X+Y]`` geometry string into the work area.
+
+    Returns the input unchanged when the window already fits — zero
+    behaviour change on adequately sized screens. When the window
+    exceeds the work area it is shrunk and (re)centred inside it; an
+    explicit position that lands outside is pulled back inside.
+    Same unit space as ``get_work_area`` / ``window.geometry()``.
+    """
+    try:
+        import re
+        m = re.match(r"^(\d+)x(\d+)([+-]\d+)?([+-]\d+)?$",
+                     str(geom).strip())
+        if not m:
+            return geom
+        w, h = int(m.group(1)), int(m.group(2))
+        lx, ty, lw, lh = get_work_area(window)
+        nw, nh = min(w, lw), min(h, lh)
+        has_pos = m.group(3) is not None and m.group(4) is not None
+        if has_pos:
+            x = max(lx, min(int(m.group(3)), lx + lw - nw))
+            y = max(ty, min(int(m.group(4)), ty + lh - nh))
+            if (nw, nh, x, y) == (w, h, int(m.group(3)),
+                                  int(m.group(4))):
+                return geom
+            return f"{nw}x{nh}+{x}+{y}"
+        if nw == w and nh == h:
+            return geom
+        x = lx + max(0, (lw - nw) // 2)
+        y = ty + max(0, (lh - nh) // 2)
+        return f"{nw}x{nh}+{x}+{y}"
+    except Exception:
+        return geom
+
+
+
 # ---------------------------------------------------------------------------
 # Custom window chrome: drag bar with min / max / close + edge resize
 # ---------------------------------------------------------------------------

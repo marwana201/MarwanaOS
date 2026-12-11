@@ -5,6 +5,7 @@ contextueel eigenschappenpaneel · statusbar. Inline editing op
 blokniveau, debounced autosave en document-undo/redo (Ctrl+Z/Ctrl+Y).
 """
 from __future__ import annotations
+from core.i18n import tr
 
 import json
 import webbrowser
@@ -23,7 +24,14 @@ from core.math_studio import (FORMULA_FIELDS, blank_document,
                               save_documents, save_question_bank,
                               set_block_formula, set_block_segment_formula,
                               update_block_segment_fields)
-from core.window_manager import register_window
+from core.math_animation_studio import (animation_block, get_animation_spec,
+                                        set_animation_spec, replace_entity,
+                                        remove_entity, duplicate_entity,
+                                        replace_timeline_event, remove_timeline_event,
+                                        edit_animation_spec, update_entity_properties,
+                                        move_timeline_event, duplicate_timeline_event)
+from core.window_manager import (clamp_geometry_to_work_area,
+                                 register_window)
 from ui.design import (ACCENT,
     BG,
     BG_ALT,
@@ -55,12 +63,14 @@ ROLE_LABELS = {"exercise": "Oefening", "instruction": "Instructie",
                "solution": "Uitwerking"}
 BLOCK_LABELS = {"text": "TEKST", "question": "VRAAG", "graph": "GRAFIEK",
                 "geometry": "FIGUUR", "stats": "STATISTIEK",
+                "animation": tr("math_studio.block_animation").upper(),
                 "steps": "UITWERKING", "hint": "HINT"}
 EXAM_TYPES = ("question", "graph", "geometry")
 DOC_ACTIONS = ("PDF werkblad", "PDF antwoordmodel",
                "PDF werkblad (formules)", "PDF antwoorden (formules)",
                "Naar Whiteboard", "Nakijken", "Toetsweergave", "Opslaan")
 INSERT_ACTIONS = ("Tekstblok", "Vraag", "Grafiek", "Figuur",
+                  tr("math_studio.insert_animation"),
                   "Sjabloon", "Opgavengenerator", "Vragenbank")
 UNDO_LIMIT = 50
 AUTOSAVE_MS = 1500
@@ -432,6 +442,9 @@ class MathStudio:
                     "Het document kon niet worden opgeslagen.\n"
                     "Je invoer is wel vastgelegd in deze sessie.",
                     parent=self.window)
+        client = getattr(self, "_animation_preview_client", None)
+        if client is not None:
+            client.dispose()
         self.window.destroy()
 
     # ------------------------------------------------------------------
@@ -1265,6 +1278,23 @@ class MathStudio:
 
         if btype == "graph":
             self._panel_graph_fields(self.props, block)
+        elif btype == "animation":
+            spec = block.get("animation") or {}
+            scene = spec.get("scene") if isinstance(spec, dict) else {}
+            entities = scene.get("entities") if isinstance(scene, dict) else []
+            ctk.CTkLabel(
+                self.props,
+                text=tr("math_studio.animation_summary",
+                        duration=spec.get("duration_ms", 0),
+                        entities=len(entities) if isinstance(entities, list) else 0),
+                font=font("small"), text_color=MUTED, justify="left", anchor="w"
+            ).pack(fill="x", padx=14, pady=(12, 3))
+            primary(self.props, tr("math_studio.animation_edit"),
+                    lambda b=block: self.edit_animation(b), kind="ghost",
+                    height=28).pack(fill="x", padx=14, pady=(0, 2))
+            primary(self.props, tr("math_studio.animation_preview"),
+                    lambda b=block: self.send_block_to_whiteboard(b), kind="ghost",
+                    height=28).pack(fill="x", padx=14, pady=(0, 2))
         elif btype in ("geometry",) or block.get("figure"):
             fig = block.get("figure") or "—"
             ctk.CTkLabel(self.props, text=f"Figuur: {fig}",
@@ -1405,6 +1435,8 @@ class MathStudio:
             self.add_graph()
         elif action == "Figuur":
             self.add_figure()
+        elif action == tr("math_studio.insert_animation"):
+            self.add_animation()
         elif action == "Sjabloon":
             self.apply_template()
         elif action == "Opgavengenerator":
@@ -1638,6 +1670,253 @@ class MathStudio:
                       "afmetingen.", "", "", figure=figure))
         self._mark_dirty("Meetkundige figuur toegevoegd.")
         self._render_blocks()
+
+    def add_animation(self):
+        """Create a validated animation block within the ordinary document flow."""
+        self._commit_edit()
+        self._push_undo()
+        block = animation_block(title=tr("math_studio.animation_untitled"))
+        self.document.setdefault("blocks", []).append(block)
+        self.selected = block["id"]
+        self._mark_dirty(tr("math_studio.animation_added"))
+        self._render_blocks()
+        self.edit_animation(block)
+
+    def open_animation_preview(self, block):
+        """Open the isolated preview; it never touches a Whiteboard document."""
+        try:
+            from core.math_animation_preview_client import MathAnimationPreviewClient
+            client = getattr(self, "_animation_preview_client", None)
+            if client is None:
+                client = MathAnimationPreviewClient()
+                self._animation_preview_client = client
+            client.start_preview()
+            client.initialize_animation(get_animation_spec(block))
+            self.status.configure(text=tr("math_studio.animation_preview_opened"),
+                                  text_color=CYAN)
+        except Exception as error:
+            self.status.configure(text=tr("math_studio.animation_preview_error", error=error),
+                                  text_color=DANGER)
+
+    def edit_animation(self, block):
+        """Edit a compact safe subset; rendering remains in the Whiteboard runtime."""
+        try:
+            spec = get_animation_spec(block)
+        except ValueError as error:
+            self.status.configure(text=str(error), text_color=DANGER)
+            return
+        dialog = ctk.CTkToplevel(self.window)
+        dialog.title(tr("math_studio.animation_editor_title"))
+        dialog.geometry(clamp_geometry_to_work_area(dialog, "980x700"))
+        dialog.transient(self.window)
+        dialog.grab_set()
+        dialog.configure(fg_color=BG)
+        fields = ctk.CTkFrame(dialog, fg_color="transparent")
+        fields.pack(fill="both", expand=True, padx=22, pady=18)
+        values = {}
+
+        def entry(key, label, value):
+            ctk.CTkLabel(fields, text=label, font=font("micro"),
+                         text_color=MUTED).pack(anchor="w", pady=(7, 2))
+            widget = ctk.CTkEntry(fields, height=32)
+            style_entry(widget, font=font("small"))
+            widget.insert(0, str(value))
+            widget.pack(fill="x")
+            values[key] = widget
+
+        existing = (spec.get("scene") or {}).get("entities") or []
+        curve = next((e.get("expression", "") for e in existing
+                      if isinstance(e, dict) and e.get("type") == "curve"), "")
+        parameters = (spec.get("scene") or {}).get("parameters") or {}
+        entry("title", tr("math_studio.animation_title"),
+              mdisplay.block_field_display(block, "prompt") or
+              tr("math_studio.animation_untitled"))
+        entry("duration", tr("math_studio.animation_duration"),
+              spec.get("duration_ms", 4000))
+        entry("expression", tr("math_studio.animation_expression"), curve)
+        entry("parameter", tr("math_studio.animation_parameter"),
+              next(iter(parameters.keys()), ""))
+        loop = ctk.BooleanVar(value=bool(spec.get("loop")))
+        ctk.CTkCheckBox(fields, text=tr("math_studio.animation_loop"),
+                        variable=loop, text_color=TEXT).pack(anchor="w", pady=(12, 8))
+        feedback = ctk.CTkLabel(fields, text="", font=font("micro"),
+                                text_color=DANGER, justify="left", wraplength=460)
+        feedback.pack(fill="x")
+
+        workspace = ctk.CTkFrame(fields, fg_color="transparent")
+        workspace.pack(fill="both", expand=True, pady=(10, 0))
+        objects = ctk.CTkFrame(workspace, fg_color=PANEL, corner_radius=10)
+        objects.pack(side="left", fill="both", expand=True, padx=(0, 5))
+        timeline = ctk.CTkFrame(workspace, fg_color=PANEL, corner_radius=10)
+        timeline.pack(side="left", fill="both", expand=True, padx=5)
+        parameters_panel = ctk.CTkFrame(workspace, fg_color=PANEL, corner_radius=10)
+        parameters_panel.pack(side="left", fill="both", expand=True, padx=(5, 0))
+        selected_entity = [None]
+        selected_event = [None]
+        object_rows = ctk.CTkScrollableFrame(objects, fg_color="transparent", height=190)
+        object_rows.pack(fill="both", expand=True, padx=8, pady=8)
+        event_rows = ctk.CTkScrollableFrame(timeline, fg_color="transparent", height=190)
+        event_rows.pack(fill="both", expand=True, padx=8, pady=8)
+
+        def preview_update(play=False):
+            try:
+                from core.math_animation_preview_client import MathAnimationPreviewClient
+                client = getattr(self, "_animation_preview_client", None)
+                if client is None:
+                    client = MathAnimationPreviewClient(); self._animation_preview_client = client
+                client.start_preview()
+                if client.host.session.commands:
+                    client.update_animation(spec)
+                else:
+                    client.initialize_animation(spec)
+                if play: client.play()
+            except Exception as error:
+                feedback.configure(text=tr("math_studio.animation_preview_error", error=error))
+
+        def refresh_workspace():
+            for parent in (object_rows, event_rows, parameters_panel):
+                for child in parent.winfo_children(): child.destroy()
+            ctk.CTkLabel(objects, text=tr("math_studio.animation_objects"), font=font("micro", "bold"), text_color=CYAN).place(x=10, y=8)
+            for entity in spec["scene"]["entities"]:
+                ident, typ = entity["id"], entity["type"]
+                ctk.CTkButton(object_rows, text=f"● {ident} · {typ}", anchor="w", height=27,
+                    fg_color=PANEL_HOVER if selected_entity[0] == ident else "transparent",
+                    command=lambda value=ident: (selected_entity.__setitem__(0, value), refresh_workspace())).pack(fill="x", pady=1)
+            row = ctk.CTkFrame(objects, fg_color="transparent"); row.place(relx=.5, rely=1, anchor="s", y=-7)
+            primary(row, "+", lambda: add_entity("point"), kind="ghost", width=30, height=26).pack(side="left", padx=1)
+            primary(row, "ƒ", lambda: add_entity("curve"), kind="ghost", width=30, height=26).pack(side="left", padx=1)
+            primary(row, "⧉", duplicate_selected, kind="ghost", width=30, height=26).pack(side="left", padx=1)
+            primary(row, "×", remove_selected, kind="danger", width=30, height=26).pack(side="left", padx=1)
+            ctk.CTkLabel(timeline, text=tr("math_studio.animation_timeline"), font=font("micro", "bold"), text_color=CYAN).place(x=10, y=8)
+            playhead = ctk.CTkSlider(timeline, from_=0, to=max(1, spec["duration_ms"]), number_of_steps=max(1, spec["duration_ms"] // 100))
+            playhead.set(0); playhead.pack(fill="x", padx=10, pady=(30, 3))
+            playhead.configure(command=lambda value: seek_preview(value))
+            for index, event in enumerate(spec["timeline"]):
+                ctk.CTkButton(event_rows, text=f"{event['at_ms']} ms · {event['action']} · {event['target']}", anchor="w", height=26,
+                    fg_color=PANEL_HOVER if selected_event[0] == index else "transparent",
+                    command=lambda value=index: (selected_event.__setitem__(0, value), refresh_workspace())).pack(fill="x", pady=1)
+            controls = ctk.CTkFrame(timeline, fg_color="transparent"); controls.place(relx=.5, rely=1, anchor="s", y=-7)
+            primary(controls, "+", add_event, kind="ghost", width=30, height=26).pack(side="left", padx=1)
+            primary(controls, "⧉", duplicate_event, kind="ghost", width=30, height=26).pack(side="left", padx=1)
+            primary(controls, "×", remove_event, kind="danger", width=30, height=26).pack(side="left", padx=1)
+            ctk.CTkLabel(parameters_panel, text=tr("math_studio.animation_parameters"), font=font("micro", "bold"), text_color=CYAN).pack(anchor="w", padx=10, pady=(8, 4))
+            entity = next((item for item in spec["scene"]["entities"] if item["id"] == selected_entity[0]), None)
+            if entity:
+                ctk.CTkLabel(parameters_panel, text=tr("math_studio.animation_properties"), font=font("micro", "bold"), text_color=CYAN).pack(anchor="w", padx=10, pady=(8, 2))
+                prop_values = {}
+                for key, value in (("x", (entity.get("position") or {}).get("x", "")),
+                                   ("y", (entity.get("position") or {}).get("y", "")),
+                                   ("expression", entity.get("expression", "")),
+                                   ("color", (entity.get("style") or {}).get("color", "#568DD1"))):
+                    ctk.CTkLabel(parameters_panel, text=key, font=font("micro"), text_color=MUTED).pack(anchor="w", padx=10)
+                    field = ctk.CTkEntry(parameters_panel, height=26); style_entry(field, font=font("micro")); field.insert(0, str(value)); field.pack(fill="x", padx=10, pady=(0, 2)); prop_values[key] = field
+                primary(parameters_panel, tr("math_studio.animation_apply_properties"),
+                        lambda ident=entity["id"], values=prop_values: apply_properties(ident, values),
+                        kind="ghost", height=26).pack(fill="x", padx=10, pady=(3, 6))
+            for name, definition in spec["scene"].get("parameters", {}).items():
+                ctk.CTkLabel(parameters_panel, text=name, font=font("micro"), text_color=MUTED).pack(anchor="w", padx=10)
+                slider = ctk.CTkSlider(parameters_panel, from_=definition["min"], to=definition["max"], number_of_steps=max(1, round((definition["max"]-definition["min"])/definition["step"])))
+                slider.set(definition["value"]); slider.pack(fill="x", padx=10, pady=(0, 5))
+                slider.configure(command=lambda value, key=name: set_parameter(key, value))
+
+        def add_entity(kind):
+            nonlocal spec
+            ident = "obj_" + uuid4().hex[:8]
+            entity = {"id": ident, "type": kind, "position": {"x": 0, "y": 0}}
+            if kind == "curve": entity.update({"expression": "x", "style": {"color": "#568DD1"}})
+            spec = replace_entity(spec, entity); selected_entity[0] = ident; refresh_workspace(); preview_update()
+
+        def duplicate_selected():
+            nonlocal spec
+            if selected_entity[0]:
+                ident = "obj_" + uuid4().hex[:8]; spec = duplicate_entity(spec, selected_entity[0], ident); selected_entity[0] = ident; refresh_workspace(); preview_update()
+
+        def remove_selected():
+            nonlocal spec
+            if selected_entity[0]: spec = remove_entity(spec, selected_entity[0]); selected_entity[0] = None; refresh_workspace(); preview_update()
+
+        def add_event():
+            nonlocal spec
+            if selected_entity[0]: spec = replace_timeline_event(spec, None, {"at_ms": 0, "action": "show", "target": selected_entity[0]}); refresh_workspace(); preview_update()
+
+        def remove_event():
+            nonlocal spec
+            index = selected_event[0] if selected_event[0] is not None else len(spec["timeline"]) - 1
+            if spec["timeline"]: spec = remove_timeline_event(spec, index); selected_event[0] = None; refresh_workspace(); preview_update()
+
+        def duplicate_event():
+            nonlocal spec
+            if selected_event[0] is not None:
+                event = spec["timeline"][selected_event[0]]
+                spec = duplicate_timeline_event(spec, selected_event[0], min(spec["duration_ms"], event["at_ms"] + 100))
+                refresh_workspace(); preview_update()
+
+        def seek_preview(value):
+            try:
+                client = getattr(self, "_animation_preview_client", None)
+                if client is not None: client.seek(int(value))
+            except Exception as error:
+                feedback.configure(text=tr("math_studio.animation_preview_error", error=error))
+
+        def apply_properties(ident, fields):
+            nonlocal spec
+            try:
+                entity = next(item for item in spec["scene"]["entities"] if item["id"] == ident)
+                changes = {"position": {"x": float(fields["x"].get()), "y": float(fields["y"].get())},
+                           "style": {**(entity.get("style") or {}), "color": fields["color"].get().strip()}}
+                if fields["expression"].get().strip(): changes["expression"] = fields["expression"].get().strip()
+                spec = update_entity_properties(spec, ident, **changes)
+            except (ValueError, KeyError) as error:
+                feedback.configure(text=tr("math_studio.animation_invalid", error=error)); return
+            refresh_workspace(); preview_update()
+
+        def set_parameter(name, value):
+            nonlocal spec
+            parameters = dict(spec["scene"].get("parameters") or {}); definition = dict(parameters[name]); definition["value"] = value; parameters[name] = definition
+            spec = edit_animation_spec(spec, parameters=parameters); preview_update()
+
+        refresh_workspace()
+
+        def save():
+            nonlocal spec
+            try:
+                duration = int(values["duration"].get().strip())
+                scene = dict(spec.get("scene") or {})
+                entities = [dict(entity) for entity in scene.get("entities", [])]
+                expression = values["expression"].get().strip()
+                if expression:
+                    curve_entity = next((entity for entity in entities if entity.get("type") == "curve"), None)
+                    if curve_entity is None:
+                        entities.append({"id": "curve_main", "type": "curve", "expression": expression,
+                                         "style": {"color": "#568DD1"}})
+                    else:
+                        curve_entity["expression"] = expression
+                name = values["parameter"].get().strip()
+                parameters = dict(scene.get("parameters") or {})
+                if name and name not in parameters:
+                    parameters[name] = {"min": -5, "max": 5, "value": 1, "step": 0.1}
+                spec = edit_animation_spec(spec, entities=entities, parameters=parameters,
+                                           duration_ms=duration, loop=bool(loop.get()))
+                self._push_undo()
+                set_animation_spec(block, spec)
+                title = (values["title"].get().strip()
+                         or tr("math_studio.animation_untitled"))
+                block["content"] = {"format": "inline",
+                                    "segments": [{"t": "text", "v": title}]}
+            except (TypeError, ValueError) as error:
+                feedback.configure(text=tr("math_studio.animation_invalid", error=str(error)))
+                return
+            self._mark_dirty(tr("math_studio.animation_updated"))
+            self._render_blocks()
+            preview_update()
+            dialog.destroy()
+
+        buttons = ctk.CTkFrame(fields, fg_color="transparent")
+        buttons.pack(fill="x", pady=(12, 0))
+        primary(buttons, tr("math_studio.animation_preview"),
+                lambda: self.open_animation_preview(block), kind="ghost",
+                height=30).pack(side="left")
+        primary(buttons, tr("math_studio.save"), save, height=30).pack(side="right")
 
     def apply_template(self):
         self._commit_edit()

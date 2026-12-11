@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 
 SCHEMA_VERSION = 2
 
-BLOCK_TYPES = ("text", "question", "graph", "geometry", "stats",
+BLOCK_TYPES = ("text", "question", "graph", "geometry", "stats", "animation",
                "steps", "hint")
 SEGMENT_TYPES = ("text", "latex", "expr", "ref")
 ROLES = ("instruction", "example", "exercise", "challenge", "solution")
@@ -35,6 +35,7 @@ DEFAULT_ROLE = {
     "graph": "exercise",
     "geometry": "example",
     "stats": "exercise",
+    "animation": "example",
     "steps": "solution",
     "hint": "instruction",
 }
