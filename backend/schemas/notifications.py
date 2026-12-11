@@ -32,6 +32,9 @@ class NotificationOut(BaseModel):
     read_at: datetime | None
     created_at: datetime
     expires_at: datetime | None
+    # Allowlisted navigation hints only (kind + entity ids) — never
+    # arbitrary internal metadata. See api/v1/notifications._safe_metadata.
+    metadata: dict | None = None
 
     model_config = ConfigDict(from_attributes=True)
 

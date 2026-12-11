@@ -77,7 +77,8 @@ def _fmt_time(iso: str | None) -> str:
         return ""
 
 
-def open_connected_window(app: Any) -> ctk.CTkToplevel:
+def open_connected_window(app: Any,
+                          navigate_to: Any = None) -> ctk.CTkToplevel:
     window = ctk.CTkToplevel(app)
     window.title("Connected")
     window.geometry("1180x760")
@@ -85,12 +86,13 @@ def open_connected_window(app: Any) -> ctk.CTkToplevel:
     window.minsize(900, 600)
     window.configure(fg_color=BG)
     register_window(window, "CONNECTED")
-    _Controller(window, app=app)
+    _Controller(window, app=app, pending_nav=navigate_to)
     return window
 
 
 class _Controller:
-    def __init__(self, window: ctk.CTkToplevel, app: Any = None) -> None:
+    def __init__(self, window: ctk.CTkToplevel, app: Any = None,
+                 pending_nav: Any = None) -> None:
         self.window = window
         self.app = app
         self.tab = "overview"
@@ -104,6 +106,7 @@ class _Controller:
         self._stream_token = None
         self._notif_sub = None
         self._activity_inner = None
+        self._pending_nav = pending_nav
         self._nav_buttons: dict[str, ctk.CTkButton] = {}
         self._build()
         self._start()
@@ -205,6 +208,56 @@ class _Controller:
         except Exception as exc:
             logger.warning("connected: notif stream subscribe failed: %s",
                            exc)
+        if self._pending_nav is not None:
+            pending, self._pending_nav = self._pending_nav, None
+            self._navigate_to(pending)
+
+    def _navigate_to(self, dest: Any) -> None:
+        """Deep-link navigation (WP-Connected-11B).
+
+        ``dest`` is a core.connected.navigation.Destination — a hint
+        only. Every destination is re-fetched through the authenticated
+        service layer, so Share/workspace/conversation permissions are
+        re-checked here; a deleted or unauthorized target surfaces as a
+        status message, never as a bypass.
+        """
+        if self._closed:
+            return
+        kind = getattr(dest, "kind", None)
+        ident = getattr(dest, "id", None)
+        if not kind or not ident:
+            return
+        if kind == "conversation":
+            self._select_tab("conversations")
+            self._open_conv(ident)
+        elif kind == "workspace":
+            self._select_tab("teams")
+            def ws_done(res):
+                if self._closed:
+                    return
+                if not getattr(res, "ok", False):
+                    self._set_status(
+                        tr("connected.nav_unavailable"))
+                    return
+                data = res.data or {}
+                ws = data.get("workspace", data) \
+                    if isinstance(data, dict) else data
+                if isinstance(ws, dict):
+                    self._show_ws(ws)
+                else:
+                    self._set_status(
+                        tr("connected.nav_unavailable"))
+            self._bg(lambda: workspace_service.get(ident), ws_done)
+        elif kind == "document":
+            self._select_tab("conversations")
+            self._open_shared_doc({"doc_id": ident})
+        elif kind == "notification":
+            self._select_tab("activity")
+        elif kind == "colleague":
+            self._select_tab("overview")
+        else:
+            self._set_status(
+                tr("connected.nav_unavailable"))
 
     def _probe_done(self, snap) -> None:
         if self._closed:

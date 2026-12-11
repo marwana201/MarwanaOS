@@ -641,3 +641,37 @@ def test_retracted_not_delivered_to_pending(db_session):
     db_session.add(r)
     db_session.commit()
     assert ns.process_pending(db_session) == 0
+
+
+def test_inbox_metadata_allowlist(client, register_user, db_session):
+    """WP-Connected-11B: only allowlisted navigation hints reach clients."""
+    import uuid as _uuid
+    tokens, creds = register_user("meta@example.com",
+                                  username="meta_user1")
+    h = {"Authorization": f"Bearer {tokens['access_token']}"}
+    user = db_session.execute(
+        select(User).where(User.email == "meta@example.com")).scalar_one()
+    n = Notification(
+        id=_uuid.uuid4().hex, title="t", body="b", category="message",
+        status=NotificationStatus.PUBLISHED.value,
+        targeting_mode="multiple", target_user_ids=[user.id],
+        published_at=datetime.now(timezone.utc),
+        metadata_json={
+            "origin": "direct", "kind": "chat",
+            "conversation_id": "conv-123",
+            "internal_secret_field": "must-not-leak",
+            "nested": {"a": 1},
+        })
+    db_session.add(n)
+    db_session.flush()
+    db_session.add(NotificationRecipient(
+        id=_uuid.uuid4().hex, notification_id=n.id, user_id=user.id,
+        delivery_status=DeliveryStatus.DELIVERED.value,
+        delivered_at=datetime.now(timezone.utc)))
+    db_session.commit()
+    items = client.get("/api/v1/notifications", headers=h).json()
+    assert len(items) == 1
+    meta = items[0]["metadata"]
+    assert meta == {"kind": "chat", "conversation_id": "conv-123"}
+    assert "internal_secret_field" not in meta
+    assert "origin" not in meta

@@ -701,7 +701,8 @@ def notify_share_granted(db: Session, doc: SharedDocument,
         title=f"Document shared with you: {doc.display_name[:80]}",
         body=(f"{doc.display_name} was shared with you "
               f"({permission} access) via MarwanaOS Share."),
-        category="account", priority="normal")
+        category="account", priority="normal",
+        extra_metadata={"kind": "share", "document_id": doc.id})
 
 
 def notify_share_revoked(db: Session, doc: SharedDocument,
@@ -711,4 +712,5 @@ def notify_share_revoked(db: Session, doc: SharedDocument,
         db, [recipient.id],
         title=f"Document access revoked: {doc.display_name[:80]}",
         body=(f"Your {doc.display_name} share was revoked."),
-        category="account", priority="normal")
+        category="account", priority="normal",
+        extra_metadata={"kind": "share", "document_id": doc.id})

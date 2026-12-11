@@ -30,6 +30,23 @@ _VALID_CATEGORIES = {c.value for c in NotificationCategory}
 _MANDATORY = {"system", "security", "account"}
 
 
+# Keys permitted to reach clients for deep-link navigation. Anything
+# else in metadata_json stays server-side.
+_SAFE_METADATA_KEYS = frozenset({
+    "kind", "conversation_id", "workspace_id", "workspace_slug",
+    "document_id", "doc_id", "invitation_id",
+})
+
+
+def _safe_metadata(raw: dict | None) -> dict | None:
+    if not raw:
+        return None
+    out = {k: v for k, v in raw.items()
+           if k in _SAFE_METADATA_KEYS
+           and isinstance(v, (str, int)) and len(str(v)) <= 64}
+    return out or None
+
+
 def _out(recipient: NotificationRecipient,
          notification: Notification) -> NotificationOut:
     return NotificationOut(
@@ -44,6 +61,7 @@ def _out(recipient: NotificationRecipient,
         read_at=recipient.read_at,
         created_at=notification.created_at,
         expires_at=notification.expires_at,
+        metadata=_safe_metadata(notification.metadata_json),
     )
 
 

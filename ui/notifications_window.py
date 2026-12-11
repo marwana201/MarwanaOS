@@ -461,6 +461,21 @@ class _Controller:
         acts = ctk.CTkFrame(self.detail_frame, fg_color="transparent")
         acts.pack(fill="x", pady=(6, 0))
 
+        # Deep link (WP-Connected-11B): metadata is only a hint — the
+        # Connected window re-fetches the destination through the
+        # authenticated services, re-checking all permissions.
+        from core.connected import navigation as _nav
+        dest = _nav.destination_from_metadata(item.get("metadata"))
+        if dest is not None:
+            def _open_dest(d=dest):
+                app = self.app or self.window.master
+                _nav.activate_connected(app, d)
+            ctk.CTkButton(
+                acts, text=T("notif.open_link"), width=110, height=28,
+                corner_radius=6, fg_color=ACCENT, hover_color=ACCENT_HOVER,
+                text_color=TEXT_COLOR, font=("Segoe UI", 10),
+                command=_open_dest).pack(side="left", padx=(0, 6))
+
         def _action(fn, refresh=True):
             def _run():
                 fn(nid)

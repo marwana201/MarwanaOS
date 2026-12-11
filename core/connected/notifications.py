@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import threading
 import uuid
+from collections import deque
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from core.connected import toast
 from core.connected.client import AccountClient
 from core.connected.errors import AuthError, ConnectedError, OfflineError
 from core.connected.session import session_manager
@@ -33,6 +35,13 @@ class NotificationService:
 
     POLL_INTERVAL_SECONDS = 60  # fallback cadence; SSE is preferred
 
+    # Toast policy (WP-Connected-11B): restrained — only categories a
+    # teacher must not miss, plus any high/critical priority. Everything
+    # else stays in the in-app activity center.
+    TOAST_CATEGORIES = frozenset({"message", "security", "account"})
+    TOAST_PRIORITIES = frozenset({"high", "critical"})
+    _TOAST_DEDUP_MAX = 500
+
     def __init__(self, client: AccountClient | None = None,
                  auth=None, sessions=None) -> None:
         self._client = client or AccountClient()
@@ -46,6 +55,7 @@ class NotificationService:
         self._stop = threading.Event()
         self._stream_gen = 0
         self._sse_connected = False
+        self._toasted: deque = deque(maxlen=self._TOAST_DEDUP_MAX)
 
     # ---------------------------------------------------------- realtime
     def subscribe(self, on_event: Callable[[dict[str, Any]], None]
@@ -132,6 +142,35 @@ class NotificationService:
             except Exception:
                 pass
 
+    def _maybe_toast(self, evt: dict[str, Any], gen: int) -> None:
+        """Show an OS toast for qualifying notifications (best-effort).
+
+        Fetches the notification detail through the normal authenticated
+        path — the SSE ping itself carries no content. Skips already-read
+        items and duplicates; never raises.
+        """
+        try:
+            if gen != self._stream_gen or self._stop.is_set():
+                return
+            nid = evt.get("notification_id")
+            if not nid or nid in self._toasted:
+                return
+            self._toasted.append(nid)
+            res = self._call(
+                lambda t: self._client.notification_detail(t, nid))
+            if not res.ok or not isinstance(res.data, dict):
+                return
+            data = res.data
+            if data.get("read") or data.get("archived"):
+                return
+            if (data.get("category") not in self.TOAST_CATEGORIES
+                    and data.get("priority") not in self.TOAST_PRIORITIES):
+                return
+            toast.show(data.get("title") or "MarwanaOS",
+                       data.get("body") or "")
+        except Exception:
+            pass
+
     def _set_sse(self, value: bool, gen: int | None = None) -> None:
         with self._lock:
             if value and gen is not None and (
@@ -162,6 +201,7 @@ class NotificationService:
                         continue
                     if evt.get("type") == "notification":
                         self._emit_event(evt, gen)
+                        self._maybe_toast(evt, gen)
                 # Clean EOF — server closed; reconnect.
                 self._set_sse(False)
                 self._set_status("reconnecting", gen)
