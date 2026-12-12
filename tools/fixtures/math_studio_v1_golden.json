@@ -1,0 +1,31 @@
+{
+  "_comment": "Representatieve V1-fixture voor Math Studio Fase 1/1.1. Synthetisch samengesteld op basis van de werkelijke v1-datastructuur (kind/prompt/answer/explanation/points/level + figuur- en grafiekparameters). GEEN echte gebruikersdata.",
+  "document": {
+    "id": "golden-doc-1",
+    "title": "Werkblad Breuken",
+    "subtitle": "Rekenles",
+    "level": "Standaard",
+    "custom_field": {"bron": "golden-fixture"},
+    "blocks": [
+      {"id": "b1", "kind": "text",
+       "prompt": "Lees elke vraag goed.", "answer": "",
+       "explanation": "", "points": 1},
+      {"id": "b2", "kind": "question",
+       "prompt": "Bereken: 3/4 + 5/6", "answer": "19/12",
+       "explanation": "Breng op gelijke noemer.", "points": 2,
+       "level": "Basis"},
+      {"id": "b3", "kind": "graph",
+       "prompt": "Teken y = 2x - 3", "answer": "y = 2x - 3",
+       "explanation": "", "points": 1, "slope": 2, "intercept": -3},
+      {"id": "b4", "kind": "question",
+       "prompt": "Bestudeer de rechthoek.", "answer": "",
+       "explanation": "", "points": 1, "figure": "rectangle",
+       "custom_block_field": "onbekend-blijft"}
+    ]
+  },
+  "bank_item": {
+    "id": "q1", "kind": "question", "prompt": "Bereken 10% van 250",
+    "answer": "25", "explanation": "0.10 x 250", "points": 1,
+    "level": "Standaard", "topic": "Procenten"
+  }
+}
