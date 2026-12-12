@@ -115,9 +115,76 @@ def _set_state(state: str, error: str = "") -> None:
     _last_error = error[:300]
 
 
+def _interpreter_candidates() -> list[str]:
+    """Ordered python executables able to run the backend.
+
+    The project ``.venv`` next to the repo root comes first: launching
+    under the WindowsApps system Python (no backend deps installed)
+    makes ``python -m uvicorn`` exit instantly — the "backend is
+    unreachable" failure this supervisor exists to prevent.
+    ``sys.executable`` is the fallback (it IS the venv when the shell
+    was started correctly).
+    """
+    root = Path(__file__).resolve().parents[2]
+    venv = root / ".venv"
+    candidates: list[str] = []
+    if os.name == "nt":
+        candidates.append(str(venv / "Scripts" / "python.exe"))
+    else:
+        candidates.append(str(venv / "bin" / "python"))
+    candidates.append(sys.executable)
+    # De-duplicate while preserving order.
+    seen: set[str] = set()
+    out: list[str] = []
+    for cand in candidates:
+        key = str(Path(cand))
+        if key not in seen:
+            seen.add(key)
+            out.append(cand)
+    return out
+
+
+def _has_uvicorn(executable: str, timeout: float = 10.0) -> bool:
+    """True when ``executable`` can import the uvicorn package."""
+    try:
+        proc = subprocess.run(
+            [executable, "-c", "import uvicorn"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=timeout,
+            creationflags=(subprocess.CREATE_NO_WINDOW
+                           if os.name == "nt" else 0))
+        return proc.returncode == 0
+    except Exception:
+        return False
+
+
+def _resolve_interpreter() -> tuple[str | None, list[str]]:
+    """Pick a python that can run uvicorn.
+
+    Returns ``(executable, checked)`` — ``executable`` is None when no
+    candidate has the backend dependencies; ``checked`` lists every
+    interpreter probed, for honest error reporting.
+    """
+    checked: list[str] = []
+    for cand in _interpreter_candidates():
+        if not Path(cand).is_file():
+            continue
+        checked.append(cand)
+        if _has_uvicorn(cand):
+            return cand, checked
+    return None, checked
+
+
 def _spawn(port: int, directory: Path) -> subprocess.Popen:
     """Start uvicorn for the local backend. Caller holds ``_lock``."""
     global _proc, _log_path
+    python, checked = _resolve_interpreter()
+    if python is None:
+        raise RuntimeError(
+            "no Python interpreter with 'uvicorn' found; checked: "
+            + "; ".join(checked or ["<none>"]))
     env = dict(os.environ)
     env["PYTHONPATH"] = str(directory) + os.pathsep + env.get(
         "PYTHONPATH", "")
@@ -126,7 +193,7 @@ def _spawn(port: int, directory: Path) -> subprocess.Popen:
     log_fh = open(log, "a", encoding="utf-8")
     try:
         _proc = subprocess.Popen(
-            [sys.executable, "-m", "uvicorn", "app.main:app",
+            [python, "-m", "uvicorn", "app.main:app",
              "--host", "127.0.0.1", "--port", str(port)],
             cwd=str(directory), env=env,
             stdout=log_fh, stderr=subprocess.STDOUT,

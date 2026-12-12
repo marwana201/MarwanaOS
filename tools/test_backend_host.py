@@ -3,6 +3,8 @@ supervisor. Network and subprocess are mocked; the real spawn path was
 verified end-to-end separately (see docs/connected/
 BACKEND_CONNECTIVITY_AUTH_FIX.md)."""
 
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -151,6 +153,69 @@ class EnsureReadyTests(unittest.TestCase):
             # deadline already passed -> immediate "starting"
             self.assertEqual(backend_host.ensure_ready(timeout=0),
                              "starting")
+
+
+class InterpreterSelectionTests(unittest.TestCase):
+    """_resolve_interpreter / _spawn interpreter handling."""
+
+    def _candidates(self):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        venv_py = Path(td.name) / "python.exe"
+        venv_py.write_text("", encoding="utf-8")
+        return str(venv_py), sys.executable
+
+    def test_prefers_venv_when_it_has_uvicorn(self):
+        venv_py, sys_py = self._candidates()
+        with mock.patch.object(backend_host, "_interpreter_candidates",
+                               return_value=[venv_py, sys_py]), \
+             mock.patch.object(backend_host, "_has_uvicorn",
+                               side_effect=lambda e: e == venv_py):
+            exe, checked = backend_host._resolve_interpreter()
+        self.assertEqual(exe, venv_py)
+        self.assertEqual(checked, [venv_py])
+
+    def test_falls_back_to_sys_executable(self):
+        venv_py, sys_py = self._candidates()
+        with mock.patch.object(backend_host, "_interpreter_candidates",
+                               return_value=[venv_py, sys_py]), \
+             mock.patch.object(backend_host, "_has_uvicorn",
+                               side_effect=lambda e: e == sys_py):
+            exe, checked = backend_host._resolve_interpreter()
+        self.assertEqual(exe, sys_py)
+        self.assertEqual(checked, [venv_py, sys_py])
+
+    def test_none_when_no_interpreter_has_uvicorn(self):
+        venv_py, sys_py = self._candidates()
+        with mock.patch.object(backend_host, "_interpreter_candidates",
+                               return_value=[venv_py, sys_py]), \
+             mock.patch.object(backend_host, "_has_uvicorn",
+                               return_value=False):
+            exe, checked = backend_host._resolve_interpreter()
+        self.assertIsNone(exe)
+        self.assertEqual(checked, [venv_py, sys_py])
+
+    def test_spawn_raises_clear_error_without_interpreter(self):
+        with mock.patch.object(backend_host, "_resolve_interpreter",
+                               return_value=(None, ["a.py", "b.py"])), \
+             mock.patch.object(backend_host.subprocess, "Popen") as popen:
+            with self.assertRaises(RuntimeError) as ctx:
+                backend_host._spawn(8000, Path("."))
+        self.assertIn("uvicorn", str(ctx.exception))
+        self.assertIn("a.py", str(ctx.exception))
+        popen.assert_not_called()
+
+    def test_spawn_uses_resolved_interpreter(self):
+        proc = mock.Mock()
+        with mock.patch.object(backend_host, "_resolve_interpreter",
+                               return_value=("C:/venv/python.exe", [])), \
+             mock.patch.object(backend_host.subprocess, "Popen",
+                               return_value=proc) as popen, \
+             mock.patch("builtins.open", mock.mock_open()):
+            backend_host._spawn(8000, Path("."))
+        args = popen.call_args[0][0]
+        self.assertEqual(args[0], "C:/venv/python.exe")
+        self.assertIn("uvicorn", args)
 
 
 if __name__ == "__main__":
