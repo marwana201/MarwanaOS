@@ -99,6 +99,28 @@ def _regen_visualization(gen_spec: dict):
             data = [(str(k), float(v))
                     for k, v in gen_spec["data"]]
             return mv.gen_statistics_chart(str(gen_spec["kind"]), data)
+        if gen == "cube_net":
+            return mv.gen_cube_net(int(gen_spec.get("variant") or 0),
+                                   bool(gen_spec.get("invalid")))
+        if gen == "axes":
+            return mv.gen_axes(points=gen_spec.get("points"),
+                               segments=gen_spec.get("segments"),
+                               vectors=gen_spec.get("vectors"),
+                               bounds=gen_spec.get("bounds"))
+        if gen == "cuboid":
+            return mv.gen_cuboid(float(gen_spec["length"]),
+                                 float(gen_spec["width"]),
+                                 float(gen_spec["height"]),
+                                 str(gen_spec.get("unit") or "dm"))
+        if gen == "clock":
+            return mv.gen_clock(int(gen_spec["hour"]),
+                                int(gen_spec.get("minute") or 0))
+        if gen == "transform":
+            return mv.gen_transform(
+                str(gen_spec.get("kind") or "translate"),
+                gen_spec.get("points") or [],
+                gen_spec.get("params") or {},
+                title=str(gen_spec.get("title") or "Transformatie"))
     except Exception:
         return None
     return None
@@ -112,7 +134,16 @@ def _viz_items(item, x: float, y: float) -> list[dict]:
     if spec is None and body.get("expressions"):
         spec = {"gen": "function_graph",
                 "expressions": body["expressions"]}
-    v = _regen_visualization(spec)
+    return visualization_items(spec, x, y)
+
+
+def visualization_items(gen_spec: dict, x: float, y: float) -> list[dict]:
+    """gen_spec → native whiteboard items (M6-5 publieke façade).
+
+    Zelfde deterministische pad als ``_viz_items``: visualize →
+    ``to_whiteboard_items``. Lege lijst bij ongeldig/ongeladen spec —
+    callers valt terug op tekst, nooit op verzonnen beeld."""
+    v = _regen_visualization(gen_spec)
     if v is None or not v.validation.get("valid", False):
         return []
     try:
@@ -341,20 +372,66 @@ def validate_lesson_spec(spec: dict) -> list[str]:
         return ["spec is geen object"]
     if not isinstance(spec.get("title"), str) or not spec["title"].strip():
         problems.append("title ontbreekt of is leeg")
+    # M6-5: optioneel documentthema + per-pagina achtergrond/format
+    # (lesprofielen). Onbekende/ongeldige waarden worden geweigerd,
+    # afwezige velden zijn prima (generieke lessen).
+    theme = spec.get("theme")
+    if theme is not None and theme not in ("light", "dark"):
+        problems.append(f"ongeldig theme '{theme}'")
+    # ANIMATION_08: optionele target — bij een bestaande les-document
+    # wordt de payload daaraan toegevoegd i.p.v. een nieuw document.
+    target = spec.get("target_document_id")
+    if target is not None and (not isinstance(target, str)
+                               or not target.strip()
+                               or len(target) > 80):
+        problems.append("ongeldige target_document_id")
     pages = spec.get("pages")
     if not isinstance(pages, list) or not pages:
         problems.append("pages ontbreekt of is leeg")
         return problems
     if len(pages) > MAX_PAGES:
         problems.append(f"te veel pagina's ({len(pages)} > {MAX_PAGES})")
+    # ANIMATION_02: 'animation' is een native whiteboard-item
+    # (insertExternal/insertLesson -> createAnimationObject); de
+    # payload-eis (spec-object) wordt JS-zijdig afgedwongen.
     allowed = {"text", "formula", "function", "segment", "circle",
-               "triangle", "polygon", "ellipse", "point", "expressie"}
+               "triangle", "polygon", "ellipse", "point", "expressie",
+               "animation"}
     for pi, page in enumerate(pages):
         if not isinstance(page, dict):
             problems.append(f"pagina {pi + 1} is geen object")
             continue
         if not isinstance(page.get("name"), str):
             problems.append(f"pagina {pi + 1}: name ontbreekt")
+        bg = page.get("background")
+        if bg is not None:
+            if not isinstance(bg, dict):
+                problems.append(f"pagina {pi + 1}: background ongeldig")
+            else:
+                if bg.get("theme") is not None and \
+                        bg.get("theme") not in ("light", "dark"):
+                    problems.append(
+                        f"pagina {pi + 1}: background.theme ongeldig")
+                if bg.get("pattern") is not None and \
+                        (not isinstance(bg.get("pattern"), str)
+                         or len(bg["pattern"]) > 40):
+                    problems.append(
+                        f"pagina {pi + 1}: background.pattern ongeldig")
+                sp = bg.get("spacing")
+                if sp is not None and not isinstance(sp, (int, float)):
+                    problems.append(
+                        f"pagina {pi + 1}: background.spacing ongeldig")
+        fmt = page.get("format")
+        if fmt is not None:
+            if not isinstance(fmt, dict) or \
+                    not isinstance(fmt.get("preset"), str):
+                problems.append(f"pagina {pi + 1}: format ongeldig")
+            else:
+                for dim in ("width", "height"):
+                    v = fmt.get(dim)
+                    if v is not None and not isinstance(v, (int, float)):
+                        problems.append(
+                            f"pagina {pi + 1}: format.{dim} ongeldig")
         items = page.get("items")
         if not isinstance(items, list):
             problems.append(f"pagina {pi + 1}: items ontbreekt")
@@ -382,4 +459,5 @@ def validate_lesson_spec(spec: dict) -> list[str]:
 
 __all__ = [
     "SPEC_VERSION", "content_to_lesson_spec", "validate_lesson_spec",
+    "visualization_items",
 ]

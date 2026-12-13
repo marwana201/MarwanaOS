@@ -84,7 +84,7 @@ _TRACK_LABELS = (
 _LESSON_RE = re.compile(
     r"\b(les\s+over|les\s+bije|lesopdracht|lesontwerp|"
     r"wiskundeles|werkles|introductieles|afdels\w*les|"
-    r"lesvoorbereiding|lesopzet|leerdoel\w*|"
+    r"lesvoorbereiding|lesopzet|"
     r"maak\s+een\s+les|ontwerp\s+een\s+les|"
     r"stel\s+een\s+les\s+op|samengestelde?\s+les|"
     r"les\s+met\s+oefeningen|bladzijde\w*\s+les)\b", re.IGNORECASE)

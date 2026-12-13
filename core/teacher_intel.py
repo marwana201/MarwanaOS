@@ -149,6 +149,7 @@ class QualityReport:
     improvement: dict = field(default_factory=dict)
     rounds: int = 0
     error: str | None = None
+    cancelled: bool = False
     # Fase 4: structured review detail + assessment history + timings.
     didactic_criteria: dict = field(default_factory=dict)
     didactic_confidence: float = 0.0
@@ -184,6 +185,7 @@ class QualityReport:
             "improvement": _sanitize_improvement(self.improvement),
             "rounds": self.rounds,
             "error": self.error,
+            "cancelled": self.cancelled,
             "didactic_criteria": dict(self.didactic_criteria),
             "didactic_confidence": self.didactic_confidence,
             "review_history": [dict(h) for h in self.review_history],
@@ -243,6 +245,7 @@ class QualityReport:
             improvement=_sanitize_improvement(data.get("improvement")),
             rounds=_int(data.get("rounds", 0)),
             error=data.get("error"),
+            cancelled=bool(data.get("cancelled", False)),
             didactic_criteria=_dict(data.get("didactic_criteria")),
             didactic_confidence=_num(data.get("didactic_confidence")),
             review_history=history,
@@ -1557,6 +1560,7 @@ def run_quality_pipeline(model: str, question: str, answer: str,
     # ---- Layer C: optional AI review (lesson plans only) ----
     if cancel_event is not None and cancel_event.is_set():
         report.error = "Kwaliteitscontrole geannuleerd."
+        report.cancelled = True
         report.timings["total_s"] = round(time.perf_counter() - t_start, 3)
         return report
     effective_review_model = review_model if review_model is not None else model
@@ -1653,6 +1657,7 @@ def run_quality_pipeline(model: str, question: str, answer: str,
         return report
     if cancel_event is not None and cancel_event.is_set():
         report.error = "Kwaliteitscontrole geannuleerd."
+        report.cancelled = True
         report.timings["total_s"] = round(time.perf_counter() - t_start, 3)
         return report
     if not improve_model_suitable(model):

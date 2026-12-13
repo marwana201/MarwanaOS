@@ -1292,9 +1292,70 @@ def add_graph(content: "LessonContent") -> tuple["LessonContent", bool]:
     return _repack(content, sections), True
 
 
+# ---------------------------------------------------------------------
+# M6-5 — publieke helpers voor lesprofielen
+#
+# Dunne, read-only façade bovenop de interne geverifieerde generators
+# zodat profielen (core.lesson_profiles) dezelfde wiskundige
+# kwaliteitsgrenzen hergebruiken zonder privates te importeren.
+# ---------------------------------------------------------------------
+
+def topic_key(topic: str) -> str:
+    """Canonieke onderwerpsleutel voor een lesprofiel."""
+    return _topic_key(topic or "")
+
+
+def canonical_formula(topic: str):
+    """(latex, caption) uit de canonieke tabel, of None."""
+    return _canonical_formula(_topic_key(topic or ""))
+
+
+def verified_exercises(topic: str, count: int, level: int = 2,
+                       seed: int = 0):
+    """(exercises, warnings) via dezelfde geverifieerde generators
+    als de generieke lespipeline. exercises: dicts met problem /
+    answer / steps / verified."""
+    return _make_exercises(_topic_key(topic or ""), topic or "",
+                           count, level, seed)
+
+
+def engine_worked_example(equation: str):
+    """(steps, verified, how) uit AlgebraEngine + substitutiecheck."""
+    return _engine_worked_example(equation)
+
+
+def graph_expressions(topic: str) -> list:
+    """Klaargelegde expressielijsten voor functiegrafen per onderwerp
+    (of een lege lijst als het onderwerp geen grafiek-anker heeft)."""
+    return list(_GRAPH_EXPR_BY_TOPIC.get(_topic_key(topic or ""), ()))
+
+
+def visualization_gen_specs(topic: str) -> list:
+    """Deterministische gen_specs (math_visualizer) passend bij het
+    onderwerp — zelfde anchors als de generieke uitleg-sectie."""
+    key = _topic_key(topic or "")
+    specs = []
+    if key in _GRAPH_EXPR_BY_TOPIC:
+        specs.append({"gen": "function_graph",
+                      "expressions": list(_GRAPH_EXPR_BY_TOPIC[key])})
+    elif key in ("pythagoras", "meetkunde"):
+        specs.append({"gen": "geometry_triangle",
+                      "sides": [3.0, 4.0, 5.0]})
+    elif key in ("breuk", "procent"):
+        specs.append({"gen": "fraction_model",
+                      "numerator": 3, "denominator": 4})
+    elif key == "statistiek":
+        specs.append({"gen": "statistics_chart", "kind": "bar",
+                      "data": [["a", 4], ["b", 7], ["c", 5], ["d", 9]]})
+    return specs
+
+
 __all__ = [
     "CONTENT_VERSION", "ITEM_KINDS", "LessonContent",
     "LessonContentItem", "LessonContentSection", "LessonContentWarning",
     "LessonPagePlan", "generate_content", "render_preview",
     "add_exercises", "add_graph",
+    "topic_key", "canonical_formula", "verified_exercises",
+    "engine_worked_example", "graph_expressions",
+    "visualization_gen_specs",
 ]
