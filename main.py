@@ -858,6 +858,12 @@ def main():
         from apps.marwanacraft.game import run
         run()
         return
+    if "--marwanai-web" in sys.argv:
+        # R4f: frozen-build entry for the spawned WebView2 workspace —
+        # same role as `python -m apps.marwanai_web.host --workspace`.
+        from apps.marwanai_web.host import workspace_main
+        workspace_main()
+        return
     _INSTANCE_MUTEX = _acquire_single_instance()
     if _INSTANCE_MUTEX is None:
         import tkinter as tk

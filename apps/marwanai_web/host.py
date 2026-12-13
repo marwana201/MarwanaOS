@@ -1,0 +1,452 @@
+"""MarwanAI web foundation host (R4a) — pywebview + loopback server.
+
+Serves the design-system foundation page and exposes the Bridge Contract
+v1 skeleton over ``window.pywebview.api``. Pattern proven in R2 spike and
+identical in spirit to ``apps/whiteboard_window.py``: ephemeral
+ThreadingHTTPServer on 127.0.0.1, whitelisted static + vendored MathLive
+assets, ``private_mode=False``, isolated storage path.
+
+Lifecycle: on window close the bridge cancels in-flight requests, the
+HTTP server shuts down and the process exits normally — no os._exit.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import threading
+import time
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+REPO = ROOT.parent.parent
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+STATIC = ROOT / "static"
+VENDOR = REPO / "whiteboard" / "app" / "vendor" / "mathlive"
+WIN_TITLE = "MarwanAI"
+
+VENDOR_FILES = {
+    "mathlive.min.mjs",
+    "mathlive-static.css",
+    "mathlive-fonts.css",
+}
+VENDOR_FONT_RE = re.compile(r"^fonts/[A-Za-z0-9_.-]+\.woff2?$")
+STATIC_TYPES = {
+    "index.html": "text/html; charset=utf-8",
+    "tokens.css": "text/css; charset=utf-8",
+    "app.css": "text/css; charset=utf-8",
+    "workspace.css": "text/css; charset=utf-8",
+    "app.js": "text/javascript; charset=utf-8",
+    "workspace.js": "text/javascript; charset=utf-8",
+    "markdown.js": "text/javascript; charset=utf-8",
+}
+
+
+def _webview_storage() -> Path:
+    base = Path(os.environ.get("LOCALAPPDATA")
+                or Path.home() / "AppData" / "Local")
+    p = base / "MarwanaOS" / "marwanai_webview"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def _safe_join(base: Path, rel: str) -> Path | None:
+    try:
+        p = (base / rel).resolve()
+        p.relative_to(base.resolve())
+        return p if p.is_file() else None
+    except (ValueError, OSError):
+        return None
+
+
+def mock_ai_deps():
+    """Deterministic provider-boundary fakes for --mock-ai selftests.
+
+    Only the outermost seams are replaced (stream + routing decision +
+    mode resolution + background title/chat calls); session storage,
+    the bridge contract, markdown rendering and the event pipeline all
+    run for real. No network, no Ollama, no cloud."""
+    def fake_stream(model, history, message, cancel_event,
+                    diagnostics, mode, **kwargs):
+        diagnostics.setdefault("backend", "mock")
+        text = ("Mock-antwoord op: " + str(message)[:80] +
+                "\n\nMet formule: $x^2 + \\frac{1}{2}$")
+        for i in range(0, len(text), 12):
+            if cancel_event.is_set():
+                return
+            yield text[i:i + 12]
+
+    def fake_plan_for_chat(*a, **kw):
+        return None, False   # force the local path, no consent flow
+
+    def fake_mode(name=None, models=None):
+        return {"name": "Mock", "model": "mock-local",
+                "available": True, "context_size": 8192,
+                "temperature": 0.7}
+
+    return {"ollama_chat_stream": fake_stream,
+            "plan_for_chat": fake_plan_for_chat,
+            "resolve_model_mode": fake_mode,
+            "ollama_chat": lambda *a, **kw: "Mock titel",
+            "remember_fact": lambda *a, **kw: True}
+
+
+def _remote_mathstudio_open(tk_port: int):
+    """R4f: the workspace runs in a child process, so Math Studio must
+    be opened on the Tk main thread — POST the document to the parent
+    IPC endpoint instead of touching Tk from this process."""
+    def _open(document):
+        import urllib.request as _u
+        data = json.dumps({"document": document},
+                          ensure_ascii=False).encode("utf-8")
+        req = _u.Request(
+            f"http://127.0.0.1:{tk_port}/__mwai_mathstudio", data=data,
+            headers={"Content-Type": "application/json"}, method="POST")
+        _u.urlopen(req, timeout=10).read()
+    return _open
+
+
+class WebHost:
+    """js_api surface: mwai_call(envelope) / mwai_cancel(id).
+
+    The frontend sends raw Bridge Contract v1 envelopes; validation,
+    routing, errors and cancellation all live in bridge.Bridge — the
+    host is a dumb transport adapter (frontend is never trusted)."""
+
+    def __init__(self, mock_ai: bool = False, app=None):
+        try:
+            from .bridge import Bridge
+        except ImportError:  # direct script invocation
+            from apps.marwanai_web.bridge import Bridge
+        self.bridge = Bridge(event_sink=self._emit_event)
+        self._win = None
+        self._app = app
+        # R4d: native file picker for attachments (resolved lazily —
+        # the window is bound after construction).
+        self.bridge.set_file_picker(self._pick_files)
+        # R4c: real chat pipeline behind chat.send — provider boundaries
+        # stay inside core/*; the engine only orchestrates + emits events.
+        try:
+            try:
+                from .chat_engine import ChatEngine
+            except ImportError:
+                from apps.marwanai_web.chat_engine import ChatEngine
+            deps = mock_ai_deps() if mock_ai else None
+            if deps is None:
+                deps = {}
+            # R4f subprocess mode: Math Studio lives on the Tk side.
+            tk_port = os.environ.get("MARWANAI_TK_PORT")
+            if tk_port and app is None:
+                try:
+                    deps["mathstudio_open"] = _remote_mathstudio_open(
+                        int(tk_port))
+                except Exception:
+                    pass
+            self.engine = ChatEngine(self.bridge, deps=deps or None,
+                                     app=app)
+            self.bridge.attach_engine(self.engine)
+        except Exception:
+            self.engine = None
+
+    def bind_window(self, win):
+        self._win = win
+
+    def _pick_files(self):
+        """Native multi-select dialog; returns list[str] paths or []."""
+        import webview
+        if self._win is None:
+            return []
+        try:
+            result = self._win.create_file_dialog(
+                webview.OPEN_DIALOG, allow_multiple=True,
+                file_types=(("Ondersteunde bestanden",
+                             "*.txt *.md *.py *.js *.ts *.json *.csv "
+                             "*.xml *.html *.css *.sql *.sh *.ps1 "
+                             "*.yaml *.yml *.toml *.ini *.log *.cfg "
+                             "*.png *.jpg *.jpeg *.gif *.bmp *.webp "
+                             "*.svg"),
+                            ("Alle bestanden", "*.*")))
+        except Exception:
+            return []
+        if not result:
+            return []
+        if isinstance(result, (str, bytes)):
+            return [result]
+        return [str(p) for p in result]
+
+    # -- js_api ---------------------------------------------------------
+    def mwai_call(self, envelope):
+        return self.bridge.dispatch(envelope)
+
+    def mwai_ping(self):
+        return {"ok": True}
+
+    # -- events (Python -> JS) -------------------------------------------
+    def _emit_event(self, env: dict):
+        try:
+            if self._win:
+                self._win.evaluate_js(
+                    "window.MarwanAI && window.MarwanAI._onEvent && "
+                    f"window.MarwanAI._onEvent({json.dumps(env)})")
+        except Exception:
+            pass
+
+    # -- lifecycle --------------------------------------------------------
+    def shutdown(self):
+        self.bridge.cancel_all()
+        engine = getattr(self, "engine", None)
+        if engine is not None:
+            try:
+                engine.shutdown()
+            except Exception:
+                pass
+
+
+def make_handler():
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *a, **k):
+            pass
+
+        def _send(self, code: int, body: bytes = b"",
+                  ctype: str = "text/plain; charset=utf-8"):
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            if body:
+                self.wfile.write(body)
+
+        def do_GET(self):
+            u = urllib.parse.urlparse(self.path)
+            path = u.path
+            if path in ("/", "/index.html"):
+                html = (STATIC / "index.html").read_text(encoding="utf-8")
+                from core.webview_i18n import inject_webview_i18n
+                html = inject_webview_i18n(
+                    html, prefixes=("marwanai_f.", "marwanai_poc."))
+                self._send(200, html.encode("utf-8"),
+                           "text/html; charset=utf-8")
+                return
+            if path.startswith("/static/"):
+                rel = path[len("/static/"):]
+                if rel in STATIC_TYPES:
+                    p = _safe_join(STATIC, rel)
+                    if p:
+                        self._send(200, p.read_bytes(), STATIC_TYPES[rel])
+                        return
+                self._send(404)
+                return
+            if path.startswith("/vendor/mathlive/"):
+                rel = path[len("/vendor/mathlive/"):]
+                ok = rel in VENDOR_FILES or bool(VENDOR_FONT_RE.match(rel))
+                p = _safe_join(VENDOR, rel) if ok else None
+                if p:
+                    if rel.endswith(".css"):
+                        ctype = "text/css; charset=utf-8"
+                    elif rel.endswith(".mjs"):
+                        ctype = "text/javascript; charset=utf-8"
+                    elif rel.endswith(".woff2"):
+                        ctype = "font/woff2"
+                    else:
+                        ctype = "application/octet-stream"
+                    self._send(200, p.read_bytes(), ctype)
+                    return
+                self._send(404)
+                return
+            self._send(404)
+
+        def do_POST(self):
+            self._send(404)
+    return Handler
+
+
+def _report_handshake(win, port: int):
+    """R4f subprocess handshake: announce the HTTP port immediately,
+    then verify the js_api bridge is actually reachable inside the
+    WebView2 page before declaring MWAIREADY. The parent launcher
+    treats anything else as a failed startup -> Tk fallback."""
+    print(f"MWAIPORT {port}", flush=True)
+
+    def _probe():
+        try:
+            win.events.shown.wait(30)
+        except Exception:
+            pass
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            try:
+                if win.evaluate_js(
+                        "!!(window.pywebview && "
+                        "window.pywebview.api && "
+                        "typeof window.pywebview.api.mwai_call"
+                        " === 'function')"):
+                    print("MWAIREADY ok", flush=True)
+                    return
+            except Exception:
+                pass
+            time.sleep(0.4)
+        print("MWAIREADY fail:bridge-timeout", flush=True)
+
+    threading.Thread(target=_probe, daemon=True).start()
+
+
+def open_marwanai_web(app=None, width: int = 1280,
+                      height: int = 800, mock_ai: bool = False,
+                      handshake_report: bool = False):
+    """Open the workspace window. Returns the pywebview Window."""
+    import webview
+    host = WebHost(mock_ai=mock_ai, app=app)
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler())
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    win = webview.create_window(
+        WIN_TITLE, f"http://127.0.0.1:{port}/",
+        width=width, height=height, js_api=host, text_select=True)
+    host.bind_window(win)
+    if handshake_report:
+        _report_handshake(win, port)
+
+    def _on_closed():
+        host.shutdown()
+        try:
+            httpd.shutdown()
+        except Exception:
+            pass
+
+    win.events.closed += _on_closed
+    return win
+
+
+def run_selftest(out_path: Path | None = None, mock_ai: bool = False):
+    """One real-GUI cycle: open -> JS self-test -> close.
+
+    ``mock_ai=True`` swaps provider boundaries for deterministic fakes
+    (no Ollama/cloud needed); the bridge, sessions and rendering stay
+    real."""
+    import webview
+    host = WebHost(mock_ai=mock_ai)
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler())
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    win = webview.create_window(
+        WIN_TITLE, f"http://127.0.0.1:{port}/",
+        width=1280, height=800, js_api=host, text_select=True)
+    host.bind_window(win)
+    report = {"checks": {}, "console_errors": []}
+    done = threading.Event()
+
+    def _worker():
+        try:
+            for _ in range(150):
+                try:
+                    if win.evaluate_js(
+                            "!!(window.pywebview && window.pywebview.api)"):
+                        break
+                except Exception:
+                    pass
+                time.sleep(0.1)
+            win.evaluate_js(
+                "window.__foundation_selftest && "
+                "window.__foundation_selftest()")
+            # R4d selftest does real chat round-trips + session-switch
+            # waits — real Ollama can need minutes on cold model load.
+            for _ in range(3600):
+                raw = win.evaluate_js("window.__foundation_results || null")
+                if raw:
+                    data = (json.loads(raw) if isinstance(raw, str)
+                            else raw)
+                    report["checks"].update(
+                        {f"js_{k}": v for k, v in data.items()})
+                    break
+                time.sleep(0.1)
+            else:
+                report["checks"]["js_suite"] = "FAIL:timeout"
+        except Exception as exc:
+            report["checks"]["driver"] = f"FAIL:{exc}"
+        finally:
+            done.set()
+            try:
+                win.destroy()
+            except Exception:
+                pass
+
+    threading.Thread(target=_worker, daemon=True).start()
+    # Watchdog must outlive the worker's own budget: bridge-ready wait
+    # (~15s) + JS suite wait (360s) + margin. A 60s watchdog used to
+    # kill healthy real-Ollama runs mid-suite (R4e finding).
+    watchdog = threading.Timer(
+        420, lambda: done.set() or _safe_destroy(win))
+    watchdog.daemon = True   # must not hold the process open
+    watchdog.start()
+    webview.start(private_mode=False,
+                  storage_path=str(_webview_storage()))
+    watchdog.cancel()
+    done.wait(2)
+    if out_path:
+        out_path.write_text(json.dumps(report, indent=2),
+                            encoding="utf-8")
+    print(json.dumps(report, indent=2))
+    host.shutdown()
+    httpd.shutdown()
+    return report
+
+
+def _safe_destroy(win):
+    try:
+        win.destroy()
+    except Exception:
+        pass
+
+
+def main():
+    if "--selftest" in sys.argv:
+        out = ROOT / "foundation_selftest.json"
+        run_selftest(out, mock_ai="--mock-ai" in sys.argv)
+        return
+    import webview
+    host = WebHost()
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler())
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    win = webview.create_window(
+        WIN_TITLE, f"http://127.0.0.1:{port}/",
+        width=1280, height=800, js_api=host, text_select=True)
+    host.bind_window(win)
+    win.events.closed += (lambda: (host.shutdown(), httpd.shutdown()))
+    webview.start(private_mode=False,
+                  storage_path=str(_webview_storage()))
+
+
+def workspace_main():
+    """R4f: entrypoint for the spawned workspace process
+    (``python -m apps.marwanai_web.host --workspace`` or the frozen
+    ``--marwanai-web`` route). Runs webview.start() on THIS process's
+    main thread — pywebview cannot start on a worker thread — and
+    reports MWAIPORT/MWAIREADY on stdout for the parent launcher."""
+    import webview
+    win = open_marwanai_web(handshake_report=True)
+    # R4g acceptance driver — only active when MARWANAI_ACCEPT_OUT is
+    # set in the environment; normal launches skip this entirely.
+    try:
+        try:
+            from .accept_driver import maybe_start as _accept_start
+        except ImportError:
+            from apps.marwanai_web.accept_driver import (
+                maybe_start as _accept_start)
+        _accept_start(win)
+    except Exception:
+        pass
+    webview.start(private_mode=False,
+                  storage_path=str(_webview_storage()))
+
+
+if __name__ == "__main__":
+    if "--workspace" in sys.argv:
+        workspace_main()
+    else:
+        main()

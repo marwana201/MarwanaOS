@@ -9,7 +9,8 @@ import customtkinter as ctk
 from tkinter import filedialog, messagebox
 from PIL import Image
 
-from core.window_manager import register_window
+from core.window_manager import (clamp_geometry_to_work_area,
+                                 register_window)
 from core.version import get_version
 from core.config import DEFAULT_CONFIG, CONFIG_FILE, last_config_error, load_config, save_config
 from core.data_store import copy_wallpaper
@@ -600,31 +601,41 @@ def open_settings(app, page=None):
         speed = ctk.StringVar(value=motion.get("speed", "normal"))
 
         def save_motion(*_args):
-            save_section("motion", {
+            # VLOEIENDHEID F-01: motion.enabled is the single authority.
+            # Clearing the legacy boot.reduced_motion flag on write
+            # converges old configs onto the canonical preference so an
+            # enabled toggle cannot be silently overridden at merge time.
+            config = load_config()
+            config["motion"] = {
                 "enabled": animations_enabled.get(),
                 "speed": speed.get()
-            })
+            }
+            config.setdefault("boot", {})["reduced_motion"] = False
+            save_config(config)
 
         switch_row(p, T("animations_enabled"), animations_enabled, save_motion)
         segmented(
             p,
-            [(v, T("speed_" + v)) for v in ("fast", "normal", "calm")],
+            [(v, T("speed_" + v)) for v in ("fast", "normal", "calm", "minimal")],
             speed, save_motion
         ).pack(anchor="w", padx=20, pady=(4, 6))
 
         sublabel(p, T("boot"))
         boot = load_config().get("boot", {})
         boot_enabled = ctk.BooleanVar(value=boot.get("enabled", True))
-        reduced_motion = ctk.BooleanVar(value=boot.get("reduced_motion", False))
-
         def save_boot_options():
-            save_section("boot", {
+            # Preserve the legacy boot.reduced_motion value verbatim:
+            # dropping it here would silently re-enable motion for users
+            # who relied on the old flag (VLOEIENDHEID F-01 migration).
+            config = load_config()
+            config["boot"] = {
                 "enabled": boot_enabled.get(),
-                "reduced_motion": reduced_motion.get()
-            })
+                "reduced_motion": config.get("boot", {}).get(
+                    "reduced_motion", False)
+            }
+            save_config(config)
 
         switch_row(p, T("boot_enabled"), boot_enabled, save_boot_options)
-        switch_row(p, T("reduced_motion"), reduced_motion, save_boot_options)
 
         sublabel(p, T("accessibility"))
         text_scale = ctk.StringVar(
@@ -1317,6 +1328,36 @@ def open_settings(app, page=None):
             command=open_chat
         ).pack(anchor="w", padx=20, pady=(0, 6))
 
+        # ── R4f: interface preference (applies on next launch) ──
+        sublabel(p, T("ui_engine"))
+        ctk.CTkLabel(
+            p, text=T("ui_engine_desc"), font=("Segoe UI", 11),
+            text_color=MUTED, justify="left", wraplength=560
+        ).pack(anchor="w", padx=20, pady=(0, 4))
+        try:
+            from apps.marwanai_web import launcher as _mw
+            _cur = _mw.ui_engine_pref()
+        except Exception:
+            _cur = "web"
+        ui_engine_var = ctk.StringVar(value=_cur)
+
+        def save_ui_engine(value):
+            try:
+                from apps.marwanai_web import launcher as _mw
+                _mw.set_ui_engine_pref(value)
+                ui_engine_note.configure(
+                    text=T("ui_engine_restart", engine=value))
+            except Exception:
+                pass
+
+        segmented(
+            p,
+            [("web", T("ui_engine_web")), ("tk", T("ui_engine_tk"))],
+            ui_engine_var, save_ui_engine
+        ).pack(anchor="w", padx=20, pady=(0, 4))
+        ui_engine_note = ctk.CTkLabel(
+            p, text="", font=("Segoe UI", 11), text_color=MUTED)
+        ui_engine_note.pack(anchor="w", padx=20, pady=(0, 8))
 
     def build_notifications(p):
         notif_cfg = load_config().get("notifications", {})
@@ -1825,7 +1866,7 @@ def open_settings(app, page=None):
 
             dlg = ctk.CTkToplevel(window)
             dlg.title("MarwanaOS // " + T("release_notes"))
-            dlg.geometry("680x560")
+            dlg.geometry(clamp_geometry_to_work_area(dlg, "680x560"))
             dlg.minsize(520, 420)
             dlg.configure(fg_color=BG)
             dlg.transient(window)

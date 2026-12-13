@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="nl" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>MarwanAI</title>
+<link rel="stylesheet" href="/vendor/mathlive/mathlive-static.css" />
+<link rel="stylesheet" href="/vendor/mathlive/mathlive-fonts.css" />
+<link rel="stylesheet" href="/static/tokens.css" />
+<link rel="stylesheet" href="/static/app.css" />
+<link rel="stylesheet" href="/static/workspace.css" />
+</head>
+<body>
+<div id="app">
+  <div class="mw-shell">
+
+    <!-- ============ sidebar ============ -->
+    <aside class="mw-sidebar">
+      <div class="mw-brand"><span class="mark"></span> MarwanAI</div>
+
+      <button class="mw-btn mw-btn--secondary mw-btn--block" id="btn-new"
+              data-i18n="marwanai_f.new_chat">＋ Nieuw gesprek</button>
+      <input class="mw-search" id="sess-search"
+             data-i18n-ph="marwanai_f.search_sessions" placeholder="Zoek gesprekken…" />
+
+      <nav style="margin-top:var(--s2)">
+        <button class="mw-navitem" data-view="chat" aria-current="page" data-i18n="marwanai_f.nav_chat">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a8 8 0 0 1-8 8H5l-2 2V12a8 8 0 0 1 8-8h2a8 8 0 0 1 8 8Z"/></svg>
+          Chat</button>
+        <button class="mw-navitem" data-view="library" data-i18n="marwanai_f.nav_library">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4H6.5A2.5 2.5 0 0 0 4 6.5v13Z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg>
+          Research &amp; Library</button>
+      </nav>
+
+      <div class="mw-navgroup" id="grp-pinned">
+        <div class="mw-navlabel" data-i18n="marwanai_f.pinned">Vastgemaakt</div>
+        <div id="sess-pinned"></div>
+      </div>
+      <div class="mw-navgroup">
+        <div class="mw-navlabel" data-i18n="marwanai_f.recents">Recent</div>
+        <div id="sess-recent"></div>
+      </div>
+
+      <div class="mw-sidebar-foot">
+        <button class="mw-navitem" id="btn-settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h0a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5h0a1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v0a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
+          <span data-i18n="marwanai_f.nav_settings">Instellingen</span></button>
+        <div style="display:flex;align-items:center;gap:var(--s2);padding:var(--s1) var(--s2)">
+          <button class="mw-iconbtn" id="btn-theme-top" data-tip="marwanai_f.toggle_theme" aria-label="theme">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
+          <select id="sel-lang" class="mw-select" style="width:auto;flex:1" aria-label="language">
+            <option value="nl">NL</option><option value="en">EN</option>
+          </select>
+        </div>
+      </div>
+    </aside>
+
+    <!-- ============ main ============ -->
+    <main class="mw-main">
+
+      <!-- chat view -->
+      <section id="view-chat" style="display:flex;flex-direction:column;height:100%;min-height:0">
+        <header class="mw-chathead">
+          <div class="ttl">
+            <h1 id="chat-title">MarwanAI</h1>
+            <div class="sub" id="chat-sub"></div>
+          </div>
+          <div class="acts">
+            <span class="mw-pill" id="provider-pill"><span class="dot"></span><span id="pill-text">…</span></span>
+          </div>
+        </header>
+
+        <div class="mw-transcript" id="transcript">
+          <div class="col" id="tcol"></div>
+        </div>
+
+        <footer class="mw-composer-wrap">
+          <div class="mw-composer">
+            <div class="mw-attachbar" id="attach-bar" hidden></div>
+            <div class="mw-mathbar" id="mathbar" hidden>
+              <math-field id="mf-input" math-virtual-keyboard-policy="manual"
+                          placeholder="f(x) ="></math-field>
+              <div class="mw-math-mode" id="math-mode" role="group" aria-label="mode">
+                <div class="mw-segmented">
+                  <button data-mode="inline" aria-pressed="true" data-i18n="marwanai_f.math_inline">Inline</button>
+                  <button data-mode="display" aria-pressed="false" data-i18n="marwanai_f.math_display">Display</button>
+                </div>
+              </div>
+              <button class="mw-btn mw-btn--primary mw-btn--sm" id="math-add"
+                      data-i18n="marwanai_f.math_add">Toevoegen</button>
+            </div>
+            <div class="mw-composer__row">
+              <button class="mw-iconbtn" id="btn-attach" data-tip="marwanai_f.attach" aria-label="attach">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m21.4 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button>
+              <button class="mw-iconbtn" id="btn-math" data-tip="marwanai_f.math_title" aria-label="math">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20 20 4M4 4l16 16" opacity=".4"/><path d="M9 9h6v6H9z"/></svg></button>
+              <textarea id="composer-input" data-i18n-ph="marwanai_f.composer_ph" placeholder="Bericht…" rows="1"></textarea>
+              <button class="mw-btn mw-btn--ghost" id="btn-cancel" data-i18n="marwanai_f.cancel" hidden>Annuleren</button>
+              <button class="mw-btn mw-btn--primary" id="btn-send" data-i18n="marwanai_f.send">Versturen</button>
+            </div>
+            <div class="mw-composer__meta">
+              <span class="mw-composer__hint" data-i18n="marwanai_f.bridge_version">Bridge-contract v1</span>
+              <span class="sp" style="flex:1"></span>
+              <span class="mw-badge mw-badge--accent">R4d</span>
+            </div>
+          </div>
+        </footer>
+      </section>
+
+      <!-- research & library view -->
+      <section id="view-library" hidden style="flex:1;overflow-y:auto;padding:var(--s6) var(--s5)">
+        <div class="mw-rl">
+          <div class="mw-rl__head">
+            <h1 data-i18n="marwanai_f.rl_title">Research &amp; Library</h1>
+            <p data-i18n="marwanai_f.rl_sub">Verkenning van AI-mogelijkheden — alleen-lezen weergave.</p>
+          </div>
+          <div class="mw-rl__grid">
+            <div class="mw-card mw-rl-card">
+              <h3 data-i18n="marwanai_f.rl_catalog">Candidate catalogus</h3>
+              <p data-i18n="marwanai_f.rl_note">GitHub-onderzoek en goedkeuring via de bestaande Lab-services; muterende acties vragen bevestiging.</p>
+              <div class="mw-rl-search">
+                <input class="mw-input" id="rl-query" data-i18n-ph="marwanai_f.rl_search_ph" placeholder="Zoek GitHub-repositories…" />
+                <button class="mw-btn mw-btn--secondary mw-btn--sm" id="btn-rl-search" data-i18n="marwanai_f.rl_search">Onderzoeken</button>
+              </div>
+              <div id="rl-status" class="mw-rl-status"></div>
+              <div id="rl-catalog"></div>
+            </div>
+            <div class="mw-card mw-rl-card">
+              <h3 data-i18n="marwanai_f.rl_host">Host-profiel</h3>
+              <div id="rl-host"></div>
+            </div>
+            <div class="mw-card mw-rl-card">
+              <h3 data-i18n="marwanai_f.rl_ollama">Lokale Ollama</h3>
+              <div id="rl-ollama"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+</div>
+
+<!-- settings dialog -->
+<div class="mw-overlay" id="dlg-settings" hidden>
+  <div class="mw-dialog mw-settings" role="dialog" aria-modal="true" aria-labelledby="set-title">
+    <div class="mw-dialog__head"><h2 id="set-title" data-i18n="marwanai_f.nav_settings">Instellingen</h2>
+      <button class="mw-iconbtn" data-close aria-label="close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    </div>
+    <div class="mw-dialog__body">
+      <div class="mw-settings__grid">
+        <div>
+          <div class="mw-settings__sec" data-i18n="marwanai_f.settings_appearance">Weergave</div>
+          <label class="mw-field"><span class="mw-label" data-i18n="marwanai_f.theme">Thema</span>
+            <div class="mw-segmented" id="set-theme">
+              <button data-theme="dark" data-i18n="marwanai_f.theme_dark">Donker</button>
+              <button data-theme="light" data-i18n="marwanai_f.theme_light">Licht</button>
+            </div></label>
+          <label class="mw-field" style="margin-top:var(--s3)"><span class="mw-label" data-i18n="marwanai_f.motion">Animaties</span>
+            <button class="mw-toggle" id="set-motion" role="switch" aria-checked="true"></button></label>
+        </div>
+        <div>
+          <div class="mw-settings__sec" data-i18n="marwanai_f.settings_language">Taal</div>
+          <label class="mw-field"><span class="mw-label">Language</span>
+            <select class="mw-select" id="set-lang">
+              <option value="nl">Nederlands</option>
+              <option value="en">English</option>
+            </select></label>
+        </div>
+        <div>
+          <div class="mw-settings__sec" data-i18n="marwanai_f.settings_chat">Chat &amp; provider</div>
+          <div id="set-provider"></div>
+          <label class="mw-field" style="margin-top:var(--s3)"><span class="mw-label" data-i18n="marwanai_f.provider_mode">Provider</span>
+            <div class="mw-segmented" id="set-provider-mode">
+              <button data-choice="Lokaal" data-i18n="marwanai_f.provider_local">Lokaal</button>
+              <button data-choice="Automatisch" data-i18n="marwanai_f.provider_auto">Automatisch</button>
+              <button data-choice="Cloud" data-i18n="marwanai_f.provider_cloud">Cloud</button>
+            </div></label>
+          <label class="mw-field" id="set-cloud-model-row" style="margin-top:var(--s2)"><span class="mw-label" data-i18n="marwanai_f.cloud_model">Cloud-model</span>
+            <div style="display:flex;gap:var(--s2)">
+              <select class="mw-select" id="set-cloud-model" style="flex:1"></select>
+              <button class="mw-btn mw-btn--ghost mw-btn--sm" id="btn-discover-models" data-i18n="marwanai_f.discover_models">Ontdek</button>
+            </div></label>
+          <div id="set-provider-info" style="font-size:var(--fs-small);color:var(--text-muted);margin-top:var(--s2)"></div>
+        </div>
+        <div>
+          <div class="mw-settings__sec" data-i18n="marwanai_f.settings_about">Over</div>
+          <div class="mw-kv"><span class="k">MarwanAI</span><span class="v">R4b workspace</span></div>
+          <div class="mw-kv"><span class="k" data-i18n="marwanai_f.bridge_version">Bridge-contract</span><span class="v">v1</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="mw-dialog__foot">
+      <button class="mw-btn mw-btn--primary" data-close data-i18n="marwanai_f.confirm">Bevestigen</button>
+    </div>
+  </div>
+</div>
+
+<!-- generic confirm dialog -->
+<div class="mw-overlay" id="dlg-confirm" hidden>
+  <div class="mw-dialog" role="alertdialog" aria-modal="true">
+    <div class="mw-dialog__head"><h2 data-i18n="marwanai_f.delete">Verwijderen</h2>
+      <button class="mw-iconbtn" data-close aria-label="close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    </div>
+    <div class="mw-dialog__body"><p id="dlg-confirm-text"></p></div>
+    <div class="mw-dialog__foot">
+      <button class="mw-btn mw-btn--ghost" data-close data-i18n="marwanai_f.cancel">Annuleren</button>
+      <button class="mw-btn mw-btn--danger" id="dlg-confirm-ok" data-i18n="marwanai_f.delete">Verwijderen</button>
+    </div>
+  </div>
+</div>
+
+<!-- cloud consent dialog (G3 — Python decides, UI only relays) -->
+<div class="mw-overlay" id="dlg-consent" hidden>
+  <div class="mw-dialog" role="alertdialog" aria-modal="true">
+    <div class="mw-dialog__head"><h2 data-i18n="marwanai_f.consent_title">Cloud-toestemming</h2>
+      <button class="mw-iconbtn" data-close aria-label="close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    </div>
+    <div class="mw-dialog__body">
+      <p id="dlg-consent-text" style="white-space:pre-wrap"></p>
+      <p id="dlg-consent-images" class="mw-consent-note" hidden data-i18n="marwanai_f.consent_images">Bijgevoegde afbeeldingen worden geüpload.</p>
+      <label class="mw-field" style="margin-top:var(--s3)">
+        <span style="display:flex;gap:var(--s2);align-items:center;font-size:var(--fs-small)">
+          <input type="checkbox" id="dlg-consent-remember" />
+          <span data-i18n="marwanai_f.consent_remember">Onthoud deze keuze</span>
+        </span>
+      </label>
+    </div>
+    <div class="mw-dialog__foot">
+      <button class="mw-btn mw-btn--ghost" id="dlg-consent-no" data-i18n="marwanai_f.local_only">Alleen lokaal</button>
+      <button class="mw-btn mw-btn--primary" id="dlg-consent-yes" data-i18n="marwanai_f.allow_cloud">Toestaan via cloud</button>
+    </div>
+  </div>
+</div>
+
+<!-- G4.6 tool confirmation dialog -->
+<div class="mw-overlay" id="dlg-toolconfirm" hidden>
+  <div class="mw-dialog" role="alertdialog" aria-modal="true">
+    <div class="mw-dialog__head"><h2 data-i18n="marwanai_f.tc_title">Toolbevestiging</h2>
+      <button class="mw-iconbtn" data-close aria-label="close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    </div>
+    <div class="mw-dialog__body">
+      <div class="mw-kv"><span class="k" data-i18n="marwanai_f.tc_tool">Tool</span><span class="v" id="tc-tool" style="font-family:var(--font-mono)"></span></div>
+      <div class="mw-kv"><span class="k" data-i18n="marwanai_f.tc_perm">Permissie</span><span class="v" id="tc-level"></span></div>
+      <div class="mw-kv"><span class="k" data-i18n="marwanai_f.tc_args">Argumenten</span><span class="v" id="tc-args" style="font-family:var(--font-mono);font-size:var(--fs-small);word-break:break-all"></span></div>
+    </div>
+    <div class="mw-dialog__foot">
+      <button class="mw-btn mw-btn--ghost" id="dlg-tool-no" data-i18n="marwanai_f.cancel">Annuleren</button>
+      <button class="mw-btn mw-btn--primary" id="dlg-tool-yes" data-i18n="marwanai_f.confirm">Bevestigen</button>
+    </div>
+  </div>
+</div>
+
+<!-- rename dialog -->
+<div class="mw-overlay" id="dlg-rename" hidden>
+  <div class="mw-dialog" role="dialog" aria-modal="true">
+    <div class="mw-dialog__head"><h2 data-i18n="marwanai_f.rename">Hernoemen</h2>
+      <button class="mw-iconbtn" data-close aria-label="close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    </div>
+    <div class="mw-dialog__body">
+      <label class="mw-field"><span class="mw-label" data-i18n="marwanai_f.rename">Titel</span>
+        <input class="mw-input" id="dlg-rename-input" maxlength="100" /></label>
+    </div>
+    <div class="mw-dialog__foot">
+      <button class="mw-btn mw-btn--ghost" data-close data-i18n="marwanai_f.cancel">Annuleren</button>
+      <button class="mw-btn mw-btn--primary" id="dlg-rename-ok" data-i18n="marwanai_f.confirm">Bevestigen</button>
+    </div>
+  </div>
+</div>
+
+<!-- lab mutation confirmation (approve/stage — Python decides) -->
+<div class="mw-overlay" id="dlg-labconfirm" hidden>
+  <div class="mw-dialog" role="alertdialog" aria-modal="true">
+    <div class="mw-dialog__head"><h2 data-i18n="marwanai_f.rl_action">Lab-actie</h2>
+      <button class="mw-iconbtn" data-close aria-label="close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    </div>
+    <div class="mw-dialog__body"><p id="dlg-labconfirm-text"></p></div>
+    <div class="mw-dialog__foot">
+      <button class="mw-btn mw-btn--ghost" id="dlg-lab-no" data-i18n="marwanai_f.cancel">Annuleren</button>
+      <button class="mw-btn mw-btn--primary" id="dlg-lab-yes" data-i18n="marwanai_f.confirm">Bevestigen</button>
+    </div>
+  </div>
+</div>
+
+<!-- lab text viewer (readme / releases — review only) -->
+<div class="mw-overlay" id="dlg-rltext" hidden>
+  <div class="mw-dialog" style="width:min(760px,92vw)">
+    <div class="mw-dialog__head"><h2 id="dlg-rltext-title"></h2>
+      <button class="mw-iconbtn" data-close aria-label="close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    </div>
+    <div class="mw-dialog__body" style="max-height:60vh;overflow:auto">
+      <pre id="dlg-rltext-body" style="white-space:pre-wrap;font-family:var(--font-mono);font-size:var(--fs-small);margin:0"></pre>
+    </div>
+    <div class="mw-dialog__foot">
+      <button class="mw-btn mw-btn--ghost" data-close data-i18n="marwanai_f.confirm">Sluiten</button>
+    </div>
+  </div>
+</div>
+
+<!-- LaTeX source viewer (click rendered math — R4e) -->
+<div class="mw-overlay" id="dlg-mathsrc" hidden>
+  <div class="mw-dialog" style="width:min(640px,92vw)">
+    <div class="mw-dialog__head"><h2 data-i18n="marwanai_f.math_source">LaTeX-bron</h2>
+      <button class="mw-iconbtn" data-close aria-label="close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    </div>
+    <div class="mw-dialog__body" id="dlg-mathsrc-body"></div>
+    <div class="mw-dialog__foot">
+      <button class="mw-btn mw-btn--ghost" data-close data-i18n="marwanai_f.confirm">Sluiten</button>
+    </div>
+  </div>
+</div>
+
+<div class="mw-toast-wrap" id="toasts"></div>
+<div id="tooltip-root"></div>
+
+<script type="module" src="/static/workspace.js"></script>
+</body>
+</html>

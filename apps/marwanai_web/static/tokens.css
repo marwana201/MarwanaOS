@@ -1,0 +1,93 @@
+/* MarwanAI Design System — semantic tokens (R3 §2–§4, verbatim).
+   Dark is default; light is a full token variant on [data-theme="light"].
+   Components must only consume these variables — never raw colors. */
+
+:root,
+[data-theme="dark"] {
+  /* surfaces */
+  --bg: #0D1014;
+  --bg-subtle: #11151B;
+  --surface: #161B22;
+  --surface-raised: #1C232C;
+  --surface-hover: #232B36;
+  /* borders */
+  --border: #272F3A;
+  --border-strong: #38434F;
+  /* text */
+  --text: #E8ECF1;
+  --text-secondary: #A9B4C0;
+  --text-muted: #6B7684;
+  /* accent */
+  --accent: #5B9DFF;
+  --accent-strong: #7AB0FF;
+  --accent-soft: rgba(91,157,255,.13);
+  --accent-border: rgba(91,157,255,.38);
+  /* status */
+  --success: #46B98A;
+  --warning: #D9A441;
+  --danger: #E0655F;
+  --danger-soft: rgba(224,101,95,.12);
+  --ai-tint: rgba(91,157,255,.05);
+  /* derived */
+  --on-accent: #0B1220;
+  --on-danger: #FFFFFF;
+  --knob: #FFFFFF;
+  --overlay: rgba(5,8,12,.55);
+  --shadow-popover: 0 8px 24px rgba(0,0,0,.35);
+  --shadow-dialog: 0 16px 48px rgba(0,0,0,.45);
+  --shadow-composer: 0 8px 28px rgba(0,0,0,.30);
+  /* typography */
+  --font-ui: "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Code", Consolas, monospace;
+  --font-math: "Cambria Math", Georgia, serif;
+  --fs-display: 20px; --fw-display: 600;
+  --fs-title: 15px;   --fw-title: 600;
+  --fs-body: 14px;    --lh-body: 1.55;
+  --fs-small: 12.5px;
+  --fs-micro: 11px;   --ls-micro: .04em;
+  --fs-mono: 13px;
+  /* spacing (4px base) */
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px;
+  --s6: 24px; --s8: 32px;
+  /* radius */
+  --r-sm: 6px; --r-md: 10px; --r-lg: 14px; --r-pill: 999px;
+  /* motion */
+  --dur-fast: 120ms; --dur-base: 180ms; --dur-slow: 260ms;
+  --ease: cubic-bezier(.2,.8,.2,1);
+  --motion: var(--dur-fast) var(--ease);
+  color-scheme: dark;
+}
+
+[data-theme="light"] {
+  --bg: #F6F7F9;
+  --bg-subtle: #EEF0F3;
+  --surface: #FFFFFF;
+  --surface-raised: #FFFFFF;
+  --surface-hover: #F0F2F5;
+  --border: #E2E6EB;
+  --border-strong: #C9D0D9;
+  --text: #17202B;
+  --text-secondary: #4A5563;
+  --text-muted: #7A8594;
+  --accent: #3E7BFF;
+  --accent-strong: #2F6BE0;
+  --accent-soft: rgba(62,123,255,.10);
+  --accent-border: rgba(62,123,255,.40);
+  --success: #1E9E6A;
+  --warning: #B97F1F;
+  --danger: #C74540;
+  --danger-soft: rgba(199,69,64,.10);
+  --ai-tint: rgba(62,123,255,.04);
+  --on-accent: #FFFFFF;
+  --on-danger: #FFFFFF;
+  --knob: #FFFFFF;
+  --overlay: rgba(15,25,40,.35);
+  --shadow-popover: 0 8px 24px rgba(15,25,40,.12);
+  --shadow-dialog: 0 16px 48px rgba(15,25,40,.18);
+  --shadow-composer: 0 8px 28px rgba(15,25,40,.10);
+  color-scheme: light;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --dur-fast: 1ms; --dur-base: 1ms; --dur-slow: 1ms; }
+}

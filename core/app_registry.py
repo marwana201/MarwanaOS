@@ -69,6 +69,10 @@ class AppRegistry:
             AppDefinition("Connected", "⬡", "Unified teacher collaboration — conversations, teams and shared materials", "System", A("ui.connected_window", "open_connected_window", "Connected"), requires_authentication=True),
             AppDefinition("Chat", "◍", "MarwanaOS online messaging — direct and group conversations", "System", A("ui.chat_window", "open_chat_window", "Chat"), requires_authentication=True),
             AppDefinition("Workspaces", "⬡", "Shared workspaces — members, projects and resources", "System", A("ui.workspaces_window", "open_workspaces_window", "Workspaces"), requires_authentication=True),
+            # Release Manager is intentionally NOT registered: it is an
+            # owner-only section inside the Owner Console (see
+            # ui/owner_console.py -> releases tab). No start-menu or
+            # registry access point may exist for regular users.
             AppDefinition("File Manager", "▤", "Browse your files and folders", "Productivity", A("apps.file_manager", "open_files", "File Manager"), fullscreen_start=True),
             AppDefinition("Terminal", "›_", "Open the MarwanaOS terminal", "Tools", A("apps.terminal", "open_terminal", "Terminal")),
             AppDefinition("Settings", "⚙", "Preferences, shortcuts and updates", "Settings", A("apps.settings", "open_settings", "Settings")),
@@ -84,7 +88,8 @@ class AppRegistry:
             AppDefinition("Calendar", "▦", "Local appointments and month view", "Productivity", A("apps.calendar", "open_calendar", "Calendar"), fullscreen_start=True),
             AppDefinition("Calculator", "⌗", "Safe scientific calculator", "Mathematics", A("apps.calculator", "open_calculator", "Calculator")),
             AppDefinition("Math Studio", "∫", "Create worksheets, assessments and answer models", "Mathematics", A("apps.math_studio", "open_math_studio", "Math Studio"), fullscreen_start=True),
-            AppDefinition("MarwanAI", "◈", "Safely research and compare external AI candidates", "Tools", A("apps.marwana_ai", "open_marwana_ai", "MarwanAI")),
+            # "MarwanAI" (het oude Lab-onderzoekscherm) is verwijderd —
+            # de lesworkflow leeft in MARWANA CHAT (lesson_flow).
             AppDefinition("MARWANA CHAT", "◉", "Local AI conversations with streaming and mathematics", "Tools", A("apps.marwana_chat", "open_marwana_chat", "MARWANA CHAT"), fullscreen_start=True),
             AppDefinition("MarwanaCraft", "◆", "A hidden local 2D crafting adventure", "Tools", A("apps.marwanacraft.launcher", "open_marwanacraft", "MarwanaCraft"), hidden=True),
         )
