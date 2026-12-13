@@ -41,10 +41,21 @@ def _read():
 
 
 def _write(data):
+    import time as _time
     AI_LAB_DIR.mkdir(parents=True, exist_ok=True)
-    temporary = SESSIONS_FILE.with_suffix(".tmp")
+    temporary = SESSIONS_FILE.with_name(
+        SESSIONS_FILE.stem + f".{uuid.uuid4().hex}.tmp")
     temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    temporary.replace(SESSIONS_FILE)
+    # Windows: os.replace kan kortstondig falen (WinError 5) als een
+    # andere thread het doelbestand leest/schrijft — korte retry.
+    for attempt in range(6):
+        try:
+            temporary.replace(SESSIONS_FILE)
+            break
+        except PermissionError:
+            if attempt == 5:
+                raise
+            _time.sleep(0.025 * (attempt + 1))
     _read_cache["key"] = _cache_key()
     _read_cache["data"] = data
 

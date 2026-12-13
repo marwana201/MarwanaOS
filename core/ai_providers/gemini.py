@@ -346,6 +346,7 @@ class GeminiProvider:
             return
 
         usage = None
+        finish_reason = None
         try:
             # SSE: events separated by blank lines; each 'data:' line is
             # one JSON payload. Iterate raw lines to survive fragmentation.
@@ -377,6 +378,9 @@ class GeminiProvider:
                     return
                 usage = event.get("usageMetadata") or usage
                 cand = (event.get("candidates") or [{}])[0]
+                fr = cand.get("finishReason")
+                if fr:
+                    finish_reason = fr
                 parts = ((cand.get("content") or {}).get("parts")) or []
                 for part in parts:
                     if part.get("thought"):
@@ -407,6 +411,15 @@ class GeminiProvider:
                     "total_tokens": usage.get("totalTokenCount"),
                 }
             _account(norm_usage)
+            if finish_reason == "MAX_TOKENS":
+                # De outputlimiet is bereikt — de tekst is afgekapt.
+                # Nooit als volledig antwoord presenteren.
+                yield ("error", ProviderError(
+                    "truncated",
+                    "Antwoord afgekapt: de maximale uitvoerlengte is "
+                    "bereikt. Stel een specifieker/kortere vraag of pas "
+                    "de cloud-tokenlimiet aan in Instellingen."))
+                return
             yield ("done", metrics)
         except (urllib.error.URLError, TimeoutError, socket.timeout,
                 OSError) as error:

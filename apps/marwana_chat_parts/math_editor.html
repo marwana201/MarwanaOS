@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>MarwanAI</title>
+<link rel="stylesheet" href="/vendor/mathlive/mathlive-static.css" />
+<link rel="stylesheet" href="/vendor/mathlive/mathlive-fonts.css" />
+<style>
+  :root { --bg:#0d1520; --panel:#111b28; --border:#22303f; --text:#e8eef4;
+          --dim:#8fa0b0; --accent:#5b8dd9; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+         font:14px/1.5 "Segoe UI",sans-serif; }
+  .wrap { max-width:860px; margin:0 auto; padding:18px 20px 90px; }
+  h1 { font-size:17px; font-weight:600; margin:0 0 2px; }
+  .sub { color:var(--dim); font-size:12px; margin-bottom:14px; }
+  .card { background:var(--panel); border:1px solid var(--border);
+          border-radius:12px; padding:14px 16px; }
+  math-field { display:block; width:100%; min-height:72px;
+               font-size:24px; padding:8px 4px; }
+  .cats { display:flex; flex-wrap:wrap; gap:6px; margin:10px 0 6px; }
+  .cats button { font:12px/1 "Segoe UI"; padding:6px 10px; border-radius:7px;
+                 border:1px solid var(--border); background:#16202e;
+                 color:var(--dim); cursor:pointer; }
+  .cats button:hover { border-color:#3a4c60; color:var(--text); }
+  .templates { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px; }
+  .templates button { font:15px/1 "Cambria Math","Segoe UI"; padding:7px 10px;
+                      border-radius:7px; border:1px solid var(--border);
+                      background:#1a2534; color:var(--text); cursor:pointer; }
+  .templates button:hover { border-color:var(--accent); }
+  .actions { position:fixed; left:0; right:0; bottom:0;
+             background:rgba(13,21,32,.96); border-top:1px solid var(--border);
+             padding:10px 20px; display:flex; gap:10px; align-items:center; }
+  .actions .sp { flex:1; }
+  button.act { font:13px/1 "Segoe UI"; padding:10px 18px; border-radius:9px;
+               border:1px solid var(--border); background:#16202e;
+               color:var(--text); cursor:pointer; }
+  button.act:hover { border-color:#3a4c60; }
+  button.act.primary { background:var(--accent); border-color:var(--accent);
+                       color:#fff; font-weight:600; }
+  button.act.ghost { background:transparent; color:var(--dim); }
+  #status { font-size:12px; color:#7fbf7f; min-width:120px; }
+  #status.err { color:#d98a8a; }
+  .vkrow { margin:8px 0 0; }
+  .vkrow button { font:12px/1 "Segoe UI"; padding:6px 12px; border-radius:7px;
+                  border:1px solid var(--border); background:transparent;
+                  color:var(--dim); cursor:pointer; }
+  .vkrow button.on { color:var(--accent); border-color:var(--accent); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1 id="hdr-title"></h1>
+  <div class="sub" id="hdr-sub"></div>
+
+  <div class="card">
+    <math-field id="mf" math-virtual-keyboard-policy="manual"></math-field>
+    <div class="vkrow">
+      <button id="vk-toggle" type="button"></button>
+    </div>
+  </div>
+
+  <div class="cats" id="cats"></div>
+  <div class="templates" id="templates"></div>
+</div>
+
+<div class="actions">
+  <button class="act primary" id="btn-inline" type="button"></button>
+  <button class="act" id="btn-display" type="button"></button>
+  <button class="act ghost" id="btn-clear" type="button"></button>
+  <span class="sp"></span>
+  <span id="status"></span>
+  <button class="act ghost" id="btn-close" type="button"></button>
+</div>
+
+<script type="module">
+import { MathfieldElement } from '/vendor/mathlive/mathlive.min.mjs'
+
+const t = window.t || ((k) => k)
+document.title = t('math_editor.title')
+document.getElementById('hdr-title').textContent = t('math_editor.heading')
+document.getElementById('hdr-sub').textContent = t('math_editor.subtitle')
+document.getElementById('mf').setAttribute('placeholder', t('math_editor.placeholder'))
+document.getElementById('vk-toggle').textContent = t('math_editor.vk_initial')
+document.getElementById('btn-inline').textContent = t('math_editor.btn_inline')
+document.getElementById('btn-display').textContent = t('math_editor.btn_display')
+document.getElementById('btn-clear').textContent = t('math_editor.btn_clear')
+document.getElementById('btn-close').textContent = t('math_editor.btn_close')
+
+const qs = new URLSearchParams(location.search)
+const SID = qs.get('sid') || ''
+const mf = document.getElementById('mf')
+const statusEl = document.getElementById('status')
+
+// ---------- categorieën & templates ----------
+const CATS = [
+  [t('math_editor.cat.basic'), ['x^2','x^{n+1}','x_i','\sqrt{x}','\sqrt[n]{x}','\frac{a}{b}',
+             '\tfrac{a}{b}','\binom{n}{k}','\overline{AB}','\vec{v}',
+             '\angle ABC','\triangle ABC','\left|x\right|']],
+  [t('math_editor.cat.fractions'), ['\\frac{a}{b}','\\dfrac{a}{b}','\\tfrac{a}{b}',
+              '\\frac{x+1}{x-1}','\\frac{\\frac{a}{b}}{c}',
+              'a/b','x^{-1}']],
+  [t('math_editor.cat.powers'), ['x^2','x^n','a^{n+1}','2^{-3}','(x+1)^2',
+               'x^{\\frac{1}{2}}','e^{i\\pi}']],
+  [t('math_editor.cat.indices'), ['x_1','x_n','a_{n+1}','x_{i,j}','\\sum_{i=1}^{n}',
+               'u_n','x_{n-1}']],
+  [t('math_editor.cat.roots'), ['\\sqrt{x}','\\sqrt{a+b}','\\sqrt[n]{x}','\\sqrt[3]{x^2}',
+              'x^{1/2}','\\sqrt{\\frac{a}{b}}']],
+  [t('math_editor.cat.equations'), ['2x+5=15','x^2-5x+6=0','\\begin{cases}x&x\\ge0\\\\-x&x<0\\end{cases}',
+                      'x\\le 5','x\\neq 0','x\\in\\mathbb{R}',
+                      'x\\notin A','a\\subseteq B']],
+  [t('math_editor.cat.greek'), ['\\alpha','\\beta','\\gamma','\\delta','\\theta','\\lambda',
+             '\\pi','\\sigma','\\phi','\\omega','\\Delta','\\Sigma','\\Omega']],
+  [t('math_editor.cat.geometry'), ['\\angle ABC','\\triangle ABC','\\overline{AB}','\\vec{AB}',
+                '\\parallel','\\perp','\\sin\\theta','\\cos\\theta',
+                'a^2+b^2=c^2']],
+  [t('math_editor.cat.functions'), ['f(x)=x^2-3x+2','f(x)=\\frac{1}{x}','(f\\circ g)(x)',
+                'f^{-1}(x)','g(x)=2x+1','y=ax+b']],
+  [t('math_editor.cat.calculus'), ['\\lim_{x\\to a}f(x)','\\lim_{x\\to 0}\\frac{\\sin x}{x}',
+                "f'(x)","\\frac{dy}{dx}",'\\int_a^b f(x)\\,dx',
+                '\\int_0^1 x^2\\,dx','\\frac{d}{dx}','\\nabla f']],
+  [t('math_editor.cat.statistics'), ['\\bar{x}','\\sigma','\\mu','P(A)','P(A\\cup B)',
+                 '\\binom{n}{k}','E(X)','\\sigma^2']],
+  [t('math_editor.cat.matrices'), ['\\begin{pmatrix}a&b\\\\c&d\\end{pmatrix}',
+                '\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}',
+                '\\begin{bmatrix}a\\\\b\\end{bmatrix}',
+                '\\begin{vmatrix}a&b\\\\c&d\\end{vmatrix}',
+                '\\vec{v}=\\begin{pmatrix}x\\\\y\\end{pmatrix}']],
+]
+let curCat = 0
+const catsEl = document.getElementById('cats')
+const tplEl = document.getElementById('templates')
+function renderCat(i){
+  curCat = i
+  catsEl.innerHTML = ''
+  tplEl.innerHTML = ''
+  CATS.forEach(([name], idx) => {
+    const b = document.createElement('button')
+    b.type = 'button'; b.textContent = name
+    if (idx === i) b.style.borderColor = 'var(--accent)'
+    b.onclick = () => renderCat(idx)
+    catsEl.appendChild(b)
+  })
+  for (const tex of CATS[i][1]) {
+    const b = document.createElement('button')
+    b.type = 'button'; b.textContent = preview(tex)
+    b.title = tex
+    b.onclick = () => insertTex(tex)
+    tplEl.appendChild(b)
+  }
+}
+function preview(tex){
+  // ruwe latex → leesbaar label (fallback: latex zelf)
+  try {
+    const t = tex.replace(/\\begin\{[^}]*\}[\s\S]*?\\end\{[^}]*\}/g, '⧉matrix')
+               .replace(/\\frac\{([^{}]*)\}\{([^{}]*)\}/g, '($1)/($2)')
+               .replace(/\\sqrt\{([^{}]*)\}/g, '√($1)')
+               .replace(/\\(alpha|beta|gamma|delta|theta|lambda|pi|sigma|phi|omega|Delta|Sigma|Omega)\b/g,
+                        m => ({'\\alpha':'α','\\beta':'β','\\gamma':'γ','\\delta':'δ',
+                               '\\theta':'θ','\\lambda':'λ','\\pi':'π','\\sigma':'σ',
+                               '\\phi':'φ','\\omega':'ω','\\Delta':'Δ','\\Sigma':'Σ',
+                               '\\Omega':'Ω'}[m]||m))
+               .replace(/[{}\\]/g,'').replace(/\^\{?([^}\s]+)\}?/g,'^$1')
+               .replace(/_/g,'')
+    return t.length > 26 ? t.slice(0,25)+'…' : (t || tex.slice(0,20))
+  } catch { return tex.slice(0,22) }
+}
+function insertTex(tex){
+  try { if (mf.insert) { mf.insert(tex); return } } catch {}
+  try { mf.executeCommand(['insert', tex]) } catch {
+    mf.value = (mf.value || '') + tex
+  }
+  mf.focus()
+}
+renderCat(0)
+
+// ---------- virtueel toetsenbord ----------
+let vk = true
+const vkBtn = document.getElementById('vk-toggle')
+function syncVk(){
+  const vis = !!(window.mathVirtualKeyboard && window.mathVirtualKeyboard.visible)
+  vkBtn.textContent = vis ? t('math_editor.vk_hide') : t('math_editor.vk_show')
+  vkBtn.classList.toggle('on', vis)
+}
+vkBtn.onclick = () => {
+  const k = window.mathVirtualKeyboard
+  if (!k) return
+  if (k.visible) k.hide(); else k.show()
+  setTimeout(syncVk, 80)
+}
+try { mf.mathVirtualKeyboardPolicy = 'auto' } catch {}
+if (window.mathVirtualKeyboard) syncVk()
+else setTimeout(syncVk, 400)
+
+// ---------- initiële latex (bewerken) ----------
+async function loadInit(){
+  if (!SID) return
+  try {
+    const r = await fetch('/__math_init?sid=' + encodeURIComponent(SID))
+    if (r.ok) {
+      const d = await r.json()
+      if (d && typeof d.latex === 'string' && d.latex.trim()) {
+        mf.value = d.latex
+      }
+    }
+  } catch {}
+}
+loadInit()
+
+// ---------- resultaat POST ----------
+function post(path, payload){
+  return fetch(path, {method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify(Object.assign({sid: SID}, payload))})
+}
+function flash(msg, err){
+  statusEl.textContent = msg
+  statusEl.className = err ? 'err' : ''
+  clearTimeout(flash._t)
+  flash._t = setTimeout(() => { statusEl.textContent = '' }, 2200)
+}
+async function send(display){
+  const latex = (mf.getValue('latex') || '').trim()
+  if (!latex) { flash(t('math_editor.err.empty'), true); mf.focus(); return }
+  try {
+    const r = await post('/__math_result', {latex, display})
+    if (r.ok || r.status === 204) {
+      flash(display ? t('math_editor.status.sent_display') : t('math_editor.status.sent_inline'))
+      mf.value = ''
+      mf.focus()
+    } else {
+      flash(t('math_editor.err.send_failed', {status: r.status}), true)
+    }
+  } catch (e) { flash(t('math_editor.err.connection_failed'), true) }
+}
+document.getElementById('btn-inline').onclick = () => send(false)
+document.getElementById('btn-display').onclick = () => send(true)
+document.getElementById('btn-clear').onclick = () => { mf.value=''; mf.focus() }
+document.getElementById('btn-close').onclick = async () => {
+  try { await post('/__math_close', {}) } catch {}
+  window.close()
+}
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') document.getElementById('btn-close').click()
+})
+
+// autotest-hook (headless browser-verificatie; geen UI-pad)
+if (qs.get('autotest')) {
+  setTimeout(async () => {
+    mf.value = qs.get('sample') || 'x^2+1'
+    await new Promise(r => setTimeout(r, 300))
+    await send(qs.get('display') === '1')
+  }, 1200)
+}
+</script>
+</body>
+</html>

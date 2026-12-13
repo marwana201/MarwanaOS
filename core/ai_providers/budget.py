@@ -87,7 +87,7 @@ def limits() -> dict:
     ai = _ai()
     return {
         "max_tokens_per_request": int(ai.get(
-            "cloud_max_tokens_per_request", 1024) or 1024),
+            "cloud_max_tokens_per_request", 8192) or 8192),
         "daily_request_limit": int(ai.get(
             "cloud_daily_request_limit", 50) or 50),
         "monthly_budget_usd": float(ai.get(

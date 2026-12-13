@@ -44,7 +44,7 @@ RETRYABLE = {"rate_limit", "server", "timeout", "network"}
 # "unavailable" is deliberately NOT here — a cloud provider that turns
 # out unavailable mid-request SHOULD fall back to local in hybrid_auto.
 NEVER_FALLBACK = {"user_cancel", "consent_required", "budget_exceeded",
-                  "auth"}
+                  "auth", "truncated"}
 MAX_PROVIDER_RETRIES = 2
 BACKOFF_SECONDS = (1.0, 2.0)
 

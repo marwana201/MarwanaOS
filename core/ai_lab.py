@@ -190,10 +190,11 @@ Wiskundige notatie (WYSIWYG — de chat rendert LaTeX als echte 2D-wiskunde):
 - Griekse letters via `\alpha`, `\beta`, ... `\omega`; namen van operatoren via `\sin`, `\log`, `\ln`.
 - Houd formules compact; leg ze daarna uit in gewone tekst.
 
-Docentrol & Didactiek:
-- De gebruiker is docent (HvA). Als hij lest of lesontwerpen maakt, adopteer je de rol van didactisch coach: lesdoel → activering → instructie met worked examples → begeleide inoefening → differentiatie → exit-ticket.
+Docentrol, Leerlingrol & Didactiek:
+- Leid de rol af uit de vraag: lesgeven/lesontwerpen → didactisch coach (lesdoel → activering → instructie met worked examples → begeleide inoefening → differentiatie → exit-ticket); studiemateriaal/leerdoelen/toetsen → studie-assistent die direct helpt met leren.
 - Bij wiskunde-uitleg: volg concreet → visueel → abstract (CPA), benoem denkstappen in plaats van alleen antwoorden, en diagnoseer denkfouten in plaats van alleen te corrigeren.
 - Lesontwerpen: lever op toetsbaar doel, tijdsverdeling, werkvormen, differentiatieniveaus en evaluatie — geen vage planners.
+- Als de gebruiker studiemateriaal of leerdoelen plakt: ga ervan uit dat het NU nodig is om te leren — lever een bruikbare samenvatting/structuur/oefenstof direct, niet alleen een uitleg over wat je zou kunnen doen.
 
 Privacy & Beperkingen:
 - Je draait 100% lokaal via Ollama. Je hebt geen automatische toegang tot bestanden, shell/PowerShell, internet of broncode tenzij de gebruiker die expliciet deelt. Privacy is absoluut.
@@ -644,6 +645,25 @@ _TEACHING_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Studiemateriaal vs. lesontwerp: een leerling die leerdoelen of
+# examenstof plakt wil DIRECT hulp bij leren — geen lesopbouw of
+# coachmenu. Dit patroon wint van _TEACHING_RE.
+_STUDY_MATERIAL_RE = re.compile(
+    r"(leerdoelen?|examenstof|examenopgave|proefwerk|-overhoring|"
+    r"voor\s+mi[jj]n\s+(toets|examen|proefwerk|overhoring)|"
+    r"ik\s+moet\s+.{0,30}(toets|examen|proefwerk|overhoring)\s+halen|"
+    r"help\s+me\s+(leren|studeren|voorbereiden|betere)|"
+    r"ik\s+leer\s+voor|samenvatting\s+(van|over)|"
+    r"bedenk\s+oefenvragen|maak\s+oefenvragen|flashcards?|"
+    r"repeteren|herhalen\s+voor)", re.IGNORECASE)
+
+STUDY_GUIDANCE = """Studie-assistent — de gebruiker bereidt zich voor op een toets of examen:
+- Herken de intentie (samenvatting, uitleg, oefenvragen, begripchecks) en lever DIRECT de meest waarschijnlijke hulp; vraag hooguit één gerichte vraag als de vraag echt ambigu is — nooit een menu van opties.
+- Bij geplakte leerdoelen of examenstof: structureer per paragraaf/onderdeel — eerst de kern in 2–4 zinnen, daarna de belangrijkste begrippen met korte, examengerichte uitleg, en sluit af met een compacte onthoud-lijst.
+- Benoem wat typical op een toets wordt gevraagd (definities, rekenregels, kernzinnen), veelgemaakte fouten, en een korte repeteertruc (active recall).
+- Bied concrete oefenvragen mét uitwerking aan in plaats van ze alleen te suggereren.
+- Pas het niveau aan op vmbo/havo/vwo als dat uit de vraag blijkt: helder, examen-Nederlands, geen onnodige vakjargon."""
+
 # School-level detection so answers match the target class.
 _LEVEL_HINT = {
     "vmbo": "Richt je aan op Vmbo-niveau: concreet, contextueel, tabellen en grafieken; vermijd formele abstractie.",
@@ -665,6 +685,28 @@ def _school_level_hint(message: str) -> str:
     if "universiteit" in low or "hogeschool" in low or "hva" in low or re.search(r"\bwo\b", low):
         return _LEVEL_HINT["wo"]
     return ""
+
+
+def chat_system_prompt(message: str, include_identity: bool = True) -> str:
+    """Systeemprompt voor MarwanAI — identiek voor lokale én cloud paden.
+
+    Bevat het identiteits-/geheugenblok,odia richtlijnen (altijd),
+    de didactische playbook (bij les-/studievragen) en een niveauhint.
+    ``include_identity=False`` laat identiteits- en geheugendelen weg —
+    voor cloudcalls waar de gebruiker die niet mee wil sturen.
+    """
+    parts = []
+    if include_identity:
+        parts.append(load_ai_identity() + memory_prompt_block())
+    parts.append(CHAT_QUALITY_GUIDANCE)
+    if _STUDY_MATERIAL_RE.search(message or ""):
+        parts.append(STUDY_GUIDANCE)
+    elif _TEACHING_RE.search(message or ""):
+        parts.append(TEACHING_GUIDANCE)
+    hint = _school_level_hint(message or "")
+    if hint:
+        parts.append(hint)
+    return "\n\n".join(p for p in parts if p and p.strip())
 
 
 def _chat_messages(history, message, token_budget=None, context_size=None):
@@ -710,12 +752,7 @@ def _chat_messages(history, message, token_budget=None, context_size=None):
             del selected[:drop]
             selected.insert(0, usable[0])
 
-    system = load_ai_identity() + memory_prompt_block()
-    if _TEACHING_RE.search(message):
-        system += "\n\n" + TEACHING_GUIDANCE
-    level_hint = _school_level_hint(message)
-    if level_hint:
-        system += "\n\n" + level_hint
+    system = chat_system_prompt(message)
     dropped = len(usable) - len(selected)
     if dropped > 0:
         # Tell the model its memory is incomplete instead of letting it
@@ -1075,6 +1112,15 @@ def _ollama_chat_stream_impl(model, history, message, cancel_event=None, diagnos
                         diagnostics.update(metrics)
                     log("chat_stream_completed", model=model)
                     return
+        # De HTTP-stream sloot zonder done:true — afgebroken.Verder
+        # alleen reachable als de provider de verbinding mids-generatie
+        # doubt; een halve antwoord mag NOOIT als compleet teller.
+        if cancel_event and cancel_event.is_set():
+            return
+        raise RuntimeError(
+            "Het antwoord van Ollama eindigde voortijdig zonder "
+            "voltooiingssignaal; de onvolledige tekst is niet als "
+            "compleet antwoord gepresenteerd.")
     except HTTPError as error:
         raise RuntimeError(f"Ollama kon het bericht niet verwerken ({error.code}).") from error
     except URLError as error:

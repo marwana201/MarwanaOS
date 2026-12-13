@@ -11,6 +11,7 @@ Supports:
 """
 from __future__ import annotations
 
+import os
 import re
 import tkinter as tk
 import tkinter.font as tkfont
@@ -106,8 +107,8 @@ def configure_tags(text: tk.Text, theme_config: dict | None = None) -> None:
     # _insert_inline reads this to honour the "math_rendering" setting.
     text._math_enabled = bool(cfg.get("math_rendering", True))
 
-    msg_gap1, msg_gap3 = (8, 5) if compact else (14, 10)
-    body_gap1, body_gap3 = (1, 5) if compact else (2, 10)
+    msg_gap1, msg_gap3 = (8, 6) if compact else (11, 8)
+    body_gap1, body_gap3 = (1, 4) if compact else (2, 8)
 
     # Base message tags.  Text tags cannot provide CSS-style padding, but the
     # matching backgrounds, margins and spacing create calm, distinct message
@@ -157,6 +158,22 @@ def configure_tags(text: tk.Text, theme_config: dict | None = None) -> None:
     text.tag_configure("code_fn", foreground="#61AFEF", font=("Cascadia Mono", code_font_size))
     text.tag_configure("code_lineno", foreground="#4B5663", font=("Cascadia Mono", max(9, code_font_size - 1)))
     text.tag_configure("badge", foreground=CYAN, background="#12202F", font=("Segoe UI", 9, "bold"))
+
+    # Welcome/empty-state — getagd blok dat bij het eerste echte
+    # bericht wordt gewist (zie clear_welcome).
+    text.tag_configure("welcome_title", foreground=TEXT,
+                       font=(font_family, font_size + 6, "bold"),
+                       justify="center", spacing1=48, spacing3=10)
+    text.tag_configure("welcome_sub", foreground=MUTED,
+                       font=(font_family, font_size),
+                       justify="center", spacing1=0, spacing3=18)
+    text.tag_configure("welcome_hint", foreground=MUTED,
+                       font=(font_family, max(9, font_size - 2)),
+                       justify="center", spacing1=0, spacing3=4)
+    text.tag_configure("welcome_sugg", foreground=CYAN,
+                       font=(font_family, font_size),
+                       justify="center", underline=True,
+                       spacing1=0, spacing3=2)
 
 
 class FractionWidget(tk.Canvas):
@@ -302,7 +319,16 @@ def latex_to_readable(source: str, is_display: bool = False) -> str:
     if cases_match:
         cbody = cases_match.group(1)
         raw_rows = [r.strip() for r in cbody.strip().split(r"\\") if r.strip()]
-        rows = [latex_to_readable(r) for r in raw_rows]
+        rows = []
+        for r in raw_rows:
+            # Piecewise: 'expr & cond' — de voorwaarde blijft leesbaar
+            # als "expr  als  cond" i.p.v. wegvallende alignment.
+            if "&" in r:
+                left, _, cond = r.partition("&")
+                rows.append(f"{latex_to_readable(left)}  als  "
+                            f"{latex_to_readable(cond)}")
+            else:
+                rows.append(latex_to_readable(r))
         n = len(rows)
         res = []
         if n == 1:
@@ -488,17 +514,152 @@ def _insert_code_block(text: tk.Text, code: str, language: str, show_line_number
     text.insert("end", "\n")
 
 
+def _tag_math_span(text: tk.Text, start: str, source: str) -> None:
+    """Markeer een gerenderde formule als mathsrc_N en bewaar de
+    LaTeX-bron — voor per-formule kopiëren/bewerken via contextmenu."""
+    try:
+        seq = int(getattr(text, "_math_seq", 0) or 0)
+        text._math_seq = seq + 1
+        end = text.index("end-1c")
+        if text.compare(end, "<=", start):
+            return
+        tag = f"mathsrc_{seq}"
+        text.tag_add(tag, start, end)
+        srcs = getattr(text, "_math_sources", None)
+        if srcs is None:
+            srcs = []
+            text._math_sources = srcs
+        srcs.append(source)
+    except Exception:
+        pass
+
+
+# ─── M6-6 Fase 4: async HQ-rendering (core.math_render) ─────────────
+# De chat-app registreert hier twee hooks: een notify die de
+# render-poller armed, en een click-handler voor rechtermuisklik op
+# een formule-afbeelding (zelfde menu als op de mathsrc-tag).
+_RENDER_NOTIFY = None
+_VISUAL_CLICK = None
+
+
+def set_render_hook(fn) -> None:
+    global _RENDER_NOTIFY
+    _RENDER_NOTIFY = fn
+
+
+def set_visual_click_hook(fn) -> None:
+    global _VISUAL_CLICK
+    _VISUAL_CLICK = fn
+
+
+def apply_math_image(widget, path) -> None:
+    """Vervang een placeholder-label door de gerenderde PNG."""
+    try:
+        if not widget.winfo_exists():
+            return
+        img = tk.PhotoImage(file=str(path))
+        widget._math_photo = img          # GC zou de image anders opslokken
+        widget.configure(image=img, text="")
+    except Exception:
+        pass                            # placeholder-tekst blijft staan
+
+
+def _insert_math_visual(text: tk.Text, raw_math: str, is_display: bool,
+                        body_tag: str = "body") -> None:
+    """Formule als async HQ-PNG; placeholder is de leesbare fallback.
+
+    De placeholder is een tk.Label met de ``latex_to_readable``-tekst:
+    is de render niet beschikbaar (Edge weg, timeout, ongeldige LaTeX)
+    dan blijft dit simplesmente de bruikbare weergave. De exacte
+    LaTeX-bron blijft via mathsrc_N + ``_math_sources`` beschikbaar.
+    """
+    readable = latex_to_readable(raw_math, is_display=is_display)
+    # MARWANA_MATH_RENDER=off: pure tekst-pad (headless tests, no-edge
+    # omgevingen). Zelfde output als Fase 3 — geen window-widgets.
+    if os.environ.get("MARWANA_MATH_RENDER", "on").lower() in \
+            ("off", "0", "false", "no"):
+        start = text.index("end-1c")
+        if is_display:
+            text.insert("end", "\n" + readable + "\n", "display_math")
+        else:
+            _insert_emoji_aware(text, readable, "math")
+        _tag_math_span(text, start, raw_math.strip())
+        return
+    background = text.tag_cget(body_tag, "background") or \
+        text.cget("background")
+    foreground = text.tag_cget(body_tag, "foreground") or TEXT
+    size = _tag_font_size(text, body_tag, fallback=13)
+    label = tk.Label(
+        text, text=readable, bg=background, fg=foreground,
+        font=("Cambria Math", size), justify="left", padx=1, pady=0)
+    label._math_latex = raw_math.strip()
+    label._math_readable = readable
+    if _VISUAL_CLICK is not None:
+        try:
+            label.bind("<Button-3>",
+                       lambda e, w=label: _visual_click_safe(e, w))
+        except Exception:
+            pass
+    if is_display:
+        text.insert("end", "\n")
+    start = text.index("end-1c")
+    text.window_create("end", window=label, padx=1, pady=1)
+    if is_display:
+        text.insert("end", "\n")
+    _tag_math_span(text, start, raw_math.strip())
+
+    try:
+        from core import math_render
+    except Exception:
+        return
+    try:
+        req_id, cached = math_render.request(raw_math.strip(), is_display)
+        if cached is not None:
+            apply_math_image(label, cached)      # cache-hit: direct
+            return
+        label._math_req = req_id
+        math_render.register_visual(req_id, label)
+        if _RENDER_NOTIFY is not None:
+            _RENDER_NOTIFY()
+    except Exception:
+        pass
+
+
+def _visual_click_safe(event, widget) -> None:
+    try:
+        latex = getattr(widget, "_math_latex", "") or ""
+        if _VISUAL_CLICK is not None and latex:
+            _VISUAL_CLICK(event, latex)
+    except Exception:
+        pass
+
+
+def _insert_display_math(text: tk.Text, raw_math: str,
+                         body_tag: str = "body") -> None:
+    """Display-formule als eigen blok; tagged met mathsrc voor interactie."""
+    _insert_math_visual(text, raw_math, is_display=True, body_tag=body_tag)
+
+
 def _unclosed_math_start(value: str) -> int | None:
     """Return the index where an unclosed math delimiter begins, else None.
 
     Used during streaming: a formula split across chunks must not flash raw
     LaTeX — the tail is styled as pending math until the delimiter closes.
     """
-    # Display / explicit delimiters first (most specific).
-    for opener, closer in (("$$", "$$"), ("\\[", "\\]"), ("\\(", "\\)")):
-        idx = value.rfind(opener)
-        if idx >= 0 and closer not in value[idx + len(opener):]:
+    # Display $$...$$: $$-posities alterneren open/dicht. Een oneven
+    # aantal betekent dat de LAATSTE $$ opent (de eerdere zijn gepaard).
+    # rfind alleen is fout: de sluitende $$ zou als opener gelden.
+    positions = [m.start() for m in re.finditer(r"\$\$", value)]
+    if len(positions) % 2 == 1:
+        idx = positions[-1]
+        if len(value) - (idx + 2) <= 4000:
             return idx
+    for opener, closer in (("\\[", "\\]"), ("\\(", "\\)")):
+        idx = value.rfind(opener)
+        while idx >= 0:
+            if closer not in value[idx + len(opener):]:
+                return idx
+            idx = value.rfind(opener, 0, idx)
     # Inline $...$: an odd count of unescaped '$' means the last one opens
     # math that has not closed yet. Guard against currency-like text by
     # requiring math-ish content in the tail.
@@ -535,18 +696,20 @@ def _insert_inline(text: tk.Text, value: str, body_tag: str = "body") -> None:
         # Display math ($$...$$ or \[...\])
         if (item.startswith("$$") or item.startswith("\\[")) and math_on:
             raw_math = item[2:-2].strip()
-            readable = latex_to_readable(raw_math, is_display=True)
-            text.insert("end", "\n" + readable + "\n", "display_math")
+            _insert_display_math(text, raw_math, body_tag)
 
         # Inline math (\(...\) or $...$)
         elif (item.startswith("\\(") or (item.startswith("$") and _is_math_token(item))) and math_on:
             raw_math = item[2:-2] if item.startswith("\\(") else item[1:-1]
             simple_fraction = re.fullmatch(r"\\frac\{([^{}]+)\}\{([^{}]+)\}", raw_math.strip())
             if simple_fraction:
+                start = text.index("end-1c")
                 _insert_fraction(text, simple_fraction.group(1), simple_fraction.group(2), "math")
+                _tag_math_span(text, start, raw_math.strip())
             else:
-                readable = latex_to_readable(raw_math, is_display=False)
-                _insert_emoji_aware(text, readable, "math")
+                # M6-6 Fase 4: async HQ-PNG met leesbare placeholder
+                _insert_math_visual(text, raw_math, is_display=False,
+                                    body_tag=body_tag)
 
         elif item.startswith("`"):
             text.insert("end", item[1:-1], "inline_code")
@@ -563,14 +726,62 @@ def _insert_inline(text: tk.Text, value: str, body_tag: str = "body") -> None:
         _insert_plain_with_fractions(text, value[position:], body_tag)
 
 
+def _display_math_unclosed(line: str):
+    """Return (prefix, opener, closer, rest) als ``line`` een display-
+    wiskunde-blok opent dat op deze regel NIET sluit, anders None.
+
+    $$-posities alterneren open/dicht: een $$ op oneven index is een
+    sluiting, geen opener (voorkomt dat '$$x$$' als opener geldt)."""
+    positions = [m.start() for m in re.finditer(r"\$\$", line)]
+    for i, pos in enumerate(positions):
+        if i % 2 == 1:
+            continue  # sluitende $$
+        rest = line[pos + 2:]
+        if "$$" in rest:
+            continue  # zelfde-regel gesloten → normale route
+        return line[:pos], "$$", "$$", rest
+    for m in re.finditer(r"\\\[", line):
+        rest = line[m.end():]
+        if "\\]" in rest:
+            continue
+        return line[:m.start()], "\\[", "\\]", rest
+    return None
+
+
 def insert_markdown(text: tk.Text, content: str, show_line_numbers: bool = True,
                     body_tag: str = "body") -> None:
     """Insert a completed markdown response into the configured Tk Text widget."""
     in_code = False
     language = ""
     code_lines: list[str] = []
+    math_state = None  # {"closer": str, "parts": [str]}
+
+    def flush_math():
+        nonlocal math_state
+        if math_state is None:
+            return
+        raw = "\n".join(math_state["parts"]).strip()
+        math_state = None
+        if raw:
+            _insert_display_math(text, raw, body_tag)
 
     for line in content.splitlines():
+        # Lopend display-wiskundeblok: regels accumuleren tot de
+        # sluitende delimiter — multi-line $$...$$ / \[...\] werkt.
+        if math_state is not None:
+            cl = math_state["closer"]
+            idx = line.find(cl)
+            if idx < 0:
+                math_state["parts"].append(line)
+                continue
+            math_state["parts"].append(line[:idx])
+            flush_math()
+            rest = line[idx + len(cl):]
+            if rest.strip():
+                _insert_inline(text, rest, body_tag)
+                text.insert("end", "\n")
+            continue
+
         if line.strip().startswith("```"):
             if in_code:
                 _insert_code_block(text, "\n".join(code_lines), language, show_line_numbers=show_line_numbers)
@@ -582,6 +793,16 @@ def insert_markdown(text: tk.Text, content: str, show_line_numbers: bool = True,
             continue
         if in_code:
             code_lines.append(line)
+            continue
+
+        # Ongesloten display-delimiter → begin math-buffer
+        um = _display_math_unclosed(line)
+        if um is not None:
+            prefix, _op, closer, rest = um
+            if prefix.strip():
+                _insert_inline(text, prefix, body_tag)
+                text.insert("end", "\n")
+            math_state = {"closer": closer, "parts": [rest]}
             continue
 
         if re.fullmatch(r"\s{0,3}([-*_])(?:\s*\1){2,}\s*", line):
@@ -602,6 +823,9 @@ def insert_markdown(text: tk.Text, content: str, show_line_numbers: bool = True,
 
     if in_code:
         _insert_code_block(text, "\n".join(code_lines), language, show_line_numbers=show_line_numbers)
+    # Ongesloten math aan einde van bericht: toch renderen als display —
+    # de bron blijft behouden en latex_to_readable is fail-safe.
+    flush_math()
 
 
 def render_messages(text: tk.Text, history: list[dict], theme_config: dict | None = None) -> None:
@@ -610,11 +834,20 @@ def render_messages(text: tk.Text, history: list[dict], theme_config: dict | Non
     show_timestamps = cfg.get("show_timestamps", True)
     show_line_numbers = cfg.get("code_line_numbers", True)
 
+    # M6-6: per-bericht tags + inhoudsmap voor context-acties
+    # (rechtermuisklik → kopiëren / LaTeX extraheren).
+    msg_contents: list = []
+    try:
+        text._msg_contents = msg_contents
+    except Exception:
+        pass
+
     for item in history:
         role = item.get("role")
         stamp = (item.get("at", "")[:19]).replace("T", " ") if show_timestamps else ""
 
         if role == "user":
+            start = text.index("end-1c")
             text.insert("end", "Jij", "user")
             if stamp:
                 text.insert("end", f" · {stamp}\n", "user_stamp")
@@ -625,13 +858,20 @@ def render_messages(text: tk.Text, history: list[dict], theme_config: dict | Non
             if attachments:
                 text.insert("end", "📎 " + ", ".join(attachments) + "\n", "user_stamp")
             text.insert("end", "\n\n")
+            try:
+                text.tag_add(f"msguser_{len(msg_contents)}", start, "end-1c")
+            except Exception:
+                pass
+            msg_contents.append(item.get("content", ""))
         else:
+            start = text.index("end-1c")
             text.insert("end", "MarwanAI", "assistant")
             if stamp:
                 text.insert("end", f" · {stamp}\n", "assistant_stamp")
             else:
                 text.insert("end", "\n")
-            insert_markdown(text, item.get("content", ""), show_line_numbers=show_line_numbers,
+            content = item.get("content", "")
+            insert_markdown(text, content, show_line_numbers=show_line_numbers,
                             body_tag="assistant_body")
 
             # Show reactions if any
@@ -640,6 +880,35 @@ def render_messages(text: tk.Text, history: list[dict], theme_config: dict | Non
                 text.insert("end", "  ".join(reactions) + "\n", "badge")
 
             text.insert("end", "\n")
+            try:
+                text.tag_add(f"msgasst_{len(msg_contents)}", start, "end-1c")
+            except Exception:
+                pass
+            msg_contents.append(content)
+
+
+_WELCOME_SUGGESTIONS = (
+    "Help me een samenvatting te maken van mijn examenstof",
+    "Maak een werkblad over [onderwerp]",
+    "Bereid een les voor over [onderwerp]",
+)
+
+
+def clear_welcome(text: tk.Text) -> None:
+    """Verwijder het welcome-blok als die in een leeg transcript
+    staat — aangeroepen vlak voor de eerste echte invoeging."""
+    try:
+        ranges = text.tag_ranges("welcome_block")
+        if not ranges:
+            return
+        prev = text.cget("state")
+        text.configure(state="normal")
+        try:
+            text.delete(ranges[0], ranges[1])
+        finally:
+            text.configure(state=prev)
+    except Exception:
+        pass
 
 
 def render_transcript(text: tk.Text, history: list[dict], theme_config: dict | None = None) -> None:
@@ -649,7 +918,36 @@ def render_transcript(text: tk.Text, history: list[dict], theme_config: dict | N
     configure_tags(text, theme_config)
 
     if not history:
-        text.insert("end", "Welkom in MARWANA CHAT.\nKies een lokaal Ollama-model of typ direct een sociaal, wiskundig of programmeervraagstuk.\n", "quote")
+        start = text.index("end-1c")
+        text.insert("end", "MarwanAI\n", "welcome_title")
+        text.insert("end", "Jouw private studie-assistant\n\n",
+                    "welcome_sub")
+        text.insert("end",
+                    "• Stel een vraag of plak examenstof — MarwanAI helpt je "
+                    "gestructureerd te leren\n"
+                    "• Vraag om een les, werkblad of toets — MarwanAI denkt "
+                    "eerst na, dan pas het voorstel\n"
+                    "• Wiskundeformules via fx — de MathLive-editor\n\n",
+                    "welcome_hint")
+        text.insert("end",
+                    "Ctrl+N nieuw gesprek   ·   Ctrl+F zoeken   ·   "
+                    "Ctrl+. stoppen\n\n", "welcome_hint")
+        text.insert("end", "Probeer:\n", "welcome_hint")
+        try:
+            text._welcome_phrases = _WELCOME_SUGGESTIONS
+        except Exception:
+            pass
+        for i, phrase in enumerate(_WELCOME_SUGGESTIONS):
+            s = text.index("end-1c")
+            text.insert("end", f"▸ {phrase}\n", "welcome_sugg")
+            try:
+                text.tag_add(f"welcome_s{i}", s, "end-1c")
+            except Exception:
+                pass
+        try:
+            text.tag_add("welcome_block", start, "end-1c")
+        except Exception:
+            pass
         text.configure(state="disabled")
         return
 

@@ -57,6 +57,13 @@ class OllamaProvider:
         history = [{"role": m["role"], "content": m["content"]}
                    for m in msgs[:-1]]
         message = msgs[-1]["content"]
+        # check_intent=True heractiveert de social-intent-skip in
+        # ai_lab (0-token "hoi"-antwoorden). De hoofdchat/router zet
+        # dit uit omdat zij intent upstream afhandelen; surfaces als
+        # MarwanAI Lab die géén eigen intent-laag hebben, zetten het
+        # expliciet aan via request.metadata.
+        check_intent = bool((request.metadata or {}).get(
+            "check_intent", False))
 
         diag = {}
         # thinking_sink is a callable; buffer fragments and flush them
@@ -71,7 +78,7 @@ class OllamaProvider:
                 request.model, history, message,
                 cancel_event=cancel_event, diagnostics=diag,
                 generation_options=request.generation_options,
-                check_intent=False,
+                check_intent=check_intent,
                 images=request.images or None,
                 timeout=request.timeout or 180,
                 think=request.think,
@@ -97,6 +104,8 @@ class OllamaProvider:
             low = msg.casefold()
             if "verbinding" in low or "bereikt" in low:
                 category = "network"
+            elif "voltooiingssignaal" in low or "voortijdig" in low:
+                category = "invalid_response"
             elif "model" in low and "geïnstalleerd" in low:
                 category = "unavailable"
             elif cancel_event is not None and cancel_event.is_set():

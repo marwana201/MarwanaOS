@@ -15,6 +15,7 @@ from core import ai_catalog
 from core.config import load_config, save_config
 from core.i18n import tr
 from ui.design import BG, DANGER, MUTED, PANEL, PANEL_HOVER, SUCCESS, TEXT
+from ui.dialogs import open_dialog
 
 
 def T(key, **values):
@@ -23,15 +24,11 @@ def T(key, **values):
 
 def open_model_catalog(parent):
     """Open the catalog dialog as a transient of ``parent``."""
-    dlg = ctk.CTkToplevel(parent)
-    dlg.title(T("catalog_title"))
-    dlg.geometry("820x560")
-    dlg.minsize(640, 480)
+    dlg = open_dialog(parent, title=T("catalog_title"),
+                      geometry="820x560", modal=False,
+                      escape_closes=True, resizable=True,
+                      minsize=(640, 480))
     dlg.configure(fg_color=BG)
-    try:
-        dlg.transient(parent)
-    except Exception:
-        pass
 
     state = {"entries": [], "cloud_loaded": False}
     cat_labels = {c: T("cat_" + c) for c in ai_catalog.CATEGORIES}

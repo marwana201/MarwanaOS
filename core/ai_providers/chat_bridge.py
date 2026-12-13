@@ -52,7 +52,8 @@ def build_provider_request(history: list, message: str,
                            images: list | None = None,
                            metadata: dict | None = None,
                            generation_options: dict | None = None,
-                           timeout: float = 180.0) -> ProviderRequest:
+                           timeout: float = 180.0,
+                           system: str | None = None) -> ProviderRequest:
     """ProviderRequest from the chat's model-facing history.
 
     ``history`` items are already model-facing (attachments/digest
@@ -69,6 +70,7 @@ def build_provider_request(history: list, message: str,
     return ProviderRequest(
         model="",               # router fills per-target
         messages=msgs,
+        system=system,
         images=images,
         timeout=timeout,
         generation_options=generation_options,

@@ -193,8 +193,12 @@ class ToolExecutor:
                               name=f"tool-{tool.tool_id}")
         th.start()
         finished = done.wait(timeout=max(0.05, tool.timeout))
+        # M6-4:(cancel)eventis na afloop niet meer nodig — opschonen
+        # zodat _cancel_events niet oneindig groeit.
+        self.release(request.request_id)
         if not finished:
             self.request_cancel(request.request_id)
+            self.release(request.request_id)  # markeren + direct opruimen
             audit_event({"event": "tool_timeout",
                          "tool_id": tool.tool_id,
                          "request_id": request.request_id})
@@ -203,9 +207,10 @@ class ToolExecutor:
         if box.get("ok"):
             output = _truncate_output(box["out"])
             with self._idem_lock:
-                # begrensde cache
-                if len(self._idem_done) > 512:
-                    self._idem_done.clear()
+                # M6-4: FIFO-evictie i.p.v. clear-all — een volle
+                # cache mag niet álle idempotency forgetten.
+                while len(self._idem_done) >= 512:
+                    self._idem_done.pop(next(iter(self._idem_done)))
                 self._idem_done[request.idempotency_key] = \
                     request.request_id
             audit_event({"event": "tool_completed",
@@ -229,6 +234,10 @@ class ToolExecutor:
         with self._lock:
             ev = self._cancel_events.setdefault(
                 request_id, threading.Event())
+            # M6-4: harde bovengrens — een late cancel op een
+            # afgeronde request mag de map niet oneindig laten groeien.
+            while len(self._cancel_events) > 256:
+                self._cancel_events.pop(next(iter(self._cancel_events)))
         ev.set()
         return True
 

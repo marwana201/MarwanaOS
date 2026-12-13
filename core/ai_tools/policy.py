@@ -63,12 +63,18 @@ class ConfirmationBroker:
 
     def __init__(self):
         self._pending: dict[str, dict] = {}
-        self._used: set[str] = set()
+        # M6-4: _used als geordende dict i.p.v. set — FIFO-evictie
+        # houdt de broker gebounded zonder alle tokens te vergeten.
+        self._used: dict[str, bool] = {}
 
     def request_confirmation(self, request: ToolRequest,
                              tool: ToolDefinition,
                              summary: str) -> str:
         token = f"cfm-{request.request_id}"
+        # M6-4: pending-bevestigingen zijn kortstondig; bij extreme
+        # druk de oudste droppen (nooit de nieuwe).
+        while len(self._pending) >= 256:
+            self._pending.pop(next(iter(self._pending)))
         self._pending[token] = {
             "request_id": request.request_id,
             "tool_id": tool.tool_id,
@@ -82,7 +88,9 @@ class ConfirmationBroker:
         token geldig was (en nu verbruikt is)."""
         if token in self._used or token not in self._pending:
             return False
-        self._used.add(token)
+        self._used[token] = True
+        while len(self._used) > 4096:
+            self._used.pop(next(iter(self._used)))
         del self._pending[token]
         return approved
 

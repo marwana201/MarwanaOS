@@ -33,6 +33,7 @@ ERROR_CATEGORIES = {
     "invalid_response",
     "consent_required",   # privacy gate not satisfied
     "budget_exceeded",    # local cost/request limits reached
+    "truncated",          # provider hit its output-token limit
     "unavailable",        # provider disabled/missing prerequisites
     "user_cancel",
 }
