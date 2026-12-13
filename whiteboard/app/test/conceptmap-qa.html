@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<title>Conceptmap QA-render</title>
+<style>html,body{margin:0;background:#fff}canvas{display:block}</style>
+</head>
+<body>
+<canvas id="cv" width="1280" height="800"></canvas>
+<pre id="geom" style="display:none"></pre>
+<script type="module">
+  import {
+    insertConceptMap, createConceptNode, connectConceptNodes,
+    setConceptNodeColor, nodeTextSize,
+  } from '../src/conceptmap/model.js'
+  import { renderConceptMaps, renderConceptChrome, cmapChromePoints, CM_PLUS_DIRS } from '../src/conceptmap/render.js'
+
+  const W = 1280, H = 800, Z = 1
+  const cam = { x: W / 2, y: H / 2, z: Z }
+  const scene = new URLSearchParams(location.search).get('s') || 'selected'
+
+  const maps = []
+  const map = insertConceptMap(maps, { x: 0, y: 0 })
+  map.nodes.length = 0
+
+  const N = {}
+  const put = (key, text, color, px, py) => {
+    const n = createConceptNode(map, { x: px, y: py }, { text, color })
+    N[key] = n
+    return n
+  }
+  const conn = (a, b) => connectConceptNodes(map, a.id, b.id)
+
+  if (scene === 'selected') {
+    put('c',  'Wiskunde',    null,     0,    0)
+    put('t',  'Algebra',     'blue',   0,   -170)
+    put('b',  'Meetkunde',   'green',  0,    170)
+    put('l',  'Rekenen',     'rose', -210,   0)
+    put('r',  'Statistiek',  'yellow', 210,  0)
+    put('tl', 'Getallen',    'purple',-160, -230)
+    put('br', 'Meetlat',     null,    160,  230)
+    conn(N.c,N.t); conn(N.c,N.b); conn(N.c,N.l); conn(N.c,N.r)
+    conn(N.t,N.tl); conn(N.b,N.br); conn(N.tl,N.l); conn(N.br,N.r)
+  } else if (scene === 'branch') {
+    put('root','Wiskunde', null,    0,  -140)
+    put('a',  'Algebra',   'blue', -250,   60)
+    put('b',  'Meetkunde', 'green',   0,   60)
+    put('c',  'Statistiek','yellow',250,   60)
+    put('a1', 'Vergelijkingen', null,  -380, 260)
+    put('a2', 'Functies',  'purple', -140, 260)
+    put('b1', 'Driehoeken', 'rose',  -80, 260)
+    put('b2', 'Cirkels',   null,      80, 260)
+    put('c1', 'Gemiddelden', null,   250, 260)
+    conn(N.root,N.a); conn(N.root,N.b); conn(N.root,N.c)
+    conn(N.a,N.a1); conn(N.a,N.a2); conn(N.b,N.b1); conn(N.b,N.b2)
+    conn(N.c,N.c1); conn(N.a2,N.b1)
+  } else { // large
+    const cols = [null,'blue','green','rose','yellow','purple']
+    const texts = ['Wiskunde','Algebra','Meetkunde','Rekenen','Statistiek','Natuurkunde',
+      'Vergelijkingen','Functies','Driehoeken','Cirkels','Gemiddelden','Kans',
+      'Breuken','Procenten','Meetlat','Hoek','Formules','Grafieken']
+    texts.forEach((tx, i) => {
+      const ang = (i / texts.length) * Math.PI * 2 - Math.PI / 2
+      const rad = i === 0 ? 0 : 200 + (i % 3) * 55
+      put('n' + i, tx, cols[i % cols.length], Math.cos(ang) * rad, Math.sin(ang) * rad * 0.75)
+    })
+    for (let i = 1; i < texts.length; i++) conn(N.n0, N['n' + i])
+    for (let i = 1; i + 1 < texts.length; i++) conn(N['n' + i], N['n' + (i + 1)])
+    conn(N.n1, N.n7); conn(N.n4, N.n12); conn(N.n9, N.n16)
+  }
+
+  // camera: pagina (0,0) → canvas-centrum
+  const cv = document.getElementById('cv')
+  const ctx = cv.getContext('2d')
+  ctx.fillStyle = '#FFFFFF'
+  ctx.fillRect(0, 0, W, H)
+  renderConceptMaps(ctx, cam, W, H, 1, maps)
+
+  // chrome: geselecteerde node(s) per scene
+  const selKey = scene === 'selected' ? 'c' : scene === 'branch' ? 'b' : 'n0'
+  const selNode = N[selKey] || map.nodes[0]
+  const ov = {
+    hooks: {
+      getEditor: () => ({
+        camera: cam,
+        pageToScreen: (px, py) => ({ x: (px + cam.x) * cam.z, y: (py + cam.y) * cam.z }),
+        screenToPage: (sx, sy) => ({ x: sx / cam.z - cam.x, y: sy / cam.z - cam.y }),
+      }),
+      getPage: () => ({ extensions: { conceptmap: { maps } } }),
+    },
+    _cmap: { sel: new Map([[map.id, new Set([selNode.id])]]), hover: null, marquee: null, connect: null, editing: null, drag: null },
+    canvas: cv, board: cv.parentElement,
+    queueRender() {},
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+  renderConceptChrome(ctx, ov)
+
+  // geometrie-export voor pixel-verificatie (CSS-px = canvas-px)
+  const scr = (px, py) => ({ x: px + cam.x, y: py + cam.y })
+  const geom = { nodes: {}, plus: {}, grip: null, conns: [] }
+  for (const [k, n] of Object.entries(N)) {
+    geom.nodes[k] = {
+      text: n.text, color: n.color,
+      cx: n.x + n.w / 2 + cam.x,
+      cy: n.y + n.h / 2 + cam.y,
+      x: n.x + cam.x, y: n.y + cam.y,
+      x2: n.x + n.w + cam.x, y2: n.y + n.h + cam.y,
+      w: n.w, h: n.h,
+    }
+  }
+  const cp = cmapChromePoints(ov, selNode)
+  if (cp) {
+    geom.plus = cp.plus
+    geom.grip = cp.grip
+    geom.selRect = cp.rect
+  }
+  // eerste connectie: midpoint van de curve (benaderd via borderpunten)
+  const c0 = map.connections[0]
+  if (c0) {
+    const a = N[Object.keys(N).find((k) => N[k].id === c0.from)]
+    const b = N[Object.keys(N).find((k) => N[k].id === c0.to)]
+    if (a && b) {
+      const mx = scr((a.x + a.w / 2 + b.x + b.w / 2) / 2, (a.y + a.h / 2 + b.y + b.h / 2) / 2)
+      geom.conns.push({ mx: mx.x, my: mx.y, from: c0.from, to: c0.to })
+    }
+  }
+  document.getElementById('geom').textContent = JSON.stringify(geom)
+  document.title = 'QA-' + scene
+</script>
+</body>
+</html>

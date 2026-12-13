@@ -238,22 +238,25 @@ export function applyConceptResize(node, dir, dx, dy, base = null) {
   const fx = ml ? 1 : mr ? 0 : 0.5
   const fy = mt ? 1 : mb ? 0 : 0.5
   const ax = r.x + r.w * fx, ay = r.y + r.h * fy
-  // tekst-h mag de -hoogte overrulen (wrap kan meer regels geven)
-  const font = nodeFont(node)
-  const needH = Math.max(NODE_MIN_H, Math.ceil(
-    wrapNodeText(node.text, Math.max(24, w - NODE_PAD_X * 2), font).length *
-    (font * 1.3) + NODE_PAD_Y * 2))
-  h = Math.min(NODE_MAX_H, Math.max(h, needH))
+  // font schaalt met de grootte van het blok (oppervlakte-verhouding
+  // t.o.v. de drag-start-snapshot) én de wrap-hoogte moet de tekst op
+  // díe font bevatten — font en h zijn van elkaar afhankelijk, dus twee
+  // iteraties convergeren beide tegelijk.
+  let font = fontBase
+  for (let i = 0; i < 2; i++) {
+    const needH = Math.max(NODE_MIN_H, Math.ceil(
+      wrapNodeText(node.text, Math.max(24, w - NODE_PAD_X * 2), font).length *
+      (font * 1.3) + NODE_PAD_Y * 2))
+    h = Math.min(NODE_MAX_H, Math.max(h, needH))
+    const areaRatio = (w * h) / (r.w * r.h || 1)
+    font = Math.max(NODE_FONT_MIN, Math.min(NODE_FONT_MAX,
+      fontBase * Math.sqrt(areaRatio)))
+  }
   node.x = ax - fx * w
   node.y = ay - fy * h
   node.w = w
   node.h = h
-  // font schaalt met de grootte van het blok (oppervlakte-verhouding)
-  // zodat "groter maken → tekst groter" werkt zoals bedoeld.
-  const areaRatio = (w * h) / (r.w * r.h || 1)
-  const newFont = Math.max(NODE_FONT_MIN, Math.min(NODE_FONT_MAX,
-    fontBase * Math.sqrt(areaRatio)))
-  node.font = newFont
+  node.font = font
   _wrapCache.delete(node) // w en font veranderden → cache invalid
   return node
 }

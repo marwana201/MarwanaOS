@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<title>Conceptmap — visuele QA</title>
+<link rel="stylesheet" href="../../quickdraw/packages/core/src/quickdraw.css" />
+<link rel="stylesheet" href="../styles.css" />
+<style>html,body{height:100%;margin:0}#app{height:100vh}#board-wrap{flex:1}#board{min-height:480px}</style>
+</head>
+<body>
+<div id="app">
+  <aside id="sidebar"><div class="side-head"><span class="side-title">Pagina's</span></div><div id="sidebar-body"></div></aside>
+  <main id="board-wrap">
+    <button id="side-rail" class="side-rail" hidden>&#8250;</button>
+    <div id="toolbar">
+      <span class="tb-caption">Oneindig canvas</span><span class="tb-spacer"></span>
+      <button id="tb-lesson" class="tb-btn">Lesmodus</button>
+      <button id="tb-math" class="tb-btn">Wiskunde</button>
+      <button id="tb-cmap" class="tb-btn">Conceptmap</button>
+      <button id="tb-bg" class="tb-btn">Achtergrond</button>
+    </div>
+    <div id="board"></div>
+    <footer id="statusbar"><span class="status-right"><span id="save-state" class="save-state"></span></span></footer>
+  </main>
+</div>
+<script type="module">
+  import '../src/main.js'
+  import {
+    conceptMaps, insertConceptMap, createConceptNode, connectConceptNodes,
+    setConceptNodeText, setConceptNodeColor, nodeTextSize,
+  } from '../src/conceptmap/model.js'
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+  for (let i = 0; i < 100 && !window.__wb; i++) await sleep(50)
+  const app = window.__wb
+  if (!app) { document.title = 'NO-APP'; throw new Error('no app') }
+
+  const scene = new URLSearchParams(location.search).get('s') || 'selected'
+  const page = app.active
+  const maps = conceptMaps(page)
+  const ed = app.qd.editor
+  const cv = app.mathOverlay.canvas
+  const cw = cv.clientWidth, ch = cv.clientHeight
+
+  // screen-px → page-coördinaten (canvas-lokaal)
+  const toPage = (sx, sy) => ed.screenToPage(sx, sy)
+  const mkNode = (map, text, color, sx, sy) => {
+    const p = toPage(sx, sy)
+    const n = createConceptNode(map, p, { text, color })
+    // centreer op het screen-punt
+    const c = toPage(sx, sy)
+    n.x = c.x - n.w / 2; n.y = c.y - n.h / 2
+    return n
+  }
+  const conn = (map, a, b) => connectConceptNodes(map, a.id, b.id)
+
+  if (scene === 'selected' || scene === 'branch' || scene === 'large') {
+    const map = insertConceptMap(maps, toPage(cw / 2, ch / 2))
+    map.nodes.length = 0 // hergebruik map-id, eigen layout
+    const N = {}
+    const put = (key, text, color, sx, sy) => { N[key] = mkNode(map, text, color, sx, sy) }
+
+    if (scene === 'selected') {
+      // centrale selectie + 4 buren + diagonale cross-connecties
+      put('c',  'Wiskunde',    null,       cw/2,     ch/2)
+      put('t',  'Algebra',     'blue',     cw/2,     ch/2 - 150)
+      put('b',  'Meetkunde',   'green',    cw/2,     ch/2 + 150)
+      put('l',  'Rekenen',     'rose',     cw/2 - 190, ch/2)
+      put('r',  'Statistiek',  'yellow',   cw/2 + 190, ch/2)
+      put('tl', 'Getallen',    'purple',   cw/2 - 150, ch/2 - 210)
+      put('br', 'Meetlat',     null,       cw/2 + 150, ch/2 + 210)
+      conn(map, N.c, N.t); conn(map, N.c, N.b); conn(map, N.c, N.l)
+      conn(map, N.c, N.r); conn(map, N.t, N.tl); conn(map, N.b, N.br)
+      conn(map, N.tl, N.l); conn(map, N.br, N.r)
+      // selectie + editor-open feel: alleen middleware geselecteerd
+      const st = app.mathOverlay._cmap
+      st.sel.clear(); st.sel.set(map.id, new Set([N.c.id]))
+      app.mathOverlay.setMode('cmap')
+    } else if (scene === 'branch') {
+      // vertakte boom: 3 niveaus, 9 nodes
+      put('root', 'Wiskunde', null, cw/2, ch/2 - 60)
+      put('a', 'Algebra', 'blue', cw/2 - 260, ch/2 + 90)
+      put('b', 'Meetkunde', 'green', cw/2, ch/2 + 90)
+      put('c', 'Statistiek', 'yellow', cw/2 + 260, ch/2 + 90)
+      put('a1', 'Vergelijkingen', null, cw/2 - 380, ch/2 + 240)
+      put('a2', 'Functies', 'purple', cw/2 - 160, ch/2 + 240)
+      put('b1', 'Driehoeken', 'rose', cw/2 - 90, ch/2 + 240)
+      put('b2', 'Cirkels', null, cw/2 + 90, ch/2 + 240)
+      put('c1', 'Gemiddelden', null, cw/2 + 260, ch/2 + 240)
+      conn(map, N.root, N.a); conn(map, N.root, N.b); conn(map, N.root, N.c)
+      conn(map, N.a, N.a1); conn(map, N.a, N.a2)
+      conn(map, N.b, N.b1); conn(map, N.b, N.b2)
+      conn(map, N.c, N.c1); conn(map, N.a2, N.b1)
+      const st = app.mathOverlay._cmap
+      st.sel.clear(); st.sel.set(map.id, new Set([N.b.id]))
+      app.mathOverlay.setMode('cmap')
+    } else { // large
+      // radialere, grotere kaart: ~17 nodes, 3 maps-kleuren
+      const cols = [null, 'blue', 'green', 'rose', 'yellow', 'purple']
+      const texts = ['Wiskunde','Algebra','Meetkunde','Rekenen','Statistiek','Natuurkunde',
+        'Vergelijkingen','Functies','Driehoeken','Cirkels','Gemiddelden','Kans',
+        'Breuken','Procenten','Meetlat','Hoek','Formules','Grafieken']
+      const cx = cw/2, cy = ch/2
+      texts.forEach((tx, i) => {
+        const ang = (i / texts.length) * Math.PI * 2 - Math.PI / 2
+        const rad = i === 0 ? 0 : 190 + (i % 3) * 60
+        put('n' + i, tx, cols[i % cols.length], cx + Math.cos(ang) * rad, cy + Math.sin(ang) * rad * 0.72)
+      })
+      // ring-structuur + hub
+      for (let i = 1; i < texts.length; i++) conn(map, N.n0, N['n' + i])
+      for (let i = 1; i + 1 < texts.length; i++) conn(map, N['n' + i], N['n' + (i + 1)])
+      conn(map, N.n1, N.n7); conn(map, N.n4, N.n12); conn(map, N.n9, N.n16)
+      app.mathOverlay.setMode('cmap')
+    }
+    app._pageHistoryApplied?.(page)
+    app.mathOverlay.queueRender?.()
+  }
+  document.title = 'VISUAL-' + scene.toUpperCase()
+</script>
+</body>
+</html>

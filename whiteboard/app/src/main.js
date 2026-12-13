@@ -467,6 +467,14 @@ class App {
       e.stopPropagation()
       this._openMathHub(math)
     })
+    const cmapBtn = $('#tb-cmap')
+    if (cmapBtn) cmapBtn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      // zelfde gedrag als het Conceptmap-item in het QD-invoegmenu:
+      // in cmap-modus togglen, anders nieuwe kaart centreren + typen
+      if (this.mathOverlay.mode === 'cmap') this.mathOverlay.setMode('none')
+      else insertConceptMapAtViewCenter(this.mathOverlay)
+    })
     const fs = $('#tb-fs')
     if (fs) fs.addEventListener('click', (e) => {
       e.stopPropagation()
