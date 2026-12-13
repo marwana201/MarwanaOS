@@ -166,7 +166,7 @@ def open_classroom_timer(app):
             if screen.winfo_exists():
                 label.configure(text=display.cget("text"),
                                 text_color=display.cget("text_color"))
-                bar.set(progress.cget("value"))
+                bar.set(progress.get())
                 screen.after(200, update)
         screen.bind("<Escape>", lambda _e: screen.destroy())
         update()
