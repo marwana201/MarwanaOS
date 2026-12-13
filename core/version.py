@@ -8,6 +8,26 @@ from typing import NamedTuple
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 VERSION_FILE = Path(getattr(sys, "_MEIPASS", PROJECT_ROOT)) / "version.json"
 
+_STRICT_SEMVER_RE = re.compile(
+    r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
+    r"(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)"
+    r"(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?"
+    r"(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$"
+)
+
+
+def is_strict_semver(version_str: str) -> bool:
+    """Return True only for full SemVer 2.0.0 strings (X.Y.Z[-pre][+build]).
+
+    Unlike :func:`parse_semver` — which has a lenient fallback for loose
+    inputs like ``"1.0"`` — this never accepts partial versions. Release
+    tooling must use this for validation gates.
+    """
+    cleaned = (version_str or "").strip()
+    if cleaned.startswith(("v", "V")):
+        cleaned = cleaned[1:]
+    return bool(_STRICT_SEMVER_RE.match(cleaned))
+
 
 class SemVer(NamedTuple):
     major: int
