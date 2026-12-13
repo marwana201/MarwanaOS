@@ -2,10 +2,12 @@
 
 **Date:** 2026-12-12 (updated; original 2026-12-11) · **Purpose:**
 consolidated inventory for the Priority-2 Unified Experience.
-**Status update:** Unified Experience is no longer queued — WP-0
-approved, WP-U-1a/DS-01/U-2/U-3 implemented, WP-U-5A–I delivered
-(all uncommitted, owner-review pending; U-5H = consolidation audit
-PASS, U-5I = Math Toolbox pane). See §7 for the current position.
+**Status update (2026-12-13):** Unified Experience is **COMMITTED and
+CLOSED** — WP-U-0 through WP-U-6D executed as a controlled local commit
+series (`7cbe0e5`…`aff8f6e`), plus shared i18n infrastructure
+(`64d9c91`/`594fc4c`, WP-I18N-FOUNDATION-01). Deferred items remain:
+Classroom Timer (needs shared-state-hook design WP), Calendar (phase
+C), Marwana Chat (R4H). See §7 and `docs/UNIFIED_EXPERIENCE_WP_U6F_CLOSURE_REPORT.md`.
 
 ## 1. Application inventory (what exists today)
 
@@ -130,10 +132,12 @@ parity verified), `core/app_registry.py` (window registry +
 
 ## 6. Known technical debt (carried into Priority 2)
 
-- ~668 uncommitted WIP entries across the repo — every future commit
-  needs crafted-patch staging (established procedure). Unified
-  Experience work itself is entirely uncommitted (WP-U-1a→U-5E +
-  Connected dedup fix).
+- ~680 uncommitted WIP entries across the repo — every future commit
+  needs crafted-patch staging (established procedure). ~~Unified
+  Experience work itself is entirely uncommitted~~ — **resolved
+  2026-12-13:** all UE work committed (`7cbe0e5`…`aff8f6e`) + shared
+  i18n infra (`64d9c91`/`594fc4c`); remaining WIP belongs to other
+  streams (MarwanAI, GeoGebra, Tutorials, Release, Whiteboard, etc.).
 - `connected.doc_fallback` referenced by code, undefined in catalogs
   (owner WIP).
 - `apps/marwanai_web/` entirely untracked — needs commit decision
@@ -169,17 +173,17 @@ parity verified), `core/app_registry.py` (window registry +
    acceptance for AI Math Animations.
 2. ~~WP-0 approval~~ — **DONE** (`WP0_ARCHITECTURE.md`, D1–D7).
 3. ~~WP-U-1a contract / WP-DS-01 tokens / WP-U-2 launcher / WP-U-3
-   settings~~ — **DONE, uncommitted.**
-4. **Current position:** WP-U-4 classification done; pane apps
-   Notes + Lesson Planner + Teaching Library integrated, E2E-verified
-   AND cross-app audited (WP-U-5H PASS); Connected UI duplication
-   repaired; i18n catalogs at 2895 keys parity (incl. concurrent
-   `whiteboard.geo.*` WIP). WP-U-3 Settings re-verified 2026-12-13
-   (21/21 smoke nl/en × dark/light; `tutorials_status_*` i18n fix).
-   WP-U-5I Math Toolbox pane delivered — all low-risk pane candidates
-   from WP-U-4 are now DONE. Next: commit WPs (largest debt);
-   Classroom Timer needs a shared-state-hook design WP, Calendar
-   stays deferred to phase C; Marwana Chat stays deferred (R4H).
-5. After pane candidates: commit WPs for the accumulated uncommitted
-   Unified Experience work (crafted-patch staging required), then
-   Priority-3 1.0.0 roadmap resumes.
+   settings~~ — **DONE and COMMITTED** (`56c6e23`, `7cbe0e5`,
+   `beb1a96`, `aff8f6e`).
+4. **Current position (2026-12-13):** Unified Experience roadmap
+   **complete and committed** — WP-U-0 through WP-U-6D (`7cbe0e5`…
+   `aff8f6e`, 13 commits) + shared i18n infrastructure
+   (`64d9c91`/`594fc4c`). All pane candidates DONE; Classroom Timer
+   needs a shared-state-hook design WP, Calendar stays deferred to
+   phase C, Marwana Chat stays deferred (R4H). Documentation closed
+   via WP-U-6F.
+5. Remaining work is **outside Unified Experience**: per-stream commit
+   WPs for MarwanAI, GeoGebra, Tutorials, Release/Owner Console,
+   Whiteboard, Math Animations residuals, backend-share, Display
+   Guard, and the deferred UE items above. Then Priority-3 1.0.0
+   roadmap resumes.

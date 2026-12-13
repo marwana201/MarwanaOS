@@ -1,7 +1,7 @@
 # MarwanaOS Master Roadmap Status
 
 Living status document — updated as workstreams progress.
-Last updated: 2026-12-12 · HEAD `73a594d` (14 unpushed commits, `origin/main` `7eedca7`)
+Last updated: 2026-12-13 · HEAD `594fc4c` (local `main`; `origin/main` `7eedca7`)
 
 ## Current priority (owner decision, 2026-12-11)
 
@@ -219,7 +219,23 @@ Math Toolbox pane delivered (2026-12-13, uncommitted):** stateless
 real-Tk (NL-dark, EN-light); no flush/reload hooks needed. Report:
 `docs/UNIFIED_EXPERIENCE_WP_U5I_REPORT.md`. All low-risk pane
 candidates DONE; Classroom Timer needs shared-state-hook design WP,
-Calendar deferred phase C. Awaiting owner review; no commit.
+Calendar deferred phase C.
+
+**WP-U-6 COMMIT SERIES EXECUTED (2026-12-13):** all Unified Experience
+work is now committed — `7cbe0e5` DS-01 → `56c6e23` nav contract →
+`beb1a96` launcher → `7f8a26e` Focus Pane+Notes → `2a78204` Lesson
+Planner → `ce33190` Teaching Library → `a3f82a0` Math Toolbox →
+`962ffc4` Connected dedup → `0abb163` UE docs → `7723833` dialogs fix
+→ `c03103c` U6B report → `aff8f6e` WP-U-3 Settings (isolation via
+crafted blobs; Tutorials/MarwanAI/Classroom/F-01/clamp excluded) →
+`64d9c91`+`594fc4c` shared i18n infrastructure (WP-I18N-FOUNDATION-01;
+repaired latent ImportErrors in committed settings.py and
+whiteboard_window.py). Clean-checkout suite green; ~680 parallel-WIP
+entries preserved. Reports: `docs/UNIFIED_EXPERIENCE_WP_U6{A..F}_*`,
+`docs/UNIFIED_EXPERIENCE_WP_U6C_SETTINGS_AUDIT.md`,
+`docs/I18N_FOUNDATION_01_REPORT.md`. Remaining UE scope: NONE —
+deferred items only (Classroom Timer design WP, Calendar phase C,
+Marwana Chat R4H).
 
 Owner-decision gates still open:
 
@@ -228,6 +244,8 @@ Owner-decision gates still open:
    deletion — active migration WIP).
 2. **Website:** commit/deploy WP-10 SEO batch (parallel WIP, 11 files).
 3. **Animations:** product acceptance.
-4. **Unified Experience:** WP-0 approved → review WP-U-1 proposal
+4. ~~Unified Experience: WP-0 approved → review WP-U-1 proposal
    (`activate_app` contract + module matrix) → then WP-U-1a contract
-   implementation and WP-DS-01 design tokens.
+   implementation and WP-DS-01 design tokens.~~ — **RESOLVED
+   2026-12-13:** full UE roadmap implemented AND committed (WP-U-0
+   through WP-U-6D + i18n foundation); see WP-U-6 series reports.
