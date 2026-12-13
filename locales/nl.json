@@ -2379,6 +2379,7 @@
  "teacher_workspace.subtitle": "Les geven, voorbereiden en presenteren vanuit één hub",
  "teacher_workspace.title": "Teacher Workspace",
  "teaching_library.add_files_title": "Lesmateriaal toevoegen",
+ "teaching_library.conflict_body": "Dit materiaal is elders gewijzigd. De bibliotheek is ververst — pas je wijziging opnieuw toe.",
  "teaching_library.delete_title": "Verwijderen",
  "teaching_library.empty_title": "Geen materiaal gevonden",
  "teaching_library.fav_only": "Alleen favorieten",

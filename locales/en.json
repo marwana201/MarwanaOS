@@ -2379,6 +2379,7 @@
  "teacher_workspace.subtitle": "Teach, prepare, and present from one hub",
  "teacher_workspace.title": "Teacher Workspace",
  "teaching_library.add_files_title": "Add teaching materials",
+ "teaching_library.conflict_body": "This material changed elsewhere. The library was refreshed — apply your change again.",
  "teaching_library.delete_title": "Delete",
  "teaching_library.empty_title": "No materials found",
  "teaching_library.fav_only": "Favorites only",
