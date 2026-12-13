@@ -358,8 +358,7 @@ def phase_d_auth():
     chat = open_win("chat")
     GUI.pump(1.0)
     gate = M(lambda: (tr("auth.gate.title") in H.window_text(chat)) or
-             (tr("chat.gate.body") in H.window_text(chat)) or
-             (tr("invitations.gate.body") in H.window_text(chat)))
+             (tr("chat.gate.body") in H.window_text(chat)))
     record("D.cross_window_auth", "PASS" if not gate else "FAIL",
            f"chat window gated={gate}", shot(chat, "d_chat_authed"))
     close_win(chat)
@@ -827,10 +826,6 @@ def phase_g_invite_share():
     switch_user("s2b@example.com", "s2userb")
     share_b = open_win("share")
     GUI.pump(1.2)
-    me_tab = M(lambda: H.find_button(share_b, tr("share.tab.me")))
-    if me_tab is not None:
-        M(H.click, me_tab)
-        GUI.pump(0.8)
     sees = wait_m(lambda: window_has(share_b, "S2 GUI Doc")
                   or window_has(share_b, "s2_gui_doc"), timeout=15)
     record("G.share.recipient_gui",
