@@ -14,10 +14,10 @@ def _lazy(module: str, attr: str, name: str) -> Callable:
     real ``open_*`` callable on first use; the import error surfaces at
     launch time (with the app name) instead of killing startup.
     """
-    def _call(app):
+    def _call(app, **nav_kwargs):
         try:
             module_obj = importlib.import_module(module)
-            return getattr(module_obj, attr)(app)
+            return getattr(module_obj, attr)(app, **nav_kwargs)
         except Exception as exc:
             from tkinter import messagebox
             try:
@@ -87,7 +87,12 @@ class AppRegistry:
         return tuple(item for item in self.apps if (include_hidden or not item.hidden)
                      and (not query or query in (item.name + " " + item.description).casefold()))
 
-    def launch(self, definition):
+    def launch(self, definition, **nav_kwargs):
+        """Launch ``definition``; ``nav_kwargs`` are forwarded to the
+        app's ``open_*`` callable (used by ``core.app_navigation`` for
+        deep-link targets). Apps whose entry point takes no kwargs are
+        only ever launched without them.
+        """
         from core.config import load_config, save_config
         from core import window_manager as _wm
         config = load_config()
@@ -103,10 +108,40 @@ class AppRegistry:
         # Hand the fullscreen preference to the next register_window call;
         # cleared in finally so non-window launches never leak the flag.
         _wm.request_fullscreen(definition.fullscreen_start)
+        # Snapshot open windows so a command that returns None (some
+        # open_* helpers return nothing) can still be tagged via the
+        # window it registered — otherwise activate_app reuse would
+        # never find it and every activation would open a duplicate.
         try:
-            return definition.command(self.app)
+            pre_existing = set(_wm.OPEN_WINDOWS)
+        except Exception:
+            pre_existing = set()
+        result = None
+        try:
+            result = definition.command(self.app, **nav_kwargs)
         finally:
             _wm.request_fullscreen(False)
+        # Tag the launched window so core.app_navigation can reuse it
+        # later (window_manager keys OPEN_WINDOWS by object, not app).
+        # When the command returned no window object, tag the window it
+        # newly registered instead — most open_* helpers return the
+        # toplevel, a few return None.
+        try:
+            target = result
+            if target is None:
+                try:
+                    new_wins = [w for w in _wm.OPEN_WINDOWS
+                                if w not in pre_existing]
+                    target = next(
+                        (w for w in reversed(new_wins)
+                         if _wm._window_alive(w)), None)
+                except Exception:
+                    target = None
+            if target is not None:
+                target._app_id = definition.name
+        except Exception:
+            pass
+        return result
 
     def by_names(self, names, include_hidden=False):
         index = {item.name: item for item in self.apps}

@@ -116,26 +116,11 @@ def activate_connected(app: Any, dest: Destination | None = None
                        ) -> Any | None:
     """Bring the Connected window forward, navigating to ``dest``.
 
-    Reuses the existing window when present (no duplicates); opens a new
-    one via the normal entry point otherwise. Returns the window or
-    None when the app cannot host it.
+    Thin compatibility wrapper over the generic
+    ``core.app_navigation.activate_app`` contract (WP-U-1a): window
+    reuse, ``_app_id`` tagging, auth pending-navigation and fallback
+    semantics are shared with every other app. ``dest`` is passed
+    through untouched so callers keep object identity.
     """
-    win = find_connected_window()
-    if win is not None:
-        try:
-            win.lift()
-            win.focus_force()
-        except Exception:
-            pass
-        ctrl = getattr(win, "_connected_controller", None)
-        if ctrl is not None and dest is not None:
-            try:
-                ctrl._navigate_to(dest)
-            except Exception:
-                pass
-        return win
-    try:
-        from ui.connected_window import open_connected_window
-        return open_connected_window(app, navigate_to=dest)
-    except Exception:
-        return None
+    from core.app_navigation import activate_app
+    return activate_app(app, "Connected", destination=dest)
