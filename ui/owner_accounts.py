@@ -19,7 +19,9 @@ from core.connected.admin_auth import admin_auth
 from core.connected.errors import ConnectedError
 from core.i18n import tr
 from core.logger import get_logger
+from ui import lifecycle
 from ui.design import DANGER, DANGER_SOFT, MUTED, PANEL_ACTIVE, SUCCESS, TEXT, WARNING
+from ui.dialogs import open_dialog
 
 logger = get_logger("OwnerAccounts")
 
@@ -217,7 +219,7 @@ def _render_admin_login(controller, frame) -> None:
                     elif outcome.code == "rate_limited":
                         msg = T("owner.acct.login.err.rate_limited")
                     status_lbl.configure(text=msg, text_color=BAD_COLOR)
-            controller.window.after(0, _done)
+            lifecycle.post(controller.window, _done)
         threading.Thread(target=_work, daemon=True).start()
 
     btn.configure(command=_do_login)
@@ -230,11 +232,10 @@ def _show_admin_setup_guide(controller) -> None:
     Mirrors backend/scripts/provision_admin.py — the ONLY supported
     way to create an administrator (no registration endpoint exists).
     """
-    guide = ctk.CTkToplevel(controller.window)
-    guide.title(T("owner.acct.guide.title"))
-    guide.geometry("560x480")
+    guide = open_dialog(controller.window, title=T("owner.acct.guide.title"),
+                        geometry="560x480", modal=False, escape_closes=True,
+                        resizable=True)
     guide.configure(fg_color=SIDEBAR_BG)
-    guide.transient(controller.window)
 
     body = ctk.CTkScrollableFrame(guide, fg_color="transparent")
     body.pack(fill="both", expand=True, padx=20, pady=18)
@@ -292,7 +293,7 @@ def _admin_logout(controller) -> None:
         def _done() -> None:
             controller._acct_state = None
             controller._render_current_tab()
-        controller.window.after(0, _done)
+        lifecycle.post(controller.window, _done)
     threading.Thread(target=_work, daemon=True).start()
 
 
@@ -466,7 +467,7 @@ def _bg(controller, work, done) -> None:
         except Exception as err:  # never let a worker kill the UI
             logger.error("Admin request failed: %s", err)
             result = admin_accounts.AdminResult(False, "error", str(err))
-        controller.window.after(0, lambda: done(result))
+        lifecycle.post(controller.window, lambda: done(result))
     threading.Thread(target=_runner, daemon=True).start()
 
 
@@ -883,12 +884,9 @@ def _action_done(controller, result) -> None:
 
 def _confirm_dialog_action(controller, title: str, message: str,
                            on_confirm) -> None:
-    dlg = ctk.CTkToplevel(controller.window)
-    dlg.title(title)
-    dlg.geometry("460x200")
+    dlg = open_dialog(controller.window, title=title, geometry="460x200",
+                      modal=True, escape_closes=True, resizable=True)
     dlg.configure(fg_color=SIDEBAR_BG)
-    dlg.transient(controller.window)
-    dlg.grab_set()
 
     ctk.CTkLabel(dlg, text=title, font=("Segoe UI", 13, "bold"),
                  text_color=TEXT_COLOR).pack(anchor="w", padx=18, pady=(16, 4))
@@ -916,12 +914,9 @@ def _confirm_dialog_action(controller, title: str, message: str,
 
 def _reason_dialog(controller, title: str, prompt: str, on_reason) -> None:
     """Dialog requiring a free-text reason (suspend / delete)."""
-    dlg = ctk.CTkToplevel(controller.window)
-    dlg.title(title)
-    dlg.geometry("480x230")
+    dlg = open_dialog(controller.window, title=title, geometry="480x230",
+                      modal=True, escape_closes=True, resizable=True)
     dlg.configure(fg_color=SIDEBAR_BG)
-    dlg.transient(controller.window)
-    dlg.grab_set()
 
     ctk.CTkLabel(dlg, text=title, font=("Segoe UI", 13, "bold"),
                  text_color=TEXT_COLOR).pack(anchor="w", padx=18, pady=(16, 4))
@@ -966,12 +961,11 @@ def _reason_dialog(controller, title: str, prompt: str, on_reason) -> None:
 def _edit_profile_dialog(controller, user_id: str, detail: dict) -> None:
     """Administrative profile correction — username / display name / age.
     Server validates everything; the change is audit-logged."""
-    dlg = ctk.CTkToplevel(controller.window)
-    dlg.title(T("owner.acct.edit_profile.title"))
-    dlg.geometry("440x330")
+    dlg = open_dialog(controller.window,
+                      title=T("owner.acct.edit_profile.title"),
+                      geometry="440x330", modal=True, escape_closes=True,
+                      resizable=True)
     dlg.configure(fg_color=SIDEBAR_BG)
-    dlg.transient(controller.window)
-    dlg.grab_set()
 
     ctk.CTkLabel(dlg, text=T("owner.acct.edit_profile.title"),
                  font=("Segoe UI", 13, "bold"),
@@ -1067,12 +1061,10 @@ def _delete_dialog(controller, user_id: str) -> None:
 
 
 def _delete_confirm(controller, user_id: str, reason: str) -> None:
-    dlg = ctk.CTkToplevel(controller.window)
-    dlg.title(T("owner.acct.act.delete"))
-    dlg.geometry("480x260")
+    dlg = open_dialog(controller.window, title=T("owner.acct.act.delete"),
+                      geometry="480x260", modal=True, escape_closes=True,
+                      resizable=True)
     dlg.configure(fg_color=SIDEBAR_BG)
-    dlg.transient(controller.window)
-    dlg.grab_set()
 
     ctk.CTkLabel(dlg, text=T("owner.acct.delete.title"),
                  font=("Segoe UI", 13, "bold"),

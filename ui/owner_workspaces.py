@@ -16,6 +16,7 @@ from tkinter import messagebox, simpledialog
 from core.connected import admin_auth
 from core.connected.admin_workspaces import admin_workspaces
 from core.i18n import tr
+from ui import lifecycle
 from ui.design import DANGER, MUTED, PANEL_ACTIVE, TEXT, WARNING
 
 BG = "#0B131E"
@@ -161,7 +162,7 @@ def _load(controller) -> None:
         lst = admin_workspaces.list(q=state["q"] or None,
                                     status=state["status"] or None,
                                     page=state["page"])
-        controller.window.after(0, _done, ov, lst)
+        lifecycle.post(controller.window, _done, ov, lst)
 
     def _done(ov, lst):
         state["loading"] = False
@@ -251,7 +252,7 @@ def _suspend(controller, workspace_id: str) -> None:
 
     def work():
         res = admin_workspaces.suspend(workspace_id, reason)
-        controller.window.after(0, _done, res)
+        lifecycle.post(controller.window, _done, res)
 
     def _done(res):
         if res.ok:
@@ -266,7 +267,7 @@ def _suspend(controller, workspace_id: str) -> None:
 def _restore(controller, workspace_id: str) -> None:
     def work():
         res = admin_workspaces.restore(workspace_id)
-        controller.window.after(0, _done, res)
+        lifecycle.post(controller.window, _done, res)
 
     def _done(res):
         if res.ok:

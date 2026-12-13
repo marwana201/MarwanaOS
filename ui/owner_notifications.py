@@ -22,6 +22,7 @@ from core.connected import admin_auth
 from core.connected.admin_notifications import admin_notifications
 from core.i18n import tr
 from core.logger import get_logger
+from ui import lifecycle
 from ui.design import DANGER, MUTED, PANEL_ACTIVE, SUCCESS, TEXT, WARNING
 
 logger = get_logger("OwnerNotifications")
@@ -262,7 +263,7 @@ def _worker(controller, fn, on_done) -> None:
     def _run() -> None:
         res = fn()
         try:
-            controller.window.after(0, lambda: on_done(res))
+            lifecycle.post(controller.window, lambda: on_done(res))
         except Exception:
             pass
     threading.Thread(target=_run, daemon=True).start()

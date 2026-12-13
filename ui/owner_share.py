@@ -15,6 +15,7 @@ import customtkinter as ctk
 from core.connected import admin_auth
 from core.connected.admin_share import admin_share
 from core.i18n import tr
+from ui import lifecycle
 from ui.design import MUTED, PANEL_ACTIVE, SUCCESS, TEXT, WARNING
 
 BG = "#0B131E"
@@ -145,6 +146,6 @@ def _load(controller) -> None:
 
     def work():
         res = admin_share.overview()
-        controller.window.after(0, done, res)
+        lifecycle.post(controller.window, done, res)
 
     threading.Thread(target=work, daemon=True).start()

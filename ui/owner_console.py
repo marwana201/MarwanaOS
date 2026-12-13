@@ -43,8 +43,10 @@ from core.notification_service import notification_service
 from core.owner_auth import AUDIT_LOG_FILE, OwnerSession, owner_auth_service
 from core.version import get_version
 from core.window_manager import clear_window_content, register_window
+from ui import lifecycle
 from ui import owner_accounts
 from ui.design import DANGER, DANGER_SOFT, MUTED, PANEL_ACTIVE, SUCCESS, TEXT, WARNING
+from ui.dialogs import open_dialog
 
 logger = get_logger("OwnerConsole")
 
@@ -343,6 +345,7 @@ class OwnerConsoleController:
             ("invitations", T("owner.tab.invitations")),
             ("chat", T("owner.tab.chat")),
             ("workspaces", T("owner.tab.workspaces")),
+            ("releases", T("owner.tab.releases")),
             ("audit", T("owner.tab.audit")),
         ]
 
@@ -404,8 +407,22 @@ class OwnerConsoleController:
         elif self.current_tab == "workspaces":
             from ui import owner_workspaces
             owner_workspaces.render(self)
+        elif self.current_tab == "releases":
+            self._render_release_manager()
         elif self.current_tab == "audit":
             self._render_audit_viewer()
+
+    def _render_release_manager(self) -> None:
+        """Owner-only Release Management section (embedded panel).
+
+        The panel re-verifies the live owner session through the service on
+        every call; if the session was revoked or expired after login the
+        service refuses and the panel shows the denial — no fallback.
+        """
+        token = self.current_session.token if self.current_session else None
+        from ui.release_manager_window import embed_release_manager_panel
+        embed_release_manager_panel(
+            self.content_area, owner_token=token)
 
     def _cancel_dashboard_refresh(self) -> None:
         if self._dashboard_job:
@@ -469,13 +486,10 @@ class OwnerConsoleController:
         self, title: str, message: str, confirm_text: str,
         on_confirm: Any, danger: bool = False,
     ) -> None:
-        """Small modal confirmation dialog."""
-        dlg = ctk.CTkToplevel(self.window)
-        dlg.title(title)
-        dlg.geometry("440x190")
+        """Small modal confirmation dialog (5.1 dialog contract)."""
+        dlg = open_dialog(self.window, title=title, geometry="440x190",
+                          modal=True, escape_closes=True)
         dlg.configure(fg_color=SIDEBAR_BG)
-        dlg.transient(self.window)
-        dlg.grab_set()
 
         ctk.CTkLabel(
             dlg, text=title, font=("Segoe UI", 13, "bold"),
@@ -904,10 +918,13 @@ class OwnerConsoleController:
             try:
                 from core.broadcast_sync import push_local_broadcasts
                 ok, note = push_local_broadcasts()
-                if self.window.winfo_exists():
-                    self.window.after(0, lambda: status_msg.configure(
-                        text=status_msg.cget("text") + f" | Remote: {note}",
-                        text_color=OK_COLOR if ok else WARN_COLOR))
+                lifecycle.post(
+                    self.window,
+                    lambda: status_msg.configure(
+                        text=status_msg.cget("text")
+                             + f" | Remote: {note}",
+                        text_color=OK_COLOR if ok else WARN_COLOR)
+                    if lifecycle.alive(status_msg) else None)
             except Exception:
                 pass
 
@@ -919,12 +936,10 @@ class OwnerConsoleController:
         on_publish: Any, on_save_draft: Any,
     ) -> None:
         """Modal preview requiring explicit confirmation before publish."""
-        dlg = ctk.CTkToplevel(self.window)
-        dlg.title(T("owner.bc.preview_title"))
-        dlg.geometry("560x420")
+        dlg = open_dialog(self.window, title=T("owner.bc.preview_title"),
+                          geometry="560x420", modal=True, escape_closes=True,
+                          resizable=True)
         dlg.configure(fg_color=SIDEBAR_BG)
-        dlg.transient(self.window)
-        dlg.grab_set()
 
         ctk.CTkLabel(dlg, text=T("owner.bc.preview_title"),
                      font=("Segoe UI", 14, "bold"),
@@ -1161,6 +1176,8 @@ class OwnerConsoleController:
 
             def _cb(st: Any) -> None:
                 def _gui_update() -> None:
+                    if not lifecycle.alive(update_info_lbl):
+                        return
                     if st.is_available:
                         update_info_lbl.configure(
                             text=T("owner.upd.found", version=st.latest_version or "?"),
@@ -1174,8 +1191,7 @@ class OwnerConsoleController:
                             text=T("owner.upd.uptodate", version=st.current_version),
                             text_color=MUTED_COLOR)
                 try:
-                    if self.window.winfo_exists():
-                        self.window.after(0, _gui_update)
+                    lifecycle.post(self.window, _gui_update)
                 except Exception:
                     pass
 
@@ -1458,7 +1474,7 @@ class OwnerConsoleController:
             if ok:
                 pw_status.configure(text=T("owner.sec.pw_changed"), text_color=OK_COLOR)
                 self.current_session = None
-                self.window.after(1200, self.build_view)
+                lifecycle.later(self.window, 1200, self.build_view)
             else:
                 pw_status.configure(text=msg, text_color=BAD_COLOR)
 

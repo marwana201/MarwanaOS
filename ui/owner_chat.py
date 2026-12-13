@@ -16,6 +16,7 @@ from tkinter import messagebox
 from core.connected import admin_auth
 from core.connected.admin_chat import admin_chat
 from core.i18n import tr
+from ui import lifecycle
 from ui.design import DANGER, MUTED, PANEL_ACTIVE, SUCCESS, TEXT, WARNING
 
 BG = "#0B131E"
@@ -138,7 +139,7 @@ def _load(controller) -> None:
     def work():
         ov = admin_chat.overview()
         reps = admin_chat.reports(status=state["status_filter"] or None)
-        controller.window.after(0, _done, ov, reps)
+        lifecycle.post(controller.window, _done, ov, reps)
 
     def _done(ov, reps):
         state["loading"] = False
@@ -212,7 +213,7 @@ def _fill_reports(controller, scroll) -> None:
 def _resolve(controller, report_id: str, status: str) -> None:
     def work():
         res = admin_chat.resolve(report_id, status)
-        controller.window.after(0, _done, res)
+        lifecycle.post(controller.window, _done, res)
 
     def _done(res):
         if res.ok:

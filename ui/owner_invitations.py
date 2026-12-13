@@ -17,6 +17,7 @@ from tkinter import messagebox
 from core.connected import admin_auth
 from core.connected.admin_invitations import admin_invitations
 from core.i18n import tr
+from ui import lifecycle
 from ui.design import DANGER, MUTED, PANEL_ACTIVE, SUCCESS, TEXT, WARNING
 
 BG = "#0B131E"
@@ -188,7 +189,7 @@ def _load_overview(controller) -> None:
 
     def work():
         res = admin_invitations.overview()
-        controller.window.after(0, _done, res)
+        lifecycle.post(controller.window, _done, res)
 
     def _done(res):
         state["loading"] = False
@@ -213,7 +214,7 @@ def _load_list(controller) -> None:
             invitation_type=state["type_filter"] or None,
             status=state["status_filter"] or None,
             q=state["query"] or None, page=1, page_size=100)
-        controller.window.after(0, _done, res)
+        lifecycle.post(controller.window, _done, res)
 
     def _done(res):
         if res.ok:
@@ -295,7 +296,7 @@ def _revoke(controller, inv: dict[str, Any]) -> None:
 
     def work():
         res = admin_invitations.revoke(inv["id"])
-        controller.window.after(0, _done, res)
+        lifecycle.post(controller.window, _done, res)
 
     def _done(res):
         if res.ok:
@@ -314,7 +315,7 @@ def _detail(controller, inv: dict[str, Any]) -> None:
 
     def work():
         res = admin_invitations.detail(inv["id"])
-        controller.window.after(0, _done, res)
+        lifecycle.post(controller.window, _done, res)
 
     def _done(res):
         if not res.ok:
