@@ -2,7 +2,7 @@
 <html lang="nl">
 <head>
 <meta charset="utf-8">
-<title>Math Studio — Formule</title>
+<title>Math Studio</title>
 <link rel="stylesheet" href="styles.css">
 <style>
   html, body { height: 100%; margin: 0; }
@@ -13,8 +13,11 @@
 </style>
 </head>
 <body>
-<div id="status">Formule-editor laden…</div>
+<div id="status"></div>
 <script type="module">
+const t = window.t || ((k) => k);
+document.title = t('whiteboard.formula.title');
+document.getElementById('status').textContent = t('whiteboard.formula.loading');
 // Standalone MathLive-formulepagina voor Math Studio (Fase 2.2).
 // Hergebruikt de bestaande openFormulaEditor() uit de whiteboard-app.
 // Resultaat gaat request-specifiek terug via POST /__wb_formula_result
@@ -42,16 +45,16 @@ try {
   const res = await openFormulaEditor({ latex: latex || null });
   if (res) {
     await post({ ok: true, latex: res.latex, mathjson: res.mathjson || null });
-    status.textContent = 'Verzonden: ' + res.latex;
+    status.textContent = t('whiteboard.formula.sent', { latex: res.latex });
     document.title = 'FORMULA-OK';
   } else {
     await post({ ok: false, cancelled: true });
-    status.textContent = 'Geannuleerd.';
+    status.textContent = t('whiteboard.formula.cancelled');
     document.title = 'FORMULA-CANCEL';
   }
 } catch (err) {
   await post({ ok: false, error: String(err && err.message || err) });
-  status.textContent = 'Fout: ' + (err && err.message ? err.message : err);
+  status.textContent = t('whiteboard.formula.error', { message: (err && err.message ? err.message : err) });
   document.title = 'FORMULA-ERROR';
 }
 </script>

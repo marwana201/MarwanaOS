@@ -9,6 +9,7 @@
 import { Editor, pageBounds, themeOf } from '../../quickdraw/packages/core/src/index.js'
 import { installBackground } from './backgrounds.js'
 import { mathConfig, patternConflicts, mathObjects, mathPageBounds, mathViewportBounds } from './math/index.js'
+import { conceptMaps, conceptPageBounds } from './conceptmap/model.js'
 import { pdfLayerFor } from './pdf/images.js'
 
 // extra = optionele extra bounds {x,y,x2,y2} in paginacoördinaten
@@ -104,6 +105,7 @@ export class ThumbnailRenderer {
       spacing: page.background?.spacing,
       theme: this.editor.theme,
       math: { cfg: mc, objects: mathObjects(page) },
+      conceptmaps: conceptMaps(page),
       pdf: pdfLayerFor(page) || undefined,
     }
     this.editor.store.loadSnapshot(page.store.getSnapshot(), 'remote')
@@ -115,12 +117,14 @@ export class ThumbnailRenderer {
     const z = cam.z || 1
     const mView = mathViewportBounds(-cam.x, -cam.y, w / z - cam.x, h / z - cam.y, mc)
     const mathB = mathPageBounds(mathObjects(page), mc, mView)
+    const cmB = conceptPageBounds(conceptMaps(page))
+    const fitExtra = unionBounds(mathB, cmB)
     // PDF-pagina's hebben een lege store; de.fit moet dan over de
     // PDF-rect [0,0,w,h] (in pt = pagina-eenheden), niet over de ink.
     const pdf = page.extensions?.pdf
     const fitCam = pdf?.w > 0 && pdf?.h > 0
-      ? fitCameraBounds(unionBounds({ x: 0, y: 0, x2: pdf.w, y2: pdf.h }, mathB), w, h)
-      : fitCamera(page.store, w, h, 0.86, mathB)
+      ? fitCameraBounds(unionBounds({ x: 0, y: 0, x2: pdf.w, y2: pdf.h }, fitExtra), w, h)
+      : fitCamera(page.store, w, h, 0.86, fitExtra)
     this.editor.renderScene(ctx, fitCam, w, h, { dpr, background: true })
   }
 

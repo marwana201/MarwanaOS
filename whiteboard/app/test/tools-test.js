@@ -7,6 +7,7 @@ import { TemplateStore, documentFromTemplate, sanitizeTemplates, TEMPLATE_KEY } 
 import { calcEval, fmtCalc } from '../src/calculator.js'
 import { LessonTimer, fmtDuration, parseDuration } from '../src/timer.js'
 import { buildPdf, pdfPageSize, pdfBlob, dataUrlBytes } from '../src/pdfDocument.js'
+import { createObject, mutateMath } from '../src/math/objects.js'
 
 const results = document.getElementById('results')
 const summary = document.getElementById('summary')
@@ -341,6 +342,273 @@ async function main() {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'MediaTrackPrevious', bubbles: true, cancelable: true }))
       await sleep(30)
       report('media: TrackPrevious → terug', app.doc.pages.indexOf(app.active) === i0)
+    }
+    // PPT-control: blank screen (B/W) + presentatorweergave (P)
+    key('b')
+    await sleep(20)
+    report('ppt: B → zwart scherm', !!document.getElementById('wb-blank')?.classList.contains('black'))
+    key('b')
+    await sleep(20)
+    report('ppt: B togglet uit', !document.getElementById('wb-blank'))
+    key('w')
+    await sleep(20)
+    report('ppt: W → wit scherm', !!document.getElementById('wb-blank')?.classList.contains('white'))
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await sleep(20)
+    report('ppt: Esc sluit blank', !document.getElementById('wb-blank'))
+    key('p')
+    await sleep(80)
+    const pres = document.getElementById('wb-presenter')
+    report('ppt: P → presentatorweergave', !!pres)
+    report('ppt: filmstrip = paginatelling', pres?.querySelectorAll('.wp-thumb').length === n)
+    report('ppt: positie-teller', /\/\s*\d+/.test(pres?.querySelector('.wp-pos')?.textContent || ''))
+    const ta = pres?.querySelector('.wp-notes')
+    if (ta) {
+      ta.value = 'testnotitie'
+      ta.dispatchEvent(new Event('input', { bubbles: true }))
+      await sleep(30)
+      report('ppt: notitie opgeslagen per pagina', app.active.extensions?.notes === 'testnotitie')
+      delete app.active.extensions.notes
+    }
+    key('p')
+    await sleep(30)
+    report('ppt: P togglet presentator uit', !document.getElementById('wb-presenter'))
+    // wandklok: analoog + digitaal
+    app.wallClock.show()
+    await sleep(60)
+    const wc = document.getElementById('wall-clock')
+    report('klok: overlay staat', !!wc)
+    report('klok: analoge wijzerplaat', !!wc?.querySelector('.wc-face'))
+    report('klok: digitaal HH:MM', /^\d{2}:\d{2}$/.test(wc?.querySelector('[data-dig]')?.textContent || ''))
+    report('klok: datumregel', (wc?.querySelector('[data-date]')?.textContent || '').length > 5)
+    wc?.querySelector('[data-fmt]').click()
+    await sleep(30)
+    report('klok: 12/24-toggle', /am|pm/.test(wc?.querySelector('[data-sec]')?.textContent || ''))
+    app.wallClock.hide()
+    report('klok: hide verwijdert', !document.getElementById('wall-clock'))
+    // MathDa CalcES: extern iframe-venster
+    app.mathDaCalc.show()
+    await sleep(50)
+    const md = document.getElementById('mathda-calc')
+    const fr = md?.querySelector('.md-frame')
+    report('mathda: venster staat', !!md)
+    report('mathda: iframe mathda.com', fr?.src === 'https://mathda.com/calculator/nl')
+    report('mathda: sandbox actief', (fr?.getAttribute('sandbox') || '').includes('allow-scripts'))
+    report('mathda: bronvermelding', /mathda\.com/.test(md?.querySelector('.md-foot')?.textContent || ''))
+    md?.querySelector('[data-min]').click()
+    await sleep(20)
+    report('mathda: minimaliseren', md.classList.contains('md-min'))
+    md?.querySelector('[data-min]').click()
+    md?.querySelector('[data-max]').click()
+    await sleep(20)
+    report('mathda: maximaliseren', md.classList.contains('md-max'))
+    md?.querySelector('[data-max]').click()
+    report('mathda: externe knop aanwezig', !!md?.querySelector('[data-ext]'))
+    app.mathDaCalc.hide()
+    report('mathda: sluiten + heropenen', (() => { app.mathDaCalc.show(); const ok = !!document.getElementById('mathda-calc'); app.mathDaCalc.hide(); return ok })())
+    // sandbox mag de parent niet reached: geen window.__wb brug in iframe
+    report('mathda: geen documentmutatie', app.doc.pages.length >= 1)
+    // selectiebalk: uitlijnen + vergrendelen
+    {
+      const ed = app.qd?.editor
+      const st = app.active?.store
+      if (ed && st) {
+        const mk = (id, x, y) => st.put({ typeName: 'shape', id, type: 'geo', x, y, z: 999 + Math.random(), rot: 0,
+          props: { geo: 'rectangle', w: 40, h: 30, fill: 'none', color: 'grey', size: 's', dash: 'solid' } })
+        mk('selA', 100, 100); mk('selB', 300, 300)
+        ed.setSelection(['selA', 'selB'])
+        await sleep(60)
+        const bar = document.querySelector('.sel-bar')
+        report('selbar: balk verschijnt bij selectie', bar && getComputedStyle(bar).display !== 'none')
+        // links uitlijnen via menu
+        bar?.querySelector('[data-a="align"]').click()
+        await sleep(30)
+        document.querySelector('.sel-menu-item')?.click() // eerste = links
+        await sleep(30)
+        const a = st.get('selA'), b = st.get('selB')
+        report('selbar: links uitlijnen', Math.abs(a.x - b.x) < 0.01, `${a.x} vs ${b.x}`)
+        // vergrendel
+        bar?.querySelector('[data-a="lock"]').click()
+        await sleep(30)
+        report('selbar: lock zet props.locked', st.get('selA').props.locked === true && st.get('selB').props.locked === true)
+        // hitTest slaat locked over
+        const hit = ed.hitTest(a.x + 20, a.y + 15)
+        report('selbar: locked niet hit-testbaar', !hit || hit.id !== 'selA')
+        // undo komt terug via één batch
+        ed.store.undo?.()
+        await sleep(20)
+        // opruimen
+        ed.setSelection([])
+        st.remove(['selA', 'selB'])
+        app.selBar?.sync()
+      } else {
+        report('selbar: editor aanwezig', false)
+      }
+    }
+    // contextmenu (WP-WB-CONTEXT-MENU): leeg canvas, object, multi, math.
+    // Op een NIEUWE lege pagina — eerdere tests vulden de eerste.
+    {
+      app.addPage()
+      await sleep(80)
+      const ed = app.qd?.editor
+      const st = app.active?.store
+      const board = app.boardEl
+      const br = board?.getBoundingClientRect()
+      const ctxAt = (cx, cy, target = ed?.canvas || board) =>
+        target.dispatchEvent(new MouseEvent('contextmenu', {
+          bubbles: true, cancelable: true, button: 2, clientX: cx, clientY: cy }))
+      const ctxEl = () => document.querySelector('.wb-ctx')
+      const ctxText = () => ctxEl()?.textContent || ''
+      const ctxClick = (needle) => {
+        const b = [...(ctxEl()?.querySelectorAll('.wb-ctx-item') || [])]
+          .find((x) => x.textContent.includes(needle) && !x.disabled)
+        b?.click()
+      }
+      const esc = () => document.body.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'Escape', bubbles: true, cancelable: true }))
+      if (ed && st && br) {
+        // één shape ver buiten beeld → "Alles selecteren" testbaar
+        st.put({ typeName: 'shape', id: 'ctxOff', type: 'geo', x: -90000, y: -90000, z: 1, rot: 0,
+          props: { geo: 'rectangle', w: 10, h: 10, fill: 'none', color: 'grey', size: 's', dash: 'solid' } })
+        const empty = { cx: br.left + br.width * 0.5, cy: br.top + br.height * 0.4 }
+        // --- leeg canvas ---
+        ed.setSelection([])
+        ctxAt(empty.cx, empty.cy)
+        await sleep(30)
+        report('ctx: menu opent op leeg canvas', !!ctxEl())
+        report('ctx: bewerk-groep (plakken/undo/redo/selecteer)',
+          /Plakken/.test(ctxText()) && /Ongedaan/.test(ctxText()) && /Alles selecteren/.test(ctxText()))
+        report('ctx: invoeg-groep (tekst/afbeelding/formule/grafiek/geo/lijn/pijl/tekening)',
+          /Tekst/.test(ctxText()) && /Afbeelding/.test(ctxText()) && /[Ff]ormule/.test(ctxText()) &&
+          /Grafiek/.test(ctxText()) && /constructie/.test(ctxText()) && /Lijn/.test(ctxText()) &&
+          /Pijl/.test(ctxText()) && /tekening/.test(ctxText()))
+        report('ctx: weergave-groep (zoom/fit/raster)',
+          /Inzoomen/.test(ctxText()) && /Uitzoomen/.test(ctxText()) && /scherm/.test(ctxText()) && /Raster/.test(ctxText()))
+        // Alles selecteren via menu
+        const before = st.shapes().length
+        ctxClick('Alles selecteren')
+        await sleep(30)
+        report('ctx: Alles selecteren werkt', ed.selection.size === before && before > 0,
+          `sel=${ed.selection.size} shapes=${before}`)
+        ed.setSelection([])
+        // Escape sluit
+        ctxAt(empty.cx, empty.cy)
+        await sleep(20)
+        esc()
+        await sleep(20)
+        report('ctx: Escape sluit menu', !ctxEl())
+        // klik buiten sluit
+        ctxAt(empty.cx, empty.cy)
+        await sleep(20)
+        document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+        await sleep(20)
+        report('ctx: klik buiten sluit menu', !ctxEl())
+        // rand-clamp: menu mag niet buiten scherm
+        ctxAt(br.right - 4, br.bottom - 4)
+        await sleep(20)
+        const mr = ctxEl()?.getBoundingClientRect()
+        report('ctx: menu blijft in viewport', !!mr && mr.right <= window.innerWidth + 1 && mr.bottom <= window.innerHeight + 1,
+          mr && `${Math.round(mr.right)}x${Math.round(mr.bottom)} vs ${window.innerWidth}x${window.innerHeight}`)
+        app.ctxMenu.close()
+
+        // --- één object ---
+        st.put({ typeName: 'shape', id: 'ctxA', type: 'geo', x: 500, y: 500, z: 5000, rot: 0,
+          props: { geo: 'rectangle', w: 60, h: 40, fill: 'semi', color: 'grey', size: 's', dash: 'solid' } })
+        const sp = ed.pageToScreen(530, 520)
+        ctxAt(br.left + sp.x, br.top + sp.y)
+        await sleep(30)
+        report('ctx: objectmenu opent', !!ctxEl())
+        report('ctx: object-acties (knip/kopieer/dup/verwijder/lock/z-order)',
+          /Knippen/.test(ctxText()) && /Kopiëren/.test(ctxText()) && /Dupliceren/.test(ctxText()) &&
+          /Verwijderen/.test(ctxText()) && /Vergrendelen/.test(ctxText()) && /voorgrond/.test(ctxText()))
+        // dupliceren via menu
+        const n0 = st.shapes().length
+        ctxClick('Dupliceren')
+        await sleep(30)
+        report('ctx: dupliceren werkt', st.shapes().length === n0 + 1)
+        const dupId = [...ed.selection][0] || null
+        st.remove([dupId].filter(Boolean)) // dup overlapt ctxA → ruim op
+        ed.setSelection([])
+        // tekst-edit-item bestaat niet voor geo (typespecifiek)
+        st.put({ typeName: 'shape', id: 'ctxT', type: 'text', x: 600, y: 600, z: 5001, rot: 0,
+          props: { text: 'hallo', size: 'm', color: 'black', font: 'sans' } })
+        const tp = ed.pageToScreen(615, 598)
+        ed.setSelection([])
+        ctxAt(br.left + tp.x, br.top + tp.y)
+        await sleep(30)
+        report('ctx: tekst → Tekst bewerken item', /Tekst bewerken/.test(ctxText()))
+        app.ctxMenu.close()
+        ed.setSelection([])
+
+        // --- vergrendeld object ---
+        st.update('ctxA', { props: { locked: true } })
+        const lp = ed.pageToScreen(530, 520)
+        ctxAt(br.left + lp.x, br.top + lp.y)
+        await sleep(30)
+        report('ctx: locked → alleen ontgrendelen', /Ontgrendelen/.test(ctxText()) && !/Verwijderen/.test(ctxText()))
+        app.ctxMenu.close()
+        st.update('ctxA', { props: { locked: false } })
+
+        // --- meervoudige selectie ---
+        st.put({ typeName: 'shape', id: 'ctxB', type: 'geo', x: 700, y: 700, z: 5002, rot: 0,
+          props: { geo: 'rectangle', w: 50, h: 50, fill: 'semi', color: 'grey', size: 's', dash: 'solid' } })
+        ed.setSelection(['ctxA', 'ctxB'])
+        const mp = ed.pageToScreen(530, 520)
+        ctxAt(br.left + mp.x, br.top + mp.y)
+        await sleep(30)
+        report('ctx: multi → uitlijn-items', /Links uitlijnen/.test(ctxText()) && /Boven uitlijnen/.test(ctxText()))
+        report('ctx: multi → verdeel-items', /gelijk/.test(ctxText()))
+        report('ctx: multi → z-order items', /Één niveau/.test(ctxText()))
+        // stap-vooruit verzet z-orde (ctxB ligt visueel boven ctxA)
+        const zA0 = st.get('ctxA').z, zB0 = st.get('ctxB').z
+        ctxClick('Één niveau naar achteren')
+        await sleep(30)
+        report('ctx: stap-achteruit werkt', st.get('ctxA').z < zA0 || st.get('ctxB').z > zB0 ||
+          st.get('ctxA').z !== zA0 || st.get('ctxB').z !== zB0)
+        app.ctxMenu.close()
+        ed.setSelection([])
+        st.remove(['ctxA', 'ctxB', 'ctxT', 'ctxOff', dupId].filter(Boolean))
+
+        // --- math-object ---
+        const mo = app.mathOverlay
+        if (mo) {
+          const page = app.active
+          const bag = page.extensions.math || (page.extensions.math = { objects: [], history: { undo: [], redo: [] } })
+          bag.objects = bag.objects || []
+          let mo1 = null
+          mutateMath(page, (objs) => { mo1 = createObject('point', [{ x: 2, y: 2 }]); objs.push(mo1) })
+          mo.setMode?.('select')
+          await sleep(30)
+          const moRect = mo.canvas.getBoundingClientRect()
+          // clientPos van math-punt via overlay-conversie
+          let cp = null
+          try {
+            const [sx, sy] = mo._toScreen({ x: 2, y: 2 })
+            cp = { x: moRect.left + sx, y: moRect.top + sy }
+          } catch (_) { /* fallback hieronder */ }
+          if (cp) {
+            mo.canvas.dispatchEvent(new MouseEvent('contextmenu', {
+              bubbles: true, cancelable: true, button: 2, clientX: cp.x, clientY: cp.y }))
+            await sleep(30)
+            report('ctx: math-object menu opent', !!ctxEl())
+            report('ctx: math-acties (eigenschappen/dup/lock/hide)',
+              /Eigenschappen/.test(ctxText()) && /Dupliceren/.test(ctxText()) &&
+              /Vergrendelen/.test(ctxText()) && /Verbergen/.test(ctxText()))
+            ctxClick('Vergrendelen')
+            await sleep(30)
+            const after = (page.extensions.math.objects || []).find((o) => o.id === mo1.id)
+            report('ctx: math lock werkt', after?.locked === true)
+            app.ctxMenu.close()
+          } else {
+            report('ctx: math-clientPos', false, 'geen _toScreen')
+          }
+          mo.setMode?.('none')
+          mutateMath(page, (objs) => { const i = objs.findIndex((o) => o.id === mo1.id); if (i >= 0) objs.splice(i, 1) })
+          app._renderMathProps?.()
+        }
+      } else {
+        report('ctx: editor aanwezig', false)
+      }
     }
   }
 

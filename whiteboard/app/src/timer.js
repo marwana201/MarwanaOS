@@ -29,6 +29,8 @@ export function parseDuration(text) {
   return ms > 0 ? ms : null
 }
 
+import { t } from './i18n.js'
+
 export class LessonTimer {
   constructor({ root = document.body, boardEl = null } = {}) {
     this.root = root
@@ -67,16 +69,16 @@ export class LessonTimer {
     this.el.className = 'lesson-timer'
     this.el.innerHTML = `
       <div class="lt-head" data-drag>
-        <span class="lt-title">Lesklok</span>
-        <button class="lt-x" title="Verbergen">✕</button>
+        <span class="lt-title">${t('whiteboard.timer.title')}</span>
+        <button class="lt-x" title="${t('whiteboard.timer.hide')}">✕</button>
       </div>
       <div class="lt-display" data-disp>00:00</div>
       <div class="lt-sub" data-sub></div>
       <div class="lt-controls">
-        <button class="lt-btn lt-mode" data-mode title="Wissel stopwatch/countdown">⇅</button>
-        <button class="lt-btn lt-time" data-time title="Countdown-tijd instellen">🕒</button>
-        <button class="lt-btn lt-reset" data-reset title="Reset">↺</button>
-        <button class="lt-btn lt-board" data-board title=" Toon/verberg countdown op het bord">▣</button>
+        <button class="lt-btn lt-mode" data-mode title="${t('whiteboard.timer.mode_title')}">⇅</button>
+        <button class="lt-btn lt-time" data-time title="${t('whiteboard.timer.set_time_title')}">🕒</button>
+        <button class="lt-btn lt-reset" data-reset title="${t('whiteboard.timer.reset_title')}">↺</button>
+        <button class="lt-btn lt-board" data-board title="${t('whiteboard.timer.board_title')}">▣</button>
         <button class="lt-btn lt-start primary" data-start>Start</button>
       </div>`
     this.root.appendChild(this.el)
@@ -257,14 +259,14 @@ export class LessonTimer {
     const timeBtn = this.el.querySelector('[data-time]')
     if (this.mode === 'up') {
       disp.textContent = fmtDuration(this.elapsed)
-      sub.textContent = 'Stopwatch'
+      sub.textContent = t('whiteboard.timer.stopwatch')
       timeBtn.disabled = true
     } else {
       disp.textContent = fmtDuration(this.remaining)
-      sub.textContent = this._ended ? 'Tijd om!' : `Countdown · ${fmtDuration(this._duration)}`
+      sub.textContent = this._ended ? t('whiteboard.timer.times_up') : t('whiteboard.timer.countdown_label', { duration: fmtDuration(this._duration) })
       timeBtn.disabled = false
     }
-    startBtn.textContent = this.running ? 'Pauze' : (this._ended || this.elapsed > 0 ? 'Hervat' : 'Start')
+    startBtn.textContent = this.running ? t('whiteboard.timer.pause') : (this._ended || this.elapsed > 0 ? t('whiteboard.timer.resume') : t('whiteboard.timer.start'))
     startBtn.classList.toggle('lt-paused', !this.running && (this.elapsed > 0 || this._ended))
     this.el.querySelector('[data-mode]').textContent = this.mode === 'up' ? '⇅' : '⇅'
     this.el.querySelector('[data-board]').classList.toggle('lt-on', this.boardOn)
@@ -275,7 +277,7 @@ export class LessonTimer {
     const c = this.boardChip
     if (!c) return
     const ms = this.mode === 'up' ? this.elapsed : this.remaining
-    c.textContent = (this.mode === 'up' ? '' : 'nog ') + fmtDuration(ms)
+    c.textContent = this.mode === 'up' ? fmtDuration(ms) : t('whiteboard.timer.remaining', { duration: fmtDuration(ms) })
     const warn = this.mode === 'down' && !this._ended && this.remaining <= 5 * 60 * 1000
     c.classList.toggle('lt-warn', warn)
     c.classList.toggle('lt-end', this._ended)

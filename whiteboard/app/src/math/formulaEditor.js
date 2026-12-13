@@ -1,3 +1,5 @@
+import { t } from '../i18n.js'
+
 // WYSIWYG-formule-editor (MathLive 0.111.4, MIT — vendored offline).
 //
 // Één dialog die voor BOTH creatie en bewerking dient:
@@ -32,7 +34,7 @@ export async function openFormulaEditor({ latex = null, mathjson = null } = {}) 
 
   const head = document.createElement('div')
   head.className = 'modal-title'
-  head.textContent = 'Formule'
+  head.textContent = t('whiteboard.formula_editor.title')
   dlg.appendChild(head)
 
   const fieldWrap = document.createElement('div')
@@ -48,11 +50,11 @@ export async function openFormulaEditor({ latex = null, mathjson = null } = {}) 
   // virtual keyboard-toggle (alleen zichtbaar als het paneel bestaat)
   const vkBtn = document.createElement('button')
   vkBtn.className = 'btn ghost formula-vk'
-  vkBtn.textContent = '⌨ Toetsenbord'
+  vkBtn.textContent = t('whiteboard.formula_editor.vk_initial')
   vkBtn.style.display = 'none'
   const syncVk = () => {
     const vis = !!window.mathVirtualKeyboard?.visible
-    vkBtn.textContent = vis ? '⌨ Toetsenbord verbergen' : '⌨ Toetsenbord tonen'
+    vkBtn.textContent = vis ? t('whiteboard.formula_editor.vk_hide') : t('whiteboard.formula_editor.vk_show')
     vkBtn.classList.toggle('on', vis)
   }
   vkBtn.onclick = () => {
@@ -71,8 +73,8 @@ export async function openFormulaEditor({ latex = null, mathjson = null } = {}) 
 
   const btns = document.createElement('div')
   btns.className = 'modal-actions'
-  const cancel = document.createElement('button'); cancel.className = 'btn ghost'; cancel.textContent = 'Annuleren'
-  const ok = document.createElement('button'); ok.className = 'btn'; ok.textContent = 'OK'
+  const cancel = document.createElement('button'); cancel.className = 'btn ghost'; cancel.textContent = t('whiteboard.formula_editor.cancel')
+  const ok = document.createElement('button'); ok.className = 'btn'; ok.textContent = t('whiteboard.formula_editor.ok')
   btns.append(cancel, ok)
   dlg.appendChild(btns)
   wrap.appendChild(dlg)

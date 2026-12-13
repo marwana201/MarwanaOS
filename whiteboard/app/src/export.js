@@ -16,6 +16,7 @@
 import { Editor, pageBounds } from '../../quickdraw/packages/core/src/index.js'
 import { installBackground } from './backgrounds.js'
 import { mathConfig, patternConflicts, mathObjects } from './math/index.js'
+import { conceptMaps } from './conceptmap/model.js'
 import { pdfLayerFor } from './pdf/images.js'
 
 // ---------- regio-berekeningen (pure, getest) ---------------------------------
@@ -95,6 +96,7 @@ export class ExportRenderer {
       spacing: page.background?.spacing,
       theme: this.editor.theme,
       math: { cfg: mc, objects: mathObjects(page) },
+      conceptmaps: conceptMaps(page),
       pdf: pdfLayerFor(page) || undefined,
     }
     this.editor.store.loadSnapshot(page.store.getSnapshot(), 'remote')

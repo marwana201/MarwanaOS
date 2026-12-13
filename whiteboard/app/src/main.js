@@ -39,6 +39,9 @@ import { TemplateStore, documentFromTemplate } from './templates.js'
 import { LessonTimer } from './timer.js'
 import { Calculator } from './calculator.js'
 import { ImageTools } from './images.js'
+import { conceptMaps, conceptPageBounds } from './conceptmap/model.js'
+import { insertConceptMapAtViewCenter } from './conceptmap/interact.js'
+import { ContextMenu } from './contextmenu.js'
 
 // Hex/naam → dichtstbijzijnde QD-palette-naam. De renderer crast op
 // onbekende kleur-id's (theme.colors[id] is undefined), dus QD-records
@@ -85,6 +88,7 @@ class App {
     this._buildDocMenu()
     this._buildToolbar()
     this._exporter = null // lazy ExportRenderer
+    this.ctxMenu = new ContextMenu() // gedeelde rechtermuisklik-laag
     this._exportRect = null // custom exportgebied in paginacoördinaten
     this._areaPick = null // actieve "sleepgebied"-sessie
     this.lesson = null // { backup } tijdens lesmodus; null = normale modus
@@ -122,6 +126,9 @@ class App {
       onEditObject: (o) => this._editFormula(o),
       onFuncPick: (o, pt) => this._onFuncPick(o, pt),
       onFuncMenu: (e, o, m) => this._openFuncMenu(e, o, m),
+      // conceptmap-rechtermuisklik: items komen uit cmapContextItems
+      // (conceptmap/interact.js); hier alleen de DOM-laag.
+      onCmapMenu: (e, items) => this._openCmapMenu(e, items),
     })
     // unified scene-snapping (3C.9S2-B): één bridge voor alle
     // pagina-editors; hooks lezen live state, injectie per editor in
@@ -288,6 +295,7 @@ class App {
       // (null = patron-default uit BG_PATTERNS)
       spacing: page.background?.spacing ?? this.doc.settings.gridSpacing ?? undefined,
       math: { cfg: mc, objects: mathObjects(page) },
+      conceptmaps: conceptMaps(page),
       pdf: pdfLayerFor(page) || undefined,
     }
   }
@@ -431,7 +439,7 @@ class App {
       input.replaceWith(this.docNameEl)
       this.docNameEl.textContent = this.doc.document_name
       this.docStore.scheduleSave()
-      this._buildDocMenu() // namen in "Recente documenten" verversen
+      this._buildDocMenu() // open menunaam verversen
     }
     input.addEventListener('keydown', (e) => {
       e.stopPropagation()
@@ -560,29 +568,6 @@ class App {
     item('Aandacht-scherm', () => this._toggleSpotlight(), 'X — dim + spotlight')
     sep()
     item('Whiteboard herladen', () => location.reload(), 'update laden')
-    if (!inLesson) {
-      const recent = this.docStore.backend.list().slice(0, 8)
-      if (recent.length) {
-        cap('Recente documenten')
-        for (const r of recent) {
-          const b = document.createElement('button')
-          b.className = 'doc-menu-item' + (r.document_id === this.doc.document_id ? ' current' : '')
-          const s = document.createElement('span')
-          s.textContent = r.document_name
-          s.className = 'doc-menu-name'
-          b.appendChild(s)
-          const d = document.createElement('span')
-          d.className = 'doc-menu-date'
-          d.textContent = (r.modified_at || '').slice(0, 10)
-          b.appendChild(d)
-          b.addEventListener('click', async () => {
-            this._closeDocMenu()
-            if (r.document_id !== this.doc.document_id) await this.openDocumentById(r.document_id)
-          })
-          menu.appendChild(b)
-        }
-      }
-    }
     document.body.appendChild(menu)
     const r = anchor.getBoundingClientRect()
     const mw = menu.offsetWidth, mh = menu.offsetHeight
@@ -1529,6 +1514,18 @@ class App {
       gridControl: false, // Quickdraw-gridmenu verbergen; wij hebben eigen selector
       camera: { ...page.camera },
       watermark: false,
+      geoExtras: [
+        {
+          label: 'Conceptmap',
+          title: 'Conceptmap: begrippenblokken met onderlinge verbindingen',
+          onSelect: () => {
+            // conceptmap: klik = nieuwe kaart centreren + direct typen;
+            // in cmap-modus = modus togglen (zelfde aanvoeling als Math)
+            if (this.mathOverlay.mode === 'cmap') this.mathOverlay.setMode('none')
+            else insertConceptMapAtViewCenter(this.mathOverlay)
+          },
+        },
+      ],
     })
     // document-pen defaults (⋮-menu): directe styles-toewijzing —
     // setStyle() zou een eventuele selectie ook meetypen.
@@ -1540,18 +1537,15 @@ class App {
     // 'selection'; de listener sterft mee met de editor-instantie
     this.qd.editor.on('selection', () => { this.selCoord.notify(); this.imageTools.sync() })
     this.qd.editor.on('camera', () => this.imageTools.sync())
-    // Ctrl+A zet de math-overlay in select-modus (die eist QD-tool
-    // 'select'). Kiest de gebruiker daarna een andere QD-tool (pen,
-    // gom, sneltoets), dan moet de overlay-modus — anders blijft
-    // z'n canvas de pointer-events onderscheppen en "zit" de pen vast.
-    // _prevQdTool=null voorkomt dat setMode de stale tool terugzet.
-    this.qd.editor.on('tool', () => {
-      const mo = this.mathOverlay
-      if (mo.mode === 'select' && this.qd.editor.tool !== 'select') {
-        mo._prevQdTool = null
-        mo.setMode('none')
-      }
-    })
+    // Wiskundige objecten phản như gewone canvas-objecten: de QD
+    // 'select'-tool (ruststand) activeert de unified select-modus van
+    // de math-overlay — klik/versleep/marquee werken dan direct, zonder
+    // het "Objecten selecteren"-vinkje. Omgekeerd: verlaat de
+    // gebruiker de selecttool, dan verlaat de overlay mee (anders
+    // blijft z'n canvas de pointer-events onderscheppen en "zit" de
+    // pen vast). _prevQdTool=null voorkomt dat setMode de stale tool
+    // terugzet.
+    this.qd.editor.on('tool', () => this._syncMathSelectMode())
     // custom wiskunde-achtergrond: patch _drawGrid van deze editor-instantie
     installBackground(this.qd.editor, () => this._bgFor(page))
     this.qd.editor.on('camera', () => {
@@ -1583,7 +1577,26 @@ class App {
     // selection-coordinator convergeren naar de schone state van de
     // nieuwe pagina (beide native selecties zijn hier leeg)
     this.selCoord.notify()
+    this._syncMathSelectMode()
     this._reportState()
+  }
+
+  // QD-'select'-tool ⇄ math-overlay 'select'-modus (de unified
+  // selectielaag). De tool is de ruststand van elke nieuwe editor;
+  // de modus betreedt alleen als de pagina wiskundige objecten heeft —
+  // een kale pagina houdt het native QD-selectiepad ongemoeid.
+  _syncMathSelectMode() {
+    const mo = this.mathOverlay
+    const ed = this.qd?.editor
+    const page = this.active
+    if (!mo || !ed || !page) return
+    if (mo.mode === 'select' && ed.tool !== 'select') {
+      mo._prevQdTool = null
+      mo.setMode('none')
+    } else if (mo.mode === 'none' && ed.tool === 'select' &&
+               mathObjects(page).length > 0) {
+      mo.setMode('select')
+    }
   }
 
   _updatePagePos() {
@@ -2001,6 +2014,9 @@ class App {
     // Alleen daadwerkelijk verwijderde objecten verliezen hun runtime-session;
     // een gewone edit/undo mag lopende playback niet stopzetten.
     if (this.active) pruneAnimationSessions(mathObjects(this.active))
+    // net een eerste wiskundig object geplaatst/verwijderd → select-
+    // modus syncen (tool is 'select' ⇒ object direct versleepbaar)
+    this._syncMathSelectMode()
     this._pageHistoryApplied(this.active)
   }
 
@@ -2216,7 +2232,8 @@ class App {
   _validateLessonPayload(payload) {
     const MAX_PAGES = 30, MAX_ITEMS = 400, MAX_TEXT = 4000
     const KINDS = new Set(['text', 'formula', 'function', 'segment',
-      'circle', 'triangle', 'polygon', 'ellipse', 'point', 'expressie'])
+      'circle', 'triangle', 'polygon', 'ellipse', 'point', 'expressie',
+      'animation'])
     const err = (m) => ({ ok: false, error: m })
     if (!payload || typeof payload !== 'object' || Array.isArray(payload))
       return err('payload_is_niet_een_object')
@@ -2238,6 +2255,18 @@ class App {
       if (typeof payload.profile !== 'string' || payload.profile.length > 60)
         return err('ongeldig_profiel')
       profile = payload.profile
+    }
+    // ANIMATION_08: optionele target — bij een bestaande les wordt de
+    // payload als extra pagina's aan dat document toegevoegd i.p.v.
+    // een nieuw document te maken. Onbekende ids worden geweigerd.
+    let targetDocumentId = null
+    if (payload.target_document_id !== undefined &&
+        payload.target_document_id !== null) {
+      if (typeof payload.target_document_id !== 'string' ||
+          !payload.target_document_id.trim() ||
+          payload.target_document_id.length > 80)
+        return err('ongeldige_target_document')
+      targetDocumentId = payload.target_document_id.trim()
     }
     const pages = payload.pages
     if (!Array.isArray(pages) || !pages.length || pages.length > MAX_PAGES)
@@ -2305,6 +2334,10 @@ class App {
           return err(`p${pi}i${ii}_payload_ontbreekt`)
         if (needStr && typeof it[needStr] !== 'string')
           return err(`p${pi}i${ii}_payload_ontbreekt`)
+        if (it.kind === 'animation' &&
+            (!it.spec || typeof it.spec !== 'object' ||
+             Array.isArray(it.spec)))
+          return err(`p${pi}i${ii}_payload_ontbreekt`)
         if (['segment', 'triangle', 'polygon', 'point'].includes(it.kind) &&
             (!Array.isArray(it.pts) || !it.pts.length))
           return err(`p${pi}i${ii}_pts_ontbreekt`)
@@ -2334,7 +2367,7 @@ class App {
       out.push(pg)
     }
     return { ok: true, title: title.trim().slice(0, 200), pages: out,
-             theme: docTheme, profile }
+             theme: docTheme, profile, target_document_id: targetDocumentId }
   }
 
   // Bouwt een NIEUW document uit een gevalideerde lespayload.
@@ -2344,14 +2377,24 @@ class App {
     const v = this._validateLessonPayload(payload)
     if (!v.ok) return { ok: false, error: v.error }
     try {
-      const doc = WhiteboardDocument.create(v.title)
-      // M6-5: lesprofiel-thema (bv. 'light' voor witte dia's).
-      if (v.theme === 'light' || v.theme === 'dark')
-        doc.settings.theme = v.theme
+      // ANIMATION_08: target_document_id → bestaande les opent en de
+      // payload wordt er als nieuwe pagina('s) aan toegevoegd; zonder
+      // target blijft het klassieke nieuwe document.
+      let doc
+      if (v.target_document_id) {
+        doc = await this.docStore.openDocument(v.target_document_id)
+        if (!doc) return { ok: false, error: 'document_bestaat_niet' }
+      } else {
+        doc = WhiteboardDocument.create(v.title)
+        // M6-5: lesprofiel-thema (bv. 'light' voor witte dia's).
+        if (v.theme === 'light' || v.theme === 'dark')
+          doc.settings.theme = v.theme
+      }
       // create() maakt 'Pagina 1' aan — hergebruiken als eerste
-      // lespagina, de rest via addPage in volgorde.
-      const pages = [doc.pages[0]]
-      for (let i = 1; i < v.pages.length; i++) {
+      // lespagina, de rest via addPage in volgorde. Bij een bestaande
+      // les worden álle payload-pagina's toegevoegd.
+      const pages = v.target_document_id ? [] : [doc.pages[0]]
+      for (let i = v.target_document_id ? 0 : 1; i < v.pages.length; i++) {
         pages.push(addPage(doc, { name: v.pages[i].name }))
       }
       let objectCount = 0
@@ -2386,7 +2429,7 @@ class App {
         ok: true,
         document_id: doc.document_id,
         document_name: doc.document_name,
-        page_count: pages.length,
+        page_count: doc.pages.length,
         object_count: objectCount,
         errors,
         // M6-5: echo van profiel en thema uit de payload
@@ -3027,6 +3070,8 @@ class App {
       text = mo.selection.size
         ? `Selecteren · ${mo.selection.size} object${mo.selection.size > 1 ? 'en' : ''}`
         : 'Selecteren · Wiskundig object'
+    } else if (mo.mode === 'cmap') {
+      text = 'Conceptmap · Sleep blokken · + voor nieuw · Sleep van ring voor verbinding · Del verwijdert · Esc verlaat'
     }
     if (!text) { chip.hidden = true; chip.textContent = ''; return }
     chip.hidden = false
@@ -3402,6 +3447,12 @@ class App {
     })
     this._mathSceneChanged()
     this._toast(`${pts.length} snĳpunt(en) gemarkeerd (nulpunten = benadering ≈)`)
+  }
+
+  // ---------- conceptmap contextmenu ----------
+  _openCmapMenu(e, items) {
+    if (!items?.length) return
+    this.ctxMenu.open(e.clientX, e.clientY, items)
   }
 
   // ---------- functiegrafiek contextmenu ----------

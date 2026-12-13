@@ -12,17 +12,19 @@
 import { themeOf, FONTS } from '../../quickdraw/packages/core/src/index.js'
 import { renderMathLayer } from './math/index.js'
 import { renderMathObjects } from './math/objectRender.js'
+import { renderConceptMaps } from './conceptmap/render.js'
+import { t } from './i18n.js'
 
 // canonieke patronen; 'blank' = geen raster
 export const BG_PATTERNS = [
-  { id: 'blank',           label: 'Blanco',                    spacing: null, kind: 'none' },
-  { id: 'grid-fine',       label: 'Fijn ruitjes',              spacing: 20,   kind: 'grid' },
-  { id: 'grid-coarse',     label: 'Grof ruitjes',              spacing: 80,   kind: 'grid' },
-  { id: 'dots',            label: 'Puntenraster',              spacing: 40,   kind: 'dots' },
-  { id: 'axes',            label: 'Coördinatenstelsel',        spacing: 80,   kind: 'axes' },
-  { id: 'axes-numbered',   label: 'Assen met getallen',        spacing: 80,   kind: 'axes-num' },
-  { id: 'iso',             label: 'Isometrisch raster',        spacing: 40,   kind: 'iso' },
-  { id: 'numberline',      label: 'Getallenlijn',              spacing: null, kind: 'numline' },
+  { id: 'blank',           get label() { return t('whiteboard.bg.blank') },                    spacing: null, kind: 'none' },
+  { id: 'grid-fine',       get label() { return t('whiteboard.bg.grid_fine') },              spacing: 20,   kind: 'grid' },
+  { id: 'grid-coarse',     get label() { return t('whiteboard.bg.grid_coarse') },              spacing: 80,   kind: 'grid' },
+  { id: 'dots',            get label() { return t('whiteboard.bg.dots') },              spacing: 40,   kind: 'dots' },
+  { id: 'axes',            get label() { return t('whiteboard.bg.axes') },        spacing: 80,   kind: 'axes' },
+  { id: 'axes-numbered',   get label() { return t('whiteboard.bg.axes_numbered') },        spacing: 80,   kind: 'axes-num' },
+  { id: 'iso',             get label() { return t('whiteboard.bg.iso') },        spacing: 40,   kind: 'iso' },
+  { id: 'numberline',      get label() { return t('whiteboard.bg.numberline') },              spacing: null, kind: 'numline' },
 ]
 
 // v2-documenten uit Fase 3A bevatte Quickdraw-GRID_IDS als pattern
@@ -297,5 +299,8 @@ export function installBackground(editor, getBg) {
       if (m.cfg?.enabled) renderMathLayer(ctx, cam, W, H, dpr, m.cfg, theme)
       if (m.objects?.length) renderMathObjects(ctx, cam, W, H, dpr, m.cfg, m.objects, theme)
     }
+    // conceptmap-laag (WP-WHITEBOARD-CONCEPTMAP-01): nodes + verbindings
+    // in paginacoördinaten — mee in scherm, thumbnails én PDF-export
+    if (bg.conceptmaps?.length) renderConceptMaps(ctx, cam, W, H, dpr, bg.conceptmaps)
   }
 }

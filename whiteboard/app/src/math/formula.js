@@ -17,7 +17,7 @@
 
 import { storePdfImage, decodedImage, ensureImage } from '../pdf/images.js'
 
-export const FORMULA_VERSION = 1
+export const FORMULA_VERSION = 2 // v2: atom-render fix + leeg-raster guard
 // ingestelde weergavehoogte in wiskundecoördinaten (scale default 48px)
 export const FORMULA_H = 0.9
 const RASTER_FONT_PX = 30   // interne rendergrootte
@@ -80,14 +80,32 @@ export async function rasterizeFormula({ latex = null, mathjson = null } = {}, {
     mf.setAttribute('math-virtual-keyboard-policy', 'manual')
     mf.style.fontSize = fontPx + 'px'
     mf.style.color = '#000' // raster is-theme-onafhankelijk; tint via obj.color later
-    // MathJSON is canoniek; LaTeX is de fallback-representatie
-    if (mathjson != null) mf.setValue(mathjson, 'math-json')
-    else if (latex != null) mf.value = latex
     host.appendChild(mf)
+    // MathJSON is canoniek; LaTeX is de fallback-representatie.
+    // BELANGRIJK: mf.value= / mf.setValue() vullen in MathLive 0.111 de
+    // atom-DOM NIET (alleen het model) — de gerenderde ML__latex-spans
+    // blijven leeg en de SVG-raster komt volledig transparant uit
+    // ("formule verdwijnt na herstart"-bug). executeCommand('insert',
+    // …) rendert wél direct; LaTeX is valide keystroke-input
+    // (smartMode parseert \frac e.d. correct).
+    let populated = false
+    if (mathjson != null) {
+      try { mf.setValue(mathjson, 'math-json'); populated = true } catch { /* val terug op latex */ }
+    }
+    if (!populated && latex != null) {
+      try { mf.executeCommand('insert', latex); populated = true } catch { /* negeer */ }
+    }
+    if (!populated && latex != null) mf.value = latex // laatste redmiddel
     // wacht tot MathLive + fonts klaar zijn
     try { await mf.updateComplete } catch { /* niet-Lit-element → negeer */ }
     await document.fonts.ready
     await new Promise((r) => setTimeout(r, 40))
+    // atoms pas gevuld als de ML__latex-content er staat;
+    // zonder deze guard zou een leeg model als "succes" rasteren
+    const probe = mf.shadowRoot?.querySelector('.ML__latex')
+    if (!probe || !probe.textContent.trim()) {
+      throw new Error('formule-atomen niet gerenderd (MathLive-model leeg)')
+    }
     const rect = mf.getBoundingClientRect()
     const w = Math.max(8, Math.ceil(rect.width))
     const h = Math.max(8, Math.ceil(rect.height))
@@ -112,6 +130,15 @@ export async function rasterizeFormula({ latex = null, mathjson = null } = {}, {
     canvas.width = W; canvas.height = H
     const ctx = canvas.getContext('2d')
     ctx.drawImage(img, 0, 0)
+    // leeg-raster detecteren: een volledig transparante PNG mag nooit
+    // als imgRef gecachet worden — die zou de formule permanent
+    // onzichtbaar maken (de cache-hit-pad rendert hem één-op-één)
+    const px = ctx.getImageData(0, 0, W, H).data
+    let inked = false
+    for (let i = 3; i < px.length; i += 4) {
+      if (px[i] > 8) { inked = true; break }
+    }
+    if (!inked) throw new Error('formule-raster is volledig transparant')
     const blob = await new Promise((res, rej) =>
       canvas.toBlob((b) => (b ? res(b) : rej(new Error('PNG-conversie mislukt'))), 'image/png'))
     return { blob, pxW: w, pxH: h }
@@ -140,8 +167,11 @@ export function ensureFormulaImage(o) {
 async function _ensureFormulaImage(o) {
   const p = o?.props
   if (!p?.mathjson && !p?.latex) return null
-  if (p.imgRef) {
-    // bestaande cache? decodeen; alleen bij miss her-renderen
+  // Cache-hit alleen voor de HUIDIGE rasterversie: v1 kon volledig
+  // transparante PNG's opslaan (MathLive-atom bug) en die decoderen
+  // gewoon — zonder versiebump bleef een "verdwenen" formule voor
+  // altijd onzichtbaar.
+  if (p.imgRef && (p.v ?? 1) === FORMULA_VERSION) {
     const img = await ensureImage(p.imgRef).catch(() => null)
     if (img) return p.imgRef
   }
@@ -149,6 +179,7 @@ async function _ensureFormulaImage(o) {
   const { blob, pxW, pxH } = await rasterizeFormula({ latex: p.latex, mathjson: p.mathjson })
   p.imgRef = await storePdfImage(blob)
   p.pxW = pxW; p.pxH = pxH
+  p.v = FORMULA_VERSION
   // decode-pad warmen: formulaLayerFor is sync en ziet alleen de
   // gedecodeerde cache — zonder dit blijft de placeholder staan tot
   // de eerstvolgende prefetch

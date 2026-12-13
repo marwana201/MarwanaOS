@@ -637,29 +637,48 @@ export class InstrumentLayer {
   }
 
   /** Getaperde poot van p1 naar p2 (gevulde vierhoek). */
-  _leg(ctx, p1, p2, w1, w2, color) {
-    const dx = p2.x - p1.x, dy = p2.y - p1.y
-    const L = Math.hypot(dx, dy) || 1
-    const nx = -dy / L, ny = dx / L
+  /** Getaperde, licht gebogen poot: kwadratische Bézier p0→ctrl→p1
+   *  met ``bow`` als ctrl-offset; dwarssectie loopt van w0 naar w1. */
+  _bowLeg(ctx, p0, p1, bow, w0, w1, color, edgeColor) {
+    const N = 14, left = [], right = []
+    const cx = (p0.x + p1.x) / 2 + bow.x, cy = (p0.y + p1.y) / 2 + bow.y
+    for (let i = 0; i <= N; i++) {
+      const t = i / N, it = 1 - t
+      const x = it * it * p0.x + 2 * it * t * cx + t * t * p1.x
+      const y = it * it * p0.y + 2 * it * t * cy + t * t * p1.y
+      const tx = 2 * it * (cx - p0.x) + 2 * t * (p1.x - cx)
+      const ty = 2 * it * (cy - p0.y) + 2 * t * (p1.y - cy)
+      const tl = Math.hypot(tx, ty) || 1
+      const px = -ty / tl, py = tx / tl
+      const w = (w0 + (w1 - w0) * t) / 2
+      left.push([x + px * w, y + py * w])
+      right.push([x - px * w, y - py * w])
+    }
     ctx.beginPath()
-    ctx.moveTo(p1.x + nx * w1 / 2, p1.y + ny * w1 / 2)
-    ctx.lineTo(p2.x + nx * w2 / 2, p2.y + ny * w2 / 2)
-    ctx.lineTo(p2.x - nx * w2 / 2, p2.y - ny * w2 / 2)
-    ctx.lineTo(p1.x - nx * w1 / 2, p1.y - ny * w1 / 2)
+    ctx.moveTo(left[0][0], left[0][1])
+    for (const p of left) ctx.lineTo(p[0], p[1])
+    for (let i = right.length - 1; i >= 0; i--) ctx.lineTo(right[i][0], right[i][1])
     ctx.closePath()
-    ctx.fillStyle = color
-    ctx.fill()
+    if (edgeColor) { ctx.strokeStyle = edgeColor; ctx.lineWidth = 0.8; ctx.stroke() }
+    ctx.fillStyle = color; ctx.fill()
   }
 
   _drawCompass(ctx) {
     const { center, radius, needle } = this.cp
     const dir = { x: Math.cos(needle), y: Math.sin(needle) }
     const tip = { x: center.x + radius * dir.x, y: center.y + radius * dir.y }
-    // echte passer-geometrie: scharnier (pivot) zit BOVEN het
-    // naaldpunt; het naaldpunt is het middelpunt van de cirkel,
-    // het potlood isnt aan de andere poot op straalafstand
+    // echte passer-geometrie: scharnier (pivot) zit aan de kant
+    // van het naaldpunt, tegenover de potloodpunt; het naaldpunt is
+    // het middelpunt van de cirkel, het potlood op straalafstand
     const legH = Math.max(34, radius * 0.42)
-    const pivot = { x: center.x, y: center.y - legH }
+    // scharnier aan de KANT VAN DE NAALDPUNT (tegenover de potloodpunt),
+    // zijwaarts verspringt zodat de poten een echte V vormen i.p.v.
+    // twee overlappende staven op de naald-as
+    const spread = legH * 0.42
+    const pivot = {
+      x: center.x - dir.x * legH + dir.y * spread,
+      y: center.y - dir.y * legH - dir.x * spread,
+    }
     const handleH = Math.max(26, legH * 0.55)
 
     // routecirkel (gestippeld)
@@ -667,50 +686,104 @@ export class InstrumentLayer {
     ctx.strokeStyle = INK; ctx.globalAlpha = 0.4; ctx.lineWidth = 1; ctx.setLineDash([5, 5]); ctx.stroke()
     ctx.setLineDash([]); ctx.globalAlpha = 1
 
-    const METAL = '#8d99a8', METAL_D = '#5d6b7a', WOOD = '#e3c493', LEAD = '#3a3f45'
+    const STEEL = '#9aa7b4', STEEL_D = '#5d6b7a', STEEL_L = '#c3cdd8'
+    const WOOD = '#e3c493', WOOD_D = '#caa06c', LEAD = '#3a3f45', DARK = '#2e3540'
 
-    // poten: pivot → naaldpunt (kort) en pivot → potloodpunt
-    this._leg(ctx, pivot, center, 10, 4.5, METAL)
-    this._leg(ctx, pivot, tip, 10, 4.5, METAL_D)
-    // scharnier
-    ctx.beginPath(); ctx.arc(pivot.x, pivot.y, 6.5, 0, Math.PI * 2)
-    ctx.fillStyle = METAL_D; ctx.fill()
-    ctx.beginPath(); ctx.arc(pivot.x, pivot.y, 2.6, 0, Math.PI * 2)
-    ctx.fillStyle = '#2e3540'; ctx.fill()
-
-    // handgreep boven het scharnier (afgeronde steel met knop)
-    const hg = { x: pivot.x, y: pivot.y - handleH }
-    ctx.beginPath()
-    ctx.roundRect ? ctx.roundRect(pivot.x - 7, hg.y, 14, handleH + 4, 7) : ctx.rect(pivot.x - 7, hg.y, 14, handleH + 4)
-    ctx.fillStyle = METAL; ctx.fill()
-    ctx.beginPath(); ctx.arc(pivot.x, hg.y - 2, 8, 0, Math.PI * 2)
-    ctx.fillStyle = METAL_D; ctx.fill()
-
-    // naaldpunt op het cirkelmiddelpunt
     const na = Math.atan2(center.y - pivot.y, center.x - pivot.x)
-    const nl = 15
+    const pa = Math.atan2(tip.y - pivot.y, tip.x - pivot.x)
+
+    // poten: naaldpoot (pivot → naaldpunt) en potloodpoot (pivot → klem)
+    // beide licht naar buiten gebogen — echte passerpoten zijn geen
+    // strakke staven. Bow = genormaliseerde offset × 9px, weg van
+    // de andere poot.
+    const bowFor = (p0, p1, other) => {
+      const dx = p1.x - p0.x, dy = p1.y - p0.y, L = Math.hypot(dx, dy) || 1
+      let nx = -dy / L, ny = dx / L
+      const mx = (p0.x + p1.x) / 2, my = (p0.y + p1.y) / 2
+      const s = (other.x - mx) * nx + (other.y - my) * ny
+      if (s > 0) { nx = -nx; ny = -ny }   // normal wijst naar andere poot → omkeer
+      return { x: nx * 9, y: ny * 9 }
+    }
+    this._bowLeg(ctx, pivot, center, bowFor(pivot, center, tip), 11, 4.5, STEEL, STEEL_D)
+    this._bowLeg(ctx, pivot, tip, bowFor(pivot, tip, center), 11, 5.5, STEEL_D, DARK)
+
+    // boog van de passer: cirkelboog om het scharnier tussen beide poten
+    const arcR = Math.max(16, legH * 0.52)
+    const a0 = Math.min(na, pa), a1 = Math.max(na, pa)
+    ctx.beginPath(); ctx.arc(pivot.x, pivot.y, arcR, a0, a1)
+    ctx.strokeStyle = DARK; ctx.lineWidth = 7; ctx.lineCap = 'round'; ctx.stroke()
+    ctx.beginPath(); ctx.arc(pivot.x, pivot.y, arcR, a0, a1)
+    ctx.strokeStyle = STEEL_L; ctx.lineWidth = 4.5; ctx.stroke()
+    ctx.lineCap = 'butt'
+
+    // scharnier: buitenring + binnenring + stip + schroefgleuf
+    ctx.beginPath(); ctx.arc(pivot.x, pivot.y, 7.5, 0, Math.PI * 2)
+    ctx.fillStyle = STEEL_D; ctx.fill()
+    ctx.strokeStyle = DARK; ctx.lineWidth = 1; ctx.stroke()
+    ctx.beginPath(); ctx.arc(pivot.x, pivot.y, 3.4, 0, Math.PI * 2)
+    ctx.fillStyle = DARK; ctx.fill()
+    ctx.beginPath(); ctx.arc(pivot.x - 1, pivot.y - 1, 1.1, 0, Math.PI * 2)
+    ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.fill()
+    ctx.strokeStyle = 'rgba(0,0,0,0.35)'; ctx.lineWidth = 0.8
+    ctx.beginPath(); ctx.moveTo(pivot.x - 2.4, pivot.y); ctx.lineTo(pivot.x + 2.4, pivot.y); ctx.stroke()
+
+    // handgreep aan de andere kant van het scharnier (tegenover de
+    // poten): steel capsule + knop, meegeroteerd met de passer
+    const ha = Math.atan2(-dir.y, -dir.x)
+    ctx.save()
+    ctx.translate(pivot.x, pivot.y)
+    ctx.rotate(ha)
     ctx.beginPath()
-    ctx.moveTo(center.x + Math.cos(na - 0.5) * nl, center.y + Math.sin(na - 0.5) * nl)
+    ctx.roundRect ? ctx.roundRect(1, -6, handleH - 9, 12, 6) : ctx.rect(1, -6, handleH - 9, 12)
+    ctx.fillStyle = STEEL; ctx.fill()
+    ctx.strokeStyle = STEEL_D; ctx.lineWidth = 0.8; ctx.stroke()
+    ctx.beginPath(); ctx.arc(handleH - 6, 0, 8.5, 0, Math.PI * 2)
+    ctx.fillStyle = STEEL_D; ctx.fill()
+    ctx.strokeStyle = DARK; ctx.lineWidth = 0.8; ctx.stroke()
+    ctx.beginPath(); ctx.arc(handleH - 8.5, -2.5, 2.6, 0, Math.PI * 2)
+    ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.fill()
+    ctx.restore()
+
+    // naaldpunt op het cirkelmiddelpunt: stalen punt met kait
+    const nl = 16
+    ctx.beginPath()
+    ctx.moveTo(center.x + Math.cos(na - 0.42) * nl, center.y + Math.sin(na - 0.42) * nl)
     ctx.lineTo(center.x, center.y)
-    ctx.lineTo(center.x + Math.cos(na + 0.5) * nl, center.y + Math.sin(na + 0.5) * nl)
+    ctx.lineTo(center.x + Math.cos(na + 0.42) * nl, center.y + Math.sin(na + 0.42) * nl)
+    ctx.closePath()
+    ctx.fillStyle = STEEL_D; ctx.fill()
+    ctx.beginPath()
+    ctx.moveTo(center.x + Math.cos(na - 0.2) * 10, center.y + Math.sin(na - 0.2) * 10)
+    ctx.lineTo(center.x, center.y)
+    ctx.lineTo(center.x + Math.cos(na + 0.2) * 10, center.y + Math.sin(na + 0.2) * 10)
     ctx.closePath()
     ctx.fillStyle = LEAD; ctx.fill()
 
-    // potlood aan de poot-tip: hout + punt, exactly op `tip`
-    const pa = Math.atan2(tip.y - pivot.y, tip.x - pivot.x)
-    const plen = 34, pw = 6.5
+    // potlood: schacht + houten punt + loodaas, vastgeklemd in de poot
+    const plen = 36, pw = 6.5
     const bx = tip.x - Math.cos(pa) * plen, by = tip.y - Math.sin(pa) * plen
-    // hout-schacht
+    // klemband om de poot net vóór de potloodpunt
+    const kx = tip.x - Math.cos(pa) * 7, ky = tip.y - Math.sin(pa) * 7
+    ctx.save()
+    ctx.translate(kx, ky); ctx.rotate(pa)
+    ctx.fillStyle = STEEL_D
+    ctx.fillRect(-4, -5.5, 8, 11)
+    ctx.strokeStyle = DARK; ctx.lineWidth = 0.8; ctx.strokeRect(-4, -5.5, 8, 11)
+    ctx.restore()
     ctx.save()
     ctx.translate(bx, by); ctx.rotate(pa)
+    // schacht met subtiele shading
+    ctx.fillStyle = WOOD_D
+    ctx.fillRect(0, -pw / 2 - 0.8, plen - 10, pw + 1.6)
     ctx.fillStyle = WOOD
-    ctx.fillRect(0, -pw / 2, plen - 9, pw)
-    // punt (hout → lood)
+    ctx.fillRect(0, -pw / 2, plen - 10, pw)
+    // houten punt
     ctx.beginPath()
-    ctx.moveTo(plen - 9, -pw / 2); ctx.lineTo(plen, 0); ctx.lineTo(plen - 9, pw / 2)
-    ctx.closePath(); ctx.fillStyle = '#caa06c'; ctx.fill()
+    ctx.moveTo(plen - 10, -pw / 2); ctx.lineTo(plen - 3, 0); ctx.lineTo(plen - 10, pw / 2)
+    ctx.closePath(); ctx.fillStyle = WOOD_D; ctx.fill()
+    // loodaas
     ctx.beginPath()
-    ctx.moveTo(plen - 4, -1.6); ctx.lineTo(plen, 0); ctx.lineTo(plen - 4, 1.6)
+    ctx.moveTo(plen - 3.4, -1.5); ctx.lineTo(plen, 0); ctx.lineTo(plen - 3.4, 1.5)
     ctx.closePath(); ctx.fillStyle = LEAD; ctx.fill()
     ctx.restore()
     // potlood-punt markeert het exacte tekenpunt

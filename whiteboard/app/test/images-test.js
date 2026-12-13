@@ -118,6 +118,56 @@ async function main() {
   tools.sync()
   report('sync: lege selectie ok', true)
 
+  // ---- regressie: "Toepassen" in crop-overlay ----
+  // De pointerdown-handler van de overlay vuurde ook voor de
+  // knoppenbalk en reset de crop-rect naar 0×0 → Toepassen deed
+  // stilletjes niets. Nu moet de rect behouden blijven en de apply
+  // een nieuwe asset + shape-update opleveren.
+  {
+    ed.selection = new Set([sid])
+    if (ed.emit) ed.emit('selection')
+    tools.sync()
+    const shape = store.get(sid)
+    await tools._act('crop')
+    report('crop: overlay open', !!tools.cropOv)
+    const okBtn = tools.cropOv?.querySelector('[data-a=ok]')
+    const rectVoor = tools._crop ? { ...tools._crop.rect } : null
+    // pointerdown op de knop bubbelt naar ov.down — mag NIET resetten
+    okBtn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: 5, clientY: 5 }))
+    const rectNa = tools._crop ? { ...tools._crop.rect } : null
+    report('crop: knop-klik reset rect niet',
+      !!rectNa && rectNa.w === rectVoor.w && rectNa.h === rectVoor.h,
+      JSON.stringify({ voor: rectVoor, na: rectNa }))
+    const oudeAsset = shape.props.assetId
+    okBtn.click()
+    await sleep(400)
+    const shapeNa = store.get(sid)
+    report('crop: Toepassen past toe',
+      !!shapeNa && shapeNa.props.assetId !== oudeAsset,
+      `asset ${oudeAsset} → ${shapeNa?.props.assetId}`)
+    report('crop: overlay gesloten', !tools.cropOv)
+  }
+
+  // ---- img-bar stapelt t.o.v. de sel-bar (uitlijnen/sluiten) ----
+  // Voorheen zweefden beide balken op exact dezelfde plek boven de
+  // selectie → overlap. Nu moet de img-bar er direct boven/onder staan.
+  {
+    const sb = document.createElement('div')
+    sb.className = 'sel-bar'
+    sb.style.cssText = 'display:flex;left:10px;top:100px'
+    sb.innerHTML = '<button>x</button>'
+    boardEl.appendChild(sb)
+    ed.selection = new Set([sid])
+    if (ed.emit) ed.emit('selection')
+    tools.sync()
+    const ib = tools.bar
+    const overlap = ib.offsetTop < sb.offsetTop + sb.offsetHeight - 1
+      && ib.offsetTop + ib.offsetHeight > sb.offsetTop + 1
+    report('img-bar overlapt sel-bar niet', !overlap,
+      `img ${ib.offsetTop}..${ib.offsetTop + ib.offsetHeight} vs sel ${sb.offsetTop}..${sb.offsetTop + sb.offsetHeight}`)
+    sb.remove()
+  }
+
   summary.textContent = `SUMMARY ${passed} pass / ${failed} fail`
   console.log(`SUMMARY ${passed} pass / ${failed} fail`)
 }

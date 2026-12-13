@@ -26,8 +26,17 @@ import { WhiteboardDocument } from './document.js'
 import { imageRefsInPages, imageArchive, sha256Hex } from './pdf/images.js'
 
 export const ARCHIVE_FORMAT = 'MarwanaOSWhiteboardArchive'
-export const ARCHIVE_VERSION = 1
+// v2 (WP-GEOGEBRA-03): optionele geogebra/<fileId>.ggb-entries +
+// manifest.geogebra {fileId: naam}. v1-archieven (zonder geo) blijven
+// volledig leesbaar — ze bevatten simpelweg geen geo-entries.
+export const ARCHIVE_VERSION = 2
+export const ARCHIVE_READ_VERSIONS = new Set([1, 2])
 export const ARCHIVE_MIME = 'application/vnd.marwanaos.mwbd+zip'
+
+// fileId's komen van de GeoGebra-host (_ID_RE: ^[a-z0-9][a-z0-9-]{0,60}$)
+// en worden in archiefnamen ge-embed — zelfde strikte regex hier.
+export const GEO_FILE_ID_RE = /^[a-z0-9][a-z0-9-]{0,60}$/
+const GEO_ENTRY_RE = /^geogebra\/([a-z0-9][a-z0-9-]{0,60})\.ggb$/
 
 export const LIMITS = {
   maxEntries: 2048,
@@ -292,8 +301,9 @@ function parseManifest(raw) {
   if (m.format !== ARCHIVE_FORMAT) {
     throw new MwbdError(`Onbekend archiefformaat: ${JSON.stringify(m.format)}`, 'MANIFEST')
   }
-  if (m.archive_version !== ARCHIVE_VERSION) {
-    throw new MwbdError(`Niet-ondersteunde archiefversie: ${m.archive_version} (ondersteund: ${ARCHIVE_VERSION})`, 'MANIFEST')
+  if (typeof m.archive_version !== 'number'
+      || !ARCHIVE_READ_VERSIONS.has(m.archive_version)) {
+    throw new MwbdError(`Niet-ondersteunde archiefversie: ${m.archive_version} (ondersteund: ${[...ARCHIVE_READ_VERSIONS].join(', ')})`, 'MANIFEST')
   }
   if (!Array.isArray(m.files)) {
     throw new MwbdError('manifest.json mist bestandslijst (files)', 'MANIFEST')
@@ -303,12 +313,44 @@ function parseManifest(raw) {
 
 const sha256Bytes = async (data) => sha256Hex(new Blob([data]))
 
+// ---------- GeoGebra (WP-GEOGEBRA-03) -----------------------------------------
+// Alle fileId's die een document daadwerkelijk refereert:
+// extensions.geogebra.objects én .stash (stash-items kunnen via
+// undo/redo opnieuw live worden — hun .ggb mag dus niet ontbreken).
+export function geoReferencedIds(doc) {
+  const ids = new Set()
+  for (const p of doc?.pages || []) {
+    const g = p?.extensions?.geogebra
+    if (!g || typeof g !== 'object') continue
+    for (const bag of [g.objects, g.stash]) {
+      if (!bag || typeof bag !== 'object') continue
+      for (const e of Object.values(bag)) {
+        if (e && typeof e.fileId === 'string' && GEO_FILE_ID_RE.test(e.fileId)) {
+          ids.add(e.fileId)
+        }
+      }
+    }
+  }
+  return ids
+}
+
+// .ggb-bestanden zijn zelf ZIP's — billijke integriteitscontrole bij
+// export/import: PK\x03\x04-magic vereist.
+const GGB_MAGIC = [0x50, 0x4B, 0x03, 0x04]
+export function isGgbPayload(data) {
+  return data instanceof Uint8Array && data.length > 4
+    && GGB_MAGIC.every((b, i) => data[i] === b)
+}
+
 // ---------- export ----------------------------------------------------------------
 
 // Bouwt het volledige archief; gooit MwbdError als een verplichte
-// afbeelding ontbreekt of corrupt is.Returned een Blob die de caller
-// pas daarna mag downloaden.
-export async function buildMwbdArchive(doc, { onProgress } = {}) {
+// afbeelding ontbreekt of corrupt is. `geogebra` is optioneel:
+//   [{fileId, name, data:Uint8Array}] — alleen 파일en waarvan de
+// fileId daadwerkelijk in het document voorkomt worden opgenomen
+// (onreferenced files en dubbele fileId's worden overgeslagen).
+// Retourneert een Blob die de caller pas daarna mag downloaden.
+export async function buildMwbdArchive(doc, { onProgress, geogebra = null } = {}) {
   if (!doc) throw new MwbdError('Geen document om te exporteren', 'EXPORT')
   const docBytes = enc.encode(JSON.stringify(doc.toJSON()))
   const docSha = await sha256Bytes(docBytes)
@@ -338,6 +380,35 @@ export async function buildMwbdArchive(doc, { onProgress } = {}) {
     onProgress?.(done, refs.length)
   }
 
+  // GeoGebra-constructies (WP-GEOGEBRA-03): alleen USED fileId's,
+  // dedupe per fileId, strikt id-formaat, .ggb-magic vereist.
+  const geoFiles = []
+  const geoSeen = new Set()
+  const geoNames = {}
+  if (Array.isArray(geogebra)) {
+    const referenced = geoReferencedIds(doc)
+    for (const g of geogebra) {
+      const fid = g && typeof g.fileId === 'string' ? g.fileId : ''
+      if (!GEO_FILE_ID_RE.test(fid) || geoSeen.has(fid)) continue
+      if (!referenced.has(fid)) continue   // niet gebruikt → niet mee
+      const data = g.data instanceof Uint8Array ? g.data : null
+      if (!data || data.length > LIMITS.maxEntryBytes) {
+        throw new MwbdError(`GeoGebra-bestand ongeldig of te groot: ${fid}`, 'GEO')
+      }
+      if (!isGgbPayload(data)) {
+        throw new MwbdError(`GeoGebra-bestand is geen geldige .ggb (zip): ${fid}`, 'GEO')
+      }
+      geoSeen.add(fid)
+      geoFiles.push({ fileId: fid, data })
+      const nm = typeof g.name === 'string' ? g.name.slice(0, 200) : ''
+      if (nm) geoNames[fid] = nm
+    }
+  }
+  for (const gf of geoFiles) {
+    const h = await sha256Bytes(gf.data)
+    fileEntries.push({ path: `geogebra/${gf.fileId}.ggb`, sha256: h, size: gf.data.length })
+  }
+
   const manifest = {
     format: ARCHIVE_FORMAT,
     archive_version: ARCHIVE_VERSION,
@@ -353,6 +424,9 @@ export async function buildMwbdArchive(doc, { onProgress } = {}) {
       { path: 'document.json', sha256: docSha, size: docBytes.length },
       ...fileEntries,
     ].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
+    // v2: weergavenamen van meegeleverde constructies (optioneel;
+    // older readers negeren onbekende manifest-velden)
+    ...(Object.keys(geoNames).length ? { geogebra: geoNames } : {}),
   }
   const manBytes = enc.encode(JSON.stringify(manifest))
 
@@ -360,6 +434,7 @@ export async function buildMwbdArchive(doc, { onProgress } = {}) {
     { name: 'document.json', data: docBytes },
     { name: 'manifest.json', data: manBytes },
     ...images.map((i) => ({ name: `images/${i.hash}`, data: i.data })),
+    ...geoFiles.map((g) => ({ name: `geogebra/${g.fileId}.ggb`, data: g.data })),
   ].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
 
   return new Blob([zipStore(entries)], { type: ARCHIVE_MIME })
@@ -396,7 +471,7 @@ export async function readMwbdArchive(file) {
     if (pdfCount > 0) {
       warnings.push(`${pdfCount} PDF-achtergrond(en) worden niet getoond — dit is een oud .mwbd-bestand zonder archiefafbeeldingen`)
     }
-    return { doc, images: [], warnings, legacy: true }
+    return { doc, images: [], geogebra: [], warnings, legacy: true }
   }
 
   const entries = await unzipStore(new Uint8Array(buf))
@@ -454,8 +529,25 @@ export async function readMwbdArchive(file) {
   // gelijk zijn aan de geverifieerde manifest-sha256.
   const images = []
   const imageHashes = new Set()
+  const geogebra = []
+  const geoIdsInArchive = new Set()
+  const geoNames = (manifest.geogebra && typeof manifest.geogebra === 'object'
+    && !Array.isArray(manifest.geogebra)) ? manifest.geogebra : {}
   for (const [name, data] of byName) {
     if (name === 'manifest.json' || name === 'document.json') continue
+    const gm = GEO_ENTRY_RE.exec(name)
+    if (gm) {
+      // .ggb is een ZIP-container — magic-check als corruptie-poort
+      // (sha256 dekt transport, niet payload-validiteit)
+      if (!isGgbPayload(data)) {
+        throw new MwbdError(`GeoGebra-bestand is geen geldige .ggb in archief: ${name}`, 'GEO')
+      }
+      const fid = gm[1]
+      const nm = typeof geoNames[fid] === 'string' ? geoNames[fid].slice(0, 200) : ''
+      geogebra.push({ fileId: fid, name: nm || fid, data })
+      geoIdsInArchive.add(fid)
+      continue
+    }
     const m = /^images\/([0-9a-f]{64})$/.exec(name)
     if (!m) throw new MwbdError(`Onbekend bestand in archief: ${name}`, 'MANIFEST')
     const hash = m[1]
@@ -475,5 +567,19 @@ export async function readMwbdArchive(file) {
       'MISSING_IMAGE')
   }
 
-  return { doc, images, warnings: [], legacy: false }
+  // GeoGebra: het document refereert fileId's; elke entry zonder
+  // meegeleverd .ggb wordt als waarschuwing gerapporteerd
+  // (objecten tonen dan de missing-badge tot de file lokalt gevonden
+  // wordt — bv. een v1-archief of een bestand dat later verwijderd is).
+  const warnings = []
+  const geoReferenced = geoReferencedIds(doc)
+  const geoMissing = [...geoReferenced].filter((id) => !geoIdsInArchive.has(id))
+  if (geoMissing.length) {
+    warnings.push(
+      `${geoMissing.length} GeoGebra-concept(en) zonder meegeleverd .ggb-bestand ` +
+      `(${geoMissing.slice(0, 3).join(', ')}${geoMissing.length > 3 ? '…' : ''}) — ` +
+      `constructies heropenen als het bestand nog in de lokale GeoGebra-opslag staat`)
+  }
+
+  return { doc, images, geogebra, warnings, legacy: false }
 }

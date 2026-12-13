@@ -233,6 +233,47 @@ async function main() {
   report('portrait CSS', portrait)
   report('coarse nav CSS', coarseNav)
 
+  // ---------- ⋮-menu submenu's (WP-menu-overzicht) ----------
+  {
+    const btn = document.getElementById('doc-menu-btn')
+    btn?.click()
+    await sleep(30)
+    const menu = document.getElementById('doc-menu')
+    report('docmenu: opent', !!menu)
+    const topText = menu?.textContent || ''
+    report('docmenu: compacte top-level (geen Les/Presentatie-items)',
+      !!menu && !/Opdrachtblok|Lesklok|Aandacht-scherm|Whiteboard herladen/.test(topText))
+    report('docmenu: submenu-knoppen', !!menu?.querySelector('.doc-sub-btn'))
+    const subBtns = [...(menu?.querySelectorAll('.doc-sub-btn') || [])]
+    const lesBtn = subBtns.find((b) => b.textContent.includes('Les'))
+    lesBtn?.click()
+    await sleep(20)
+    const sub = document.querySelector('#doc-menu .doc-sub')
+    report('docmenu: Les-submenu opent', !!sub)
+    report('docmenu: submenu-inhoud', /Lesklok/.test(sub?.textContent || '') && /MathDa/.test(sub?.textContent || ''))
+    report('docmenu: submenu past in viewport', (() => {
+      const r = sub?.getBoundingClientRect()
+      return !!r && r.right <= window.innerWidth + 1 && r.bottom <= window.innerHeight + 1
+    })())
+    // submenu-item klik sluit alles
+    const clk = [...(sub?.querySelectorAll('.doc-menu-item') || [])].find((b) => b.textContent.includes('Klok') && !b.textContent.includes('Lesklok'))
+    clk?.click()
+    await sleep(30)
+    report('docmenu: item-klik sluit menu', !document.getElementById('doc-menu'))
+    report('docmenu: klok-overlay staat', !!document.getElementById('wall-clock'))
+    app.wallClock?.hide()
+    // max-height/scroll vangnet
+    btn?.click()
+    await sleep(30)
+    const m2 = document.getElementById('doc-menu')
+    report('docmenu: max-height vangnet', (() => {
+      if (!m2) return false
+      const cs = getComputedStyle(m2)
+      return cs.maxHeight !== 'none' && cs.overflowY === 'auto'
+    })())
+    app._closeDocMenu?.()
+  }
+
   finish()
 }
 

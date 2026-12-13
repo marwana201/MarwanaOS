@@ -1,3 +1,5 @@
+import { t } from './i18n.js'
+
 // Lessenbibliotheek (WP-Library) — organizerende laag bóven de
 // bestaande documentbibliotheek. Boeken en hoofdstukken zijn pure
 // metadata (volgorde + namen + document_id-referenties); een les ís
@@ -389,7 +391,7 @@ export class LibraryView {
     })
   }
 
-  _confirm(title, body, okLabel = 'Verwijderen') {
+  _confirm(title, body, okLabel = t('whiteboard.lib.delete')) {
     return new Promise((resolve) => {
       const wrap = document.createElement('div')
       wrap.className = 'modal-backdrop lib-modal-wrap'
@@ -478,13 +480,13 @@ export class LibraryView {
     }
     const main = this._el('button', 'lib-item-main')
     main.type = 'button'
-    const t = this._el('span', 'lib-item-title', title)
-    main.appendChild(t)
+    const titleEl = this._el('span', 'lib-item-title', title)
+    main.appendChild(titleEl)
     if (sub) main.appendChild(this._el('span', 'lib-item-sub', sub))
     main.addEventListener('click', onOpen)
     it.appendChild(main)
     const dots = this._el('button', 'lib-item-dots', '⋯')
-    dots.type = 'button'; dots.title = 'Opties'
+    dots.type = 'button'; dots.title = t('whiteboard.lib.options')
     dots.addEventListener('click', (e) => { e.stopPropagation(); menu(e.clientX, e.clientY + 8) })
     it.addEventListener('contextmenu', (e) => { e.preventDefault(); menu(e.clientX, e.clientY) })
     it.appendChild(dots)
@@ -557,7 +559,7 @@ export class LibraryView {
     const search = document.createElement('input')
     search.className = 'lib-search'
     search.type = 'search'
-    search.placeholder = 'Zoeken in bibliotheek…'
+    search.placeholder = t('whiteboard.lib.search_placeholder')
     search.value = this.query
     search.addEventListener('input', () => {
       this.query = search.value
@@ -573,7 +575,7 @@ export class LibraryView {
     head.appendChild(wrap)
 
     const close = this._el('button', 'lib-close', '✕')
-    close.title = 'Terug naar het bord'
+    close.title = t('whiteboard.lib.back_to_board')
     close.onclick = () => this.hide()
     head.appendChild(close)
     this.el.appendChild(head)
@@ -589,17 +591,17 @@ export class LibraryView {
     this._closeMenu()
     const bookCtx = this.level?.bookId ? this.store.bookById(this.level.bookId) : null
     const items = [
-      { label: 'Nieuwe les', fn: () => this.actions.newLesson?.() },
-      { label: 'Nieuw boek', fn: async () => {
-        const n = await this._prompt('Naam van het nieuwe boek')
+      { label: t('whiteboard.lib.new_lesson'), fn: () => this.actions.newLesson?.() },
+      { label: t('whiteboard.lib.new_book'), fn: async () => {
+        const n = await this._prompt(t('whiteboard.lib.prompt_new_book'))
         if (n) { this.store.addBook(n); this.render() }
       }},
-      { label: 'Nieuw hoofdstuk', disabled: !bookCtx, fn: async () => {
-        const n = await this._prompt('Naam van het nieuwe hoofdstuk')
+      { label: t('whiteboard.lib.new_chapter'), disabled: !bookCtx, fn: async () => {
+        const n = await this._prompt(t('whiteboard.lib.prompt_new_chapter'))
         if (n) { this.store.addChapter(bookCtx.id, n); this.render() }
       }},
       ...(this.templates && this.actions.newFromTemplate
-        ? [{ label: 'Vanaf sjabloon…', fn: () => this._templatePicker() }]
+        ? [{ label: t('whiteboard.lib.from_template'), fn: () => this._templatePicker() }]
         : []),
     ]
     const r = anchor.getBoundingClientRect()
@@ -732,7 +734,7 @@ export class LibraryView {
       `${book.chapters.length} hoofdstuk${book.chapters.length === 1 ? '' : 'ken'}`))
     const add = this._el('button', 'btn lib-btn', '+ Hoofdstuk')
     add.onclick = async () => {
-      const n = await this._prompt('Naam van het nieuwe hoofdstuk')
+      const n = await this._prompt(t('whiteboard.lib.prompt_new_chapter'))
       if (n) { this.store.addChapter(book.id, n); this.render() }
     }
     head.appendChild(add)
@@ -848,21 +850,21 @@ export class LibraryView {
     const i = this.store.data.books.indexOf(book)
     const nB = this.store.data.books.length
     this._menuFor(x, y, [
-      { label: 'Openen', fn: () => { this.level = { bookId }; this.render() } },
-      { label: 'Hernoemen', fn: async () => {
-        const n = await this._prompt('Naam van het boek', book.name)
+      { label: t('whiteboard.lib.open'), fn: () => { this.level = { bookId }; this.render() } },
+      { label: t('whiteboard.lib.rename'), fn: async () => {
+        const n = await this._prompt(t('whiteboard.lib.prompt_book_name'), book.name)
         if (n) { this.store.renameBook(bookId, n); this.render() }
       }},
       '-',
-      { label: 'Omhoog', disabled: i <= 0, fn: () => { this.store.moveBook(bookId, -1); this.render() } },
-      { label: 'Omlaag', disabled: i >= nB - 1, fn: () => { this.store.moveBook(bookId, 1); this.render() } },
+      { label: t('whiteboard.lib.move_up'), disabled: i <= 0, fn: () => { this.store.moveBook(bookId, -1); this.render() } },
+      { label: t('whiteboard.lib.move_down'), disabled: i >= nB - 1, fn: () => { this.store.moveBook(bookId, 1); this.render() } },
       '-',
-      { label: 'Hoofdstuk toevoegen', fn: async () => {
-        const n = await this._prompt('Naam van het nieuwe hoofdstuk')
+      { label: t('whiteboard.lib.add_chapter'), fn: async () => {
+        const n = await this._prompt(t('whiteboard.lib.prompt_new_chapter'))
         if (n) { this.store.addChapter(bookId, n); this.render() }
       }},
       '-',
-      { label: 'Verwijderen', fn: async () => {
+      { label: t('whiteboard.lib.delete'), fn: async () => {
         const ok = await this._confirm(
           `Boek "${book.name}" verwijderen?`,
           'De hoofdstukken en lessen blijven bewaard als losse lessen — de documenten zelf worden NIET verwijderd.')
@@ -877,17 +879,17 @@ export class LibraryView {
     const i = book.chapters.indexOf(ch)
     const others = this.store.data.books.filter((b) => b.id !== bookId)
     this._menuFor(x, y, [
-      { label: 'Openen', fn: () => { this.level = { bookId, chapterId: chId }; this.render() } },
-      { label: 'Hernoemen', fn: async () => {
-        const n = await this._prompt('Naam van het hoofdstuk', ch.name)
+      { label: t('whiteboard.lib.open'), fn: () => { this.level = { bookId, chapterId: chId }; this.render() } },
+      { label: t('whiteboard.lib.rename'), fn: async () => {
+        const n = await this._prompt(t('whiteboard.lib.prompt_chapter_name'), ch.name)
         if (n) { this.store.renameChapter(bookId, chId, n); this.render() }
       }},
       '-',
-      { label: 'Omhoog', disabled: i <= 0, fn: () => { this.store.moveChapter(bookId, chId, -1); this.render() } },
-      { label: 'Omlaag', disabled: i >= book.chapters.length - 1, fn: () => { this.store.moveChapter(bookId, chId, 1); this.render() } },
-      ...(others.length ? [{ label: 'Verplaats naar boek…', fn: () => this._pickBook(bookId, chId) }] : []),
+      { label: t('whiteboard.lib.move_up'), disabled: i <= 0, fn: () => { this.store.moveChapter(bookId, chId, -1); this.render() } },
+      { label: t('whiteboard.lib.move_down'), disabled: i >= book.chapters.length - 1, fn: () => { this.store.moveChapter(bookId, chId, 1); this.render() } },
+      ...(others.length ? [{ label: t('whiteboard.lib.move_to_book'), fn: () => this._pickBook(bookId, chId) }] : []),
       '-',
-      { label: 'Verwijderen', fn: async () => {
+      { label: t('whiteboard.lib.delete'), fn: async () => {
         const ok = await this._confirm(
           `Hoofdstuk "${ch.name}" verwijderen?`,
           `${ch.lessons.length} les(s) blijven bewaard als losse lessen — de documenten zelf worden NIET verwijderd.`)
@@ -937,7 +939,7 @@ export class LibraryView {
     const foot = document.createElement('div')
     foot.className = 'modal-actions'
     const cancel = document.createElement('button')
-    cancel.className = 'btn lib-btn'; cancel.textContent = 'Sluiten'
+    cancel.className = 'btn lib-btn'; cancel.textContent = t('whiteboard.lib.close')
     cancel.onclick = () => wrap.remove()
     foot.appendChild(cancel)
     dlg.appendChild(foot)
@@ -1013,8 +1015,8 @@ export class LibraryView {
   _lessonMenu(x, y, docId) {
     const loc = this.store.locate(docId)
     const items = [
-      { label: 'Openen', fn: () => this._openLesson(docId) },
-      { label: 'Hernoemen', fn: async () => {
+      { label: t('whiteboard.lib.open'), fn: () => this._openLesson(docId) },
+      { label: t('whiteboard.lib.rename'), fn: async () => {
         const n = await this._prompt('Naam van de les', this._docName(docId))
         if (n) { this.actions.renameLesson?.(docId, n); this.render() }
       }},
@@ -1028,10 +1030,10 @@ export class LibraryView {
       const owner = loc.chapter
       const i = loc.index
       items.push(
-        { label: 'Omhoog', disabled: i <= 0, fn: () => {
+        { label: t('whiteboard.lib.move_up'), disabled: i <= 0, fn: () => {
           this.store.moveLesson(docId, { chapter: owner }, i - 1); this.render()
         }},
-        { label: 'Omlaag', disabled: i >= owner.lessons.length - 1, fn: () => {
+        { label: t('whiteboard.lib.move_down'), disabled: i >= owner.lessons.length - 1, fn: () => {
           this.store.moveLesson(docId, { chapter: owner }, i + 1); this.render()
         }})
     } else {
@@ -1039,12 +1041,12 @@ export class LibraryView {
       const loose = this._vm().loose
       const looseIdx = loose.findIndex((l) => l.id === docId)
       items.push(
-        { label: 'Omhoog', disabled: looseIdx <= 0, fn: () => {
+        { label: t('whiteboard.lib.move_up'), disabled: looseIdx <= 0, fn: () => {
           const ids = loose.map((l) => l.id)
           ids.splice(looseIdx, 1); ids.splice(looseIdx - 1, 0, docId)
           this.store.setLooseOrder(ids); this.render()
         }},
-        { label: 'Omlaag', disabled: looseIdx < 0 || looseIdx >= loose.length - 1, fn: () => {
+        { label: t('whiteboard.lib.move_down'), disabled: looseIdx < 0 || looseIdx >= loose.length - 1, fn: () => {
           const ids = loose.map((l) => l.id)
           ids.splice(looseIdx, 1); ids.splice(looseIdx + 1, 0, docId)
           this.store.setLooseOrder(ids); this.render()

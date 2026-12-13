@@ -1,1 +1,34 @@
-<!doctype html><html><body style="margin:0;background:#0b1220;color:#e5eef8;font:14px system-ui"><main style="max-width:900px;margin:auto;padding:16px"><canvas id="preview" width="800" height="480" style="width:100%;background:#111b2e;border-radius:12px"></canvas><section style="display:flex;gap:10px;align-items:center;margin-top:12px"><button id="play">Play/pause</button><button id="stop">Stop</button><input id="timeline" type="range" min="0" max="1" value="0" style="flex:1"><span id="time">0 / 0 ms</span><select id="speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select></section><p id="status">Verbinden…</p></main><script type="module" src="./src/math/animationPreviewApp.js"></script></body></html>
+<!doctype html>
+<html lang="nl"><head><meta charset="utf-8"><title>Animatie-preview</title><style>
+  :root{--bg:#0b1220;--panel:#111b2e;--line:#22304d;--text:#e5eef8;--muted:#8fa3c4;--accent:#7aa2ff}
+  *{box-sizing:border-box}
+  body{margin:0;background:radial-gradient(1200px 600px at 50% -10%,#16233c 0%,var(--bg) 60%);color:var(--text);font:14px/1.45 "Segoe UI",system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased}
+  main{max-width:920px;margin:0 auto;padding:20px 16px 28px}
+  h1{font-size:15px;font-weight:600;letter-spacing:.02em;margin:0 0 2px;color:var(--text)}
+  .sub{font-size:12px;color:var(--muted);margin:0 0 14px}
+  canvas{display:block;width:100%;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 12px 40px rgba(0,0,0,.45)}
+  section.controls{display:flex;gap:10px;align-items:center;margin-top:14px;padding:10px 12px;background:rgba(17,27,46,.72);border:1px solid var(--line);border-radius:12px;backdrop-filter:blur(8px)}
+  button{appearance:none;border:1px solid var(--line);background:#1a2740;color:var(--text);font:12px/1 "Segoe UI",system-ui,sans-serif;font-weight:600;padding:8px 14px;border-radius:9px;cursor:pointer;transition:background .15s,border-color .15s}
+  button:hover{background:#22314f;border-color:#33507f}
+  button:active{transform:translateY(1px)}
+  input[type=range]{accent-color:var(--accent);flex:1;height:22px;cursor:pointer}
+  select{appearance:none;border:1px solid var(--line);background:#1a2740;color:var(--text);font:12px "Segoe UI",system-ui,sans-serif;padding:7px 10px;border-radius:9px;cursor:pointer}
+  #time{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;min-width:110px;text-align:right}
+  #params{margin-top:12px}
+  #params>div{background:rgba(17,27,46,.72);border:1px solid var(--line);border-radius:12px;padding:10px 14px}
+  #status{font-size:11px;color:var(--muted);margin:10px 2px 0;min-height:14px}
+</style></head>
+<body><main>
+<h1>Animatie-preview</h1>
+<p class="sub">Interactieve wiskundige animatie — sleep de parameters om de constructie live aan te passen.</p>
+<canvas id="preview" width="800" height="480"></canvas>
+<section class="controls">
+<button id="play" type="button">Play/pause</button>
+<button id="stop" type="button">Stop</button>
+<input id="timeline" type="range" min="0" max="1" value="0" aria-label=" Tijdlijn">
+<span id="time">0 / 0 ms</span>
+<select id="speed" aria-label="Snelheid"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+</section>
+<section id="params"></section>
+<p id="status">Verbinden…</p>
+</main><script type="module" src="./src/math/animationPreviewApp.js"></script></body></html>

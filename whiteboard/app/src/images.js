@@ -20,6 +20,8 @@ const loadImage = (src) => new Promise((resolve, reject) => {
 })
 
 /** Crop-rechthoek in BRON-pixels → genormaliseerde clamp. */
+import { t } from './i18n.js'
+
 export function clampCrop(rect, w, h) {
   const x = Math.max(0, Math.min(w - 1, rect.x))
   const y = Math.max(0, Math.min(h - 1, rect.y))
@@ -121,11 +123,11 @@ export class ImageTools {
       this.bar = document.createElement('div')
       this.bar.className = 'img-bar'
       this.bar.innerHTML = `
-        <button data-a="crop" title="Bijsnijden">⬚ Bijsnijden</button>
-        <button data-a="rot" title="90° draaien">⟳ Draaien</button>
-        <button data-a="flipH" title="Spiegelen horizontaal">⇋</button>
-        <button data-a="flipV" title="Spiegelen verticaal">⇅</button>
-        <button data-a="replace" title="Vervang afbeelding">⇄ Vervang</button>`
+        <button data-a="crop" title="${t('whiteboard.images.crop')}">⬚ ${t('whiteboard.images.crop')}</button>
+        <button data-a="rot" title="${t('whiteboard.images.rotate_title')}">⟳ ${t('whiteboard.images.rotate')}</button>
+        <button data-a="flipH" title="${t('whiteboard.images.flip_h')}">⇋</button>
+        <button data-a="flipV" title="${t('whiteboard.images.flip_v')}">⇅</button>
+        <button data-a="replace" title="${t('whiteboard.images.replace_title')}">⇄ ${t('whiteboard.images.replace')}</button>`
       this.bar.addEventListener('click', (e) => {
         const a = e.target.closest('button')?.dataset.a
         if (a) this._act(a)
@@ -142,6 +144,16 @@ export class ImageTools {
     left = Math.max(8, Math.min(bw - bwid - 8, left))
     let top = p1.y - 44
     if (top < 8) top = p2.y + 12 // geen ruimte boven → onder
+    // de generieke selectie-balk (uitlijnen/sluiten) zweeft óók boven
+    // de selectie — zet deze balk er direct boven, of eronder als de
+    // bovenkant geen ruimte biedt. Nooit eroverheen.
+    const selBar = board.querySelector('.sel-bar')
+    if (selBar && selBar.style.display !== 'none' && selBar.offsetHeight) {
+      const imgH = this.bar.offsetHeight || 30
+      let t2 = selBar.offsetTop - imgH - 4
+      if (t2 < 8) t2 = selBar.offsetTop + selBar.offsetHeight + 4
+      top = t2
+    }
     this.bar.style.left = left + 'px'
     this.bar.style.top = Math.max(8, Math.min(bh - 50, top)) + 'px'
   }
@@ -254,6 +266,9 @@ export class ImageTools {
 
     const down = (e) => {
       if (e.button !== 0) return
+      // de knoppenbalk (Toepassen/Annuleren) zit ín ov — een klik
+      // daarop mag de crop-rect niet resetten
+      if (e.target.closest?.('.img-crop-bar')) return
       const l = toLocal(e)
       const rr = this._crop.rect
       const [x1, y1] = [ed.pageToScreen(rr.x, rr.y).x, ed.pageToScreen(rr.x, rr.y).y]

@@ -6,6 +6,8 @@
 // Semantiek: '%' is postfixPercentage → "15%" = 0.15, dus
 // "80*15%" = 12 ("15% van 80"). Cosmetisch consistent en klassikaal.
 
+import { t } from './i18n.js'
+
 // ---------- pure parser (getest zonder DOM) -------------------------------
 
 function tokenize(src) {
@@ -143,10 +145,10 @@ export class Calculator {
     this.el.className = 'calc-overlay'
     this.el.innerHTML = `
       <div class="calc-head" data-drag>
-        <span class="calc-title">Rekenmachine</span>
+        <span class="calc-title">${t('whiteboard.calc.title')}</span>
         <span class="calc-actions">
-          <button class="calc-mini" data-copy title="Resultaat kopiëren">⧉</button>
-          <button class="calc-mini" data-close title="Verbergen">✕</button>
+          <button class="calc-mini" data-copy title="${t('whiteboard.calc.copy_title')}">⧉</button>
+          <button class="calc-mini" data-close title="${t('whiteboard.calc.hide_title')}">✕</button>
         </span>
       </div>
       <div class="calc-display"><div class="calc-expr" data-expr></div><div class="calc-res" data-res></div></div>
@@ -231,7 +233,7 @@ export class Calculator {
   _flashErr() {
     const r = this.el?.querySelector('[data-res]')
     if (!r) return
-    r.textContent = 'Fout'
+    r.textContent = t('whiteboard.calc.error')
     r.classList.add('calc-err')
     setTimeout(() => r.classList.remove('calc-err'), 600)
   }

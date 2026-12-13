@@ -21,6 +21,11 @@ import { compileFunc, funcY } from './func.js'
 import { FONTS, pageBounds, newId } from '../../../quickdraw/packages/core/src/index.js'
 import { isEditable } from '../dom.js'
 import { marqueeHits } from '../../../quickdraw/packages/core/src/shapes.js'
+import {
+  cmapModeEnter, cmapModeExit, cmapDown, cmapMove, cmapUp,
+  cmapKey, cmapDbl, cmapContextItems,
+} from '../conceptmap/interact.js'
+import { renderConceptChrome } from '../conceptmap/render.js'
 
 export class MathOverlay {
   // hooks: { getEditor(), getPage(), getCfg(), onSceneChanged() }
@@ -95,6 +100,7 @@ export class MathOverlay {
   }
 
   destroy() {
+    if (this.mode === 'cmap') cmapModeExit(this)
     if (this._raf) { cancelAnimationFrame(this._raf); this._raf = 0 }
     this.canvas.remove()
   }
@@ -104,6 +110,10 @@ export class MathOverlay {
     // lopende math-drags annuleren + pre-gesture staat herstellen
     // (modustoewijzing mag nooit een half-afgeronde sleep achterlaten)
     this._abortGestures()
+    // conceptmap-runtime opruimen bij moduswissel (paginawissel,
+    // toolbar, Escape): editor+draf+selectie leven alleen in 'cmap'
+    if (this.mode === 'cmap' && mode !== 'cmap') cmapModeExit(this)
+    if (mode === 'cmap') cmapModeEnter(this)
     this.mode = mode
     this.armed = null
     this.drag = null
@@ -130,7 +140,8 @@ export class MathOverlay {
     }
     this.selection.clear()
     this.canvas.style.pointerEvents = mode === 'none' ? 'none' : 'auto'
-    this.canvas.style.cursor = mode === 'insert' ? 'crosshair' : mode === 'select' ? 'default' : 'none'
+    this.canvas.style.cursor = mode === 'insert' ? 'crosshair'
+      : (mode === 'select' || mode === 'cmap') ? 'default' : 'none'
     this._flushRender()
     this.hooks.onSelectionChange?.()
     this._state()
@@ -1400,6 +1411,10 @@ export class MathOverlay {
     if (this._pointers.size > 0) return
     this._pointers.add(e.pointerId)
     this._activePid = e.pointerId
+    // conceptmap-modus: eigen domein — geen math/QD-hit of insert
+    if (this.mode === 'cmap') {
+      if (cmapDown(this, e)) { this._state(); return }
+    }
     const m = this._toMath(e)
     if (this.mode === 'insert' && this.armed) {
       if (this.armed.construct) { this._constructClick(e); return }
@@ -1543,6 +1558,7 @@ export class MathOverlay {
   _move(e) {
     // aan QD overgedragen gebaar: events.spiegel naar ed.canvas
     if (e.pointerId === this._qdFwd) { this._forward(e, 'pointermove'); return }
+    if (this.mode === 'cmap') { cmapMove(this, e); return }
     if (this.mdrag) { this._mdragMove(e); return }
     if (this.mode === 'insert' && this.armed) {
       if (this.armed.construct) this.armed.cursor = this._toMath(e)
@@ -1678,6 +1694,12 @@ export class MathOverlay {
     // mag een lopende sleep niet beëindigen
     if (this._activePid != null && e.pointerId !== this._activePid) return
     this._activePid = null
+    if (this.mode === 'cmap') {
+      cmapUp(this, e)
+      this._flushRender()
+      this._state()
+      return
+    }
     // mixed translate (U3-C): commit of annuleren — voor alle
     // andere sessie-types
     if (this.mdrag) { this._mdragUp(e); return }
@@ -1789,24 +1811,43 @@ export class MathOverlay {
   // rechtermuisklik op een functiegrafiek → contextmenu via hook
   // (menu zelf leeft in main.js; overlay detecteert alleen de hit)
   _context(e) {
+    // conceptmap: items leven in conceptmap/interact.js; de
+    // ContextMenu-laag opent ze via de onCmapMenu-hook (main.js)
+    if (this.mode === 'cmap') {
+      e.preventDefault(); e.stopPropagation()
+      const items = cmapContextItems(this, e)
+      if (items) this.hooks.onCmapMenu?.(e, items)
+      return
+    }
     if (this.mode !== 'select') return
     const { sx, sy } = this._evPos(e)
     const m = this._toMath(e)
     const objs = this._objects()
     const env = this._hitEnv(sx, sy)
-    let fn = null
+    let fn = null, hitObj = null
     for (let i = objs.length - 1; i >= 0; i--) {
       const o = objs[i]
       if (o.type === 'function' && this._hitFunctionPx(o, sx, sy, this._tolPx() + 4, 200)) { fn = o; break }
-      if (hitTestObject(o, m, this._tol(), env)) break // ander object ligt erbovenop
+      if (hitTestObject(o, m, this._tol(), env)) { hitObj = o; break } // ander object ligt erbovenop
     }
-    if (fn) {
+    // functiegrafieken (curve én label/doos) houden hun eigen,
+    // rijkere menu; overig math-object → generiek objectmenu
+    const target = fn || (hitObj?.type === 'function' ? hitObj : null)
+    if (target) {
       e.preventDefault(); e.stopPropagation()
-      this.hooks.onFuncMenu?.(e, fn, m)
+      this.hooks.onFuncMenu?.(e, target, m)
+    } else if (hitObj) {
+      e.preventDefault(); e.stopPropagation()
+      this.hooks.onObjectMenu?.(e, hitObj, m)
     }
   }
 
   _dbl(e) {
+    // conceptmap: dubbelklik op een blok → inline teksteditor
+    if (this.mode === 'cmap') {
+      if (cmapDbl(this, e)) { e.stopPropagation(); e.preventDefault(); this._state() }
+      return
+    }
     // dubbelklik op een formule in select-modus → editor openen
     if (this.mode === 'select') {
       const m = this._toMath(e)
@@ -1844,6 +1885,13 @@ export class MathOverlay {
     // blijven leidend. Geen stop/preventDefault: het target houdt
     // controle over zijn eigen events.
     const editable = isEditable(e.target) || !!this.hooks.getEditor?.()?.editing
+    // conceptmap-modus: eigen toetsenborddomein (Ctrl+Z/Y unified,
+    // Delete, Escape-hiërarchie, Ctrl+A/D). Bewerkbare targets
+    // (inline editor, inputs) gaan volledig door.
+    if (this.mode === 'cmap' && !editable) {
+      if (cmapKey(this, e)) { e.stopImmediatePropagation(); e.preventDefault() }
+      return
+    }
     // Ctrl+A is universeel (U3-E §1): selecteert beide domeinen in élke
     // modus — óók in 'none'/insert — en activeert select-modus indien
     // nodig. In bewerkbare context = native select-all-tekst.
@@ -2049,6 +2097,13 @@ export class MathOverlay {
           ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'
         }
       }
+    }
+
+    // conceptmap-chrome (selectieranden, plusknoppen, grip,
+    // connect-preview, marquee): eigen domein, geen math-tekening
+    if (this.mode === 'cmap') {
+      renderConceptChrome(ctx, this)
+      return
     }
 
     if (this.mode === 'none') return

@@ -1,3 +1,5 @@
+import { t } from '../i18n.js'
+
 // Wiskundig objectmodel — matemática coordinaten, los van Quickdraw-store.
 // Elk object: {id, type, visible, locked, color, label, props, pts[]}
 // pts = array van {x,y} in WISKUNDEcoördinaten (dus mee-bewegend met
@@ -16,56 +18,57 @@ import {
   centroidOf, incenterOf, tangentFromPointLines,
   GEO_STATUS,
 } from './solve.js'
+import { FORMULA_VERSION } from './formula.js'
 
 export const OBJECT_TYPES = {
   animation: { label: 'Math Animation', cat: 'animatie', clicks: 0, minPts: 1 },
-  point:     { label: 'Punt',            cat: 'meetkunde', clicks: 1, minPts: 1 },
-  coordinatenpunt: { label: 'Coördinatenpunt', cat: 'coordinaten', clicks: 0, minPts: 1, dialog: 'xy' },
-  segment:   { label: 'Lijnstuk',        cat: 'meetkunde', clicks: 2, minPts: 2 },
-  line:      { label: 'Rechte',          cat: 'meetkunde', clicks: 2, minPts: 2 },
-  ray:       { label: 'Halve rechte',    cat: 'meetkunde', clicks: 2, minPts: 2 },
-  vector:    { label: 'Vector',          cat: 'meetkunde', clicks: 2, minPts: 2 },
-  vectorOrigin: { label: 'Vector uit oorsprong', cat: 'coordinaten', clicks: 1, minPts: 2, fromOrigin: true },
-  circle:    { label: 'Cirkel',          cat: 'meetkunde', clicks: 2, minPts: 2 }, // middelpunt + randpunt
-  triangle:  { label: 'Driehoek',        cat: 'meetkunde', clicks: 3, minPts: 3, closed: true },
-  polygon:   { label: 'Veelhoek',        cat: 'meetkunde', clicks: 0, minPts: 3, closed: true, freehand: true },
-  angle:     { label: 'Hoek',            cat: 'meetkunde', clicks: 3, minPts: 3 },
-  function:  { label: 'Functie',         cat: 'algebra',   clicks: 0, minPts: 0, dialog: 'expr' },
-  expressie: { label: 'Wiskundige uitdrukking', cat: 'algebra', clicks: 0, minPts: 1, dialog: 'exprtext' },
-  formule:   { label: 'Formule (WYSIWYG)', cat: 'algebra', clicks: 1, minPts: 1, dialog: 'formula' },
-  numberline:{ label: 'Getallenlijn',    cat: 'coordinaten', clicks: 0, minPts: 0, dialog: 'numberline' },
+  point: { get label() { return t('whiteboard.math_obj.point') },            cat: 'meetkunde', clicks: 1, minPts: 1 },
+  coordinatenpunt: { get label() { return t('whiteboard.math_obj.coordinatenpunt') }, cat: 'coordinaten', clicks: 0, minPts: 1, dialog: 'xy' },
+  segment: { get label() { return t('whiteboard.math_obj.segment') },        cat: 'meetkunde', clicks: 2, minPts: 2 },
+  line: { get label() { return t('whiteboard.math_obj.line') },          cat: 'meetkunde', clicks: 2, minPts: 2 },
+  ray: { get label() { return t('whiteboard.math_obj.ray') },    cat: 'meetkunde', clicks: 2, minPts: 2 },
+  vector: { get label() { return t('whiteboard.math_obj.vector') },          cat: 'meetkunde', clicks: 2, minPts: 2 },
+  vectorOrigin: { get label() { return t('whiteboard.math_obj.vectorOrigin') }, cat: 'coordinaten', clicks: 1, minPts: 2, fromOrigin: true },
+  circle: { get label() { return t('whiteboard.math_obj.circle') },          cat: 'meetkunde', clicks: 2, minPts: 2 }, // middelpunt + randpunt
+  triangle: { get label() { return t('whiteboard.math_obj.triangle') },        cat: 'meetkunde', clicks: 3, minPts: 3, closed: true },
+  polygon: { get label() { return t('whiteboard.math_obj.polygon') },        cat: 'meetkunde', clicks: 0, minPts: 3, closed: true, freehand: true },
+  angle: { get label() { return t('whiteboard.math_obj.angle') },            cat: 'meetkunde', clicks: 3, minPts: 3 },
+  function: { get label() { return t('whiteboard.math_obj.function') },         cat: 'algebra',   clicks: 0, minPts: 0, dialog: 'expr' },
+  expressie: { get label() { return t('whiteboard.math_obj.expressie') }, cat: 'algebra', clicks: 0, minPts: 1, dialog: 'exprtext' },
+  formule: { get label() { return t('whiteboard.math_obj.formule') }, cat: 'algebra', clicks: 1, minPts: 1, dialog: 'formula' },
+  numberline: { get label() { return t('whiteboard.math_obj.numberline') },    cat: 'coordinaten', clicks: 0, minPts: 0, dialog: 'numberline' },
   // G0-C constructiegeometrie: clicks:0 — invoer loopt via
   // armConstruct (anker-objecten aanklikken, geen vrije punten).
   // anchors = autoritatieve dependencies; pts = solver-cache.
-  midpoint:    { label: 'Middelpunt',       cat: 'constructie', clicks: 0, minPts: 1, construct: true },
-  perpBisector:{ label: 'Middelloodlijn',   cat: 'constructie', clicks: 0, minPts: 2, construct: true },
-  parLine:     { label: 'Evenwijdige lijn', cat: 'constructie', clicks: 0, minPts: 3, construct: true },
-  perpLine:    { label: 'Loodrechte lijn',  cat: 'constructie', clicks: 0, minPts: 3, construct: true },
+  midpoint: { get label() { return t('whiteboard.math_obj.midpoint') },       cat: 'constructie', clicks: 0, minPts: 1, construct: true },
+  perpBisector: { get label() { return t('whiteboard.math_obj.perpBisector') },   cat: 'constructie', clicks: 0, minPts: 2, construct: true },
+  parLine: { get label() { return t('whiteboard.math_obj.parLine') }, cat: 'constructie', clicks: 0, minPts: 3, construct: true },
+  perpLine: { get label() { return t('whiteboard.math_obj.perpLine') },  cat: 'constructie', clicks: 0, minPts: 3, construct: true },
   // G0-D2: snijpunt + loodrechte projectie — punt-output
-  lineIntersection: { label: 'Snijpunt',              cat: 'constructie', clicks: 0, minPts: 2, construct: true },
-  perpFoot:        { label: 'Loodrechte projectie',  cat: 'constructie', clicks: 0, minPts: 2, construct: true },
+  lineIntersection: { get label() { return t('whiteboard.math_obj.lineIntersection') },              cat: 'constructie', clicks: 0, minPts: 2, construct: true },
+  perpFoot: { get label() { return t('whiteboard.math_obj.perpFoot') },  cat: 'constructie', clicks: 0, minPts: 2, construct: true },
   // G0-D3: hoekbissectrice — anchors [A,V,B], props.branch
   // 'internal'(default)/'external'; oneindige lijn through V
-  angleBisector:   { label: 'Bissectrice',           cat: 'constructie', clicks: 0, minPts: 3, construct: true },
+  angleBisector: { get label() { return t('whiteboard.math_obj.angleBisector') },           cat: 'constructie', clicks: 0, minPts: 3, construct: true },
   // G0-D4: snijpunt van een oneindige lijn met een cirkel —
   // anchors […lijndef, circleId]; props.branch 'first'|'second'
   // (parameterorde langs de lijndefinitie; default 'first')
-  lineCircleIntersection: { label: 'Snijpunt met cirkel', cat: 'constructie', clicks: 0, minPts: 1, construct: true },
+  lineCircleIntersection: { get label() { return t('whiteboard.math_obj.lineCircleIntersection') }, cat: 'constructie', clicks: 0, minPts: 1, construct: true },
   // G0-D5: afhankelijke lijn door twee punten + afhankelijke
   // cirkel door drie punten (circumcircle). pts = solver-cache.
-  lineThrough:   { label: 'Lijn door twee punten', cat: 'constructie', clicks: 0, minPts: 2, construct: true },
-  circle3pts:    { label: 'Cirkel door drie punten', cat: 'constructie', clicks: 0, minPts: 3, construct: true },
+  lineThrough: { get label() { return t('whiteboard.math_obj.lineThrough') }, cat: 'constructie', clicks: 0, minPts: 2, construct: true },
+  circle3pts: { get label() { return t('whiteboard.math_obj.circle3pts') }, cat: 'constructie', clicks: 0, minPts: 3, construct: true },
   // G0-D6: raaklijnen — tangentAt: 1 circle-anker (randpunt=pts[1]);
   // tangentFromPoint: [puntId, circleId] + props.branch
   // 'first'|'second' (links/rechts van de georiënteerde c→p-richting)
-  tangentAt:          { label: 'Raaklijn in cirkelpunt', cat: 'constructie', clicks: 0, minPts: 1, construct: true },
-  tangentFromPoint:   { label: 'Raaklijnen vanuit punt',  cat: 'constructie', clicks: 0, minPts: 2, construct: true },
+  tangentAt: { get label() { return t('whiteboard.math_obj.tangentAt') }, cat: 'constructie', clicks: 0, minPts: 1, construct: true },
+  tangentFromPoint: { get label() { return t('whiteboard.math_obj.tangentFromPoint') },  cat: 'constructie', clicks: 0, minPts: 2, construct: true },
   // G0-D7: driehoekcentra — anchors exact [A,B,C] (punt-kinds),
   // output = één afhankelijk punt. Collineair → DEGENERATE
   // (productkeuze: driehoekcentrum vereist echte driehoek).
-  centroid:      { label: 'Zwaartepunt', cat: 'constructie', clicks: 0, minPts: 3, construct: true },
-  incenter:      { label: 'Incentrum',    cat: 'constructie', clicks: 0, minPts: 3, construct: true },
-  circumcenter:  { label: 'Omcentrum',    cat: 'constructie', clicks: 0, minPts: 3, construct: true },
+  centroid: { get label() { return t('whiteboard.math_obj.centroid') }, cat: 'constructie', clicks: 0, minPts: 3, construct: true },
+  incenter: { get label() { return t('whiteboard.math_obj.incenter') },    cat: 'constructie', clicks: 0, minPts: 3, construct: true },
+  circumcenter: { get label() { return t('whiteboard.math_obj.circumcenter') },    cat: 'constructie', clicks: 0, minPts: 3, construct: true },
 }
 
 export const INSERT_LIBRARY = [
@@ -142,7 +145,7 @@ export function createObject(type, pts = [], extra = {}) {
     const aspect = Number.isFinite(extra.aspect) && extra.aspect > 0 ? extra.aspect : 3
     const h = Number.isFinite(extra.h) && extra.h > 0 ? extra.h : 0.9
     o.props = {
-      v: 1,
+      v: FORMULA_VERSION,
       mathjson: mj,
       latex,
       w: h * aspect,

@@ -95,7 +95,7 @@ const DOCK_NAMES = ['select', 'hand', 'draw', 'highlight', 'eraser', 'laser', 'l
 // what gives way first as the frame narrows (select and draw never yield)
 const DROP_ORDER = ['hand', 'laser', 'line', 'note', 'image', 'highlight', 'text', 'eraser', 'geo']
 
-export function buildUI(editor, { hidden = false, onSave, themeToggle = true, gridControl = true } = {}) {
+export function buildUI(editor, { hidden = false, onSave, themeToggle = true, gridControl = true, geoExtras = null } = {}) {
   const root = editor.container
   // menu switches the host can drop — an app that owns its own theme chrome
   // doesn't want a second control for it on the canvas
@@ -172,6 +172,18 @@ export function buildUI(editor, { hidden = false, onSave, themeToggle = true, gr
           closePopover()
         })
         p.appendChild(ab)
+        // extra items van de host (bijv. Conceptmap)
+        for (const ex of geoExtras || []) {
+          const xb = el('button', 'qd-geo-extra')
+          xb.textContent = ex.label
+          if (ex.title) xb.title = ex.title
+          xb.addEventListener('click', (ev) => {
+            ev.stopPropagation()
+            closePopover()
+            ex.onSelect?.()
+          })
+          p.appendChild(xb)
+        }
       }
     }, b)
   }

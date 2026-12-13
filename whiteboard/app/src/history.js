@@ -7,6 +7,7 @@
 // de undo- en redo-stack:
 //   { t:'q', diff }                      Quickdraw: composed netDiff
 //   { t:'m', before, after }             Math: JSON-snapshots van objects[]
+//   { t:'c', before, after }             Conceptmap: JSON-snapshots van maps[]
 //   { t:'x', qDiff, mBefore, mAfter }    Mixed (U3-C+): beide domeinen
 //
 // Toepassingsvolgorde (spec §5): een entry wordt pas van stack gewisseld
@@ -22,6 +23,7 @@
 
 import { invertDiff, isDiffEmpty, netDiff } from '../../quickdraw/packages/core/src/store.js'
 import { restoreMathObjects } from './math/objects.js'
+import { restoreConceptMaps } from './conceptmap/model.js'
 
 export const UNI_HIST_CAP = 256
 
@@ -41,7 +43,7 @@ export function uniPush(page, entry) {
     const d = netDiff(e.diff)
     if (isDiffEmpty(d)) return false
     e = { t: 'q', diff: d }
-  } else if (e.t === 'm') {
+  } else if (e.t === 'm' || e.t === 'c') {
     if (e.before === e.after) return false
   } else if (e.t === 'x') {
     const qd = netDiff(e.qDiff || {})
@@ -89,6 +91,10 @@ function applyEntry(page, e, dir) {
   }
   if (e.t === 'm') {
     restoreMathObjects(page, dir === 'undo' ? e.before : e.after)
+    return true
+  }
+  if (e.t === 'c') {
+    restoreConceptMaps(page, dir === 'undo' ? e.before : e.after)
     return true
   }
   // 'x': qd eerst, daarna math; bij math-falen wordt qd gecompenseerd.

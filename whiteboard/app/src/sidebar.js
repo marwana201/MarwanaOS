@@ -3,6 +3,8 @@
 // contextmenu per pagina (toetsenbordtoegankelijk alternatief voor drag&drop).
 // De component is "domme" UI: alle mutaties lopen via handlers naar de App.
 
+import { t } from './i18n.js'
+
 const ICON_DUP = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"/></svg>`
 const ICON_DEL = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>`
 const ICON_ADD = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>`
@@ -92,22 +94,22 @@ export class Sidebar {
     meta.className = 'pg-meta'
     const name = document.createElement('span')
     name.className = 'pg-name'
-    name.textContent = page.page_name || `Pagina ${index + 1}`
+    name.textContent = page.page_name || t('whiteboard.sidebar.page_n', { n: index + 1 })
     name.title = name.textContent
     const menuBtn = document.createElement('button')
     menuBtn.className = 'pg-act pg-menu-btn'
     menuBtn.innerHTML = ICON_MENU
-    menuBtn.title = 'Pagina-opties'
+    menuBtn.title = t('whiteboard.sidebar.page_options')
     const actions = document.createElement('span')
     actions.className = 'pg-actions'
     const bDup = document.createElement('button')
     bDup.className = 'pg-act'
     bDup.innerHTML = ICON_DUP
-    bDup.title = 'Dupliceren'
+    bDup.title = t('whiteboard.sidebar.duplicate')
     const bDel = document.createElement('button')
     bDel.className = 'pg-act danger'
     bDel.innerHTML = ICON_DEL
-    bDel.title = 'Verwijderen'
+    bDel.title = t('whiteboard.sidebar.delete')
     actions.appendChild(bDup)
     actions.appendChild(bDel)
     meta.appendChild(name)

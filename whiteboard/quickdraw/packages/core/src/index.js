@@ -47,6 +47,7 @@ export function createQuickdraw(opts) {
     onSave: opts.onSave,
     themeToggle: opts.themeToggle,
     gridControl: opts.gridControl,
+    geoExtras: opts.geoExtras,
   })
   const watermark = opts.watermark === false ? null : buildWatermark(editor)
   return {

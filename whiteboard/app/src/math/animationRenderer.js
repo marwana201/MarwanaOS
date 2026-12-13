@@ -17,10 +17,31 @@ export class CanvasAnimationRenderer {
       else if (['segment', 'line', 'vector', 'arrow'].includes(e.type) && pts.length >= 2) { ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y); ctx.lineTo(pts[1].x, pts[1].y); ctx.stroke() }
       else if (e.type === 'circle' && pts[0] && finite(e.radius)) { ctx.beginPath(); ctx.arc(pts[0].x, pts[0].y, e.radius * z, 0, Math.PI * 2); ctx.stroke() }
       else if (['polygon', 'area', 'surface', 'plane'].includes(e.type) && pts.length >= 3) { ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y); for (const p of pts.slice(1)) ctx.lineTo(p.x, p.y); ctx.closePath(); ctx.globalAlpha = .18; ctx.fill(); ctx.globalAlpha = 1; ctx.stroke() }
-      else if (['label', 'formula', 'matrix'].includes(e.type) && (e.text || e.text_key || e.expression)) { const p = pts[0] || { x: 12, y: 20 }; ctx.font = `${14 * dpr}px system-ui`; ctx.fillText(e.text || e.text_key || e.expression, p.x, p.y) }
-      else if (['curve', 'histogram', 'distribution', 'solid', 'axes'].includes(e.type)) { const p = pts[0] || { x: 12, y: 20 }; ctx.font = `${12 * dpr}px system-ui`; ctx.fillText(e.expression || e.type, p.x, p.y) }
+      else if (['label', 'formula', 'matrix'].includes(e.type) && (e.text || e.text_key || e.expression)) { const p = pts[0] || { x: 12, y: 20 }; drawLabel(ctx, e.text || e.text_key || e.expression, p, z, dpr, c) }
+      else if (['curve', 'histogram', 'distribution', 'solid', 'axes'].includes(e.type)) { const p = pts[0] || { x: 12, y: 20 }; drawLabel(ctx, e.expression || e.type, p, z, dpr, c, 0.85) }
     }
     ctx.restore()
   }
 }
 const finite = (n) => typeof n === 'number' && Number.isFinite(n)
+// Tekst schaalt mee met de camera-zoom (was constant 14px -> te klein
+// ten opzichte van de geometrie) en krijgt een subtiele halo zodat
+// labels leesbaar blijven over lijnen en vlakken.
+const LABEL_FONT = '"Segoe UI", system-ui, -apple-system, sans-serif'
+function drawLabel (ctx, text, p, z, dpr, color, scale = 1) {
+  const px = Math.max(11, Math.min(30, 1.4 * z * scale))
+  ctx.save()
+  ctx.font = `${px}px ${LABEL_FONT}`
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'alphabetic'
+  // halo: darken door een breder stroke in de achtergrondkleur
+  ctx.lineJoin = 'round'
+  if (typeof ctx.strokeText === 'function') {
+    ctx.strokeStyle = 'rgba(6, 12, 24, 0.85)'
+    ctx.lineWidth = Math.max(2, px * 0.18)
+    ctx.strokeText(text, p.x, p.y)
+  }
+  ctx.fillStyle = color
+  ctx.fillText(text, p.x, p.y)
+  ctx.restore()
+}

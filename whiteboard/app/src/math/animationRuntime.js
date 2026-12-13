@@ -1,7 +1,7 @@
 // Declarative MarwanaMathAnimation runtime. No network, AI, eval or DOM.
 export const ANIMATION_FORMAT = 'MarwanaMathAnimation'
 export const ANIMATION_SCHEMA_VERSION = 1
-import { normalizeParameters, clampParameter, resolveDynamicScene } from './animationDynamics.js'
+import { normalizeParameters, clampParameter, resolveDynamicScene, applyDerivedParameters } from './animationDynamics.js'
 export const ANIMATION_TYPES = new Set(['point', 'segment', 'line', 'circle', 'polygon', 'curve', 'slider', 'locus', 'label', 'formula', 'vector', 'area', 'axes', 'surface', 'solid', 'matrix', 'histogram', 'distribution', 'arrow', 'plane'])
 export const ANIMATION_ACTIONS = new Set(['show', 'hide', 'create', 'remove', 'move', 'morph', 'set', 'highlight', 'unhighlight', 'camera'])
 export const ANIMATION_INTERPOLATIONS = new Set(['linear', 'ease_in', 'ease_out', 'ease_in_out', 'step'])
@@ -71,13 +71,14 @@ export class AnimationRuntime {
     this.duration = spec.duration_ms; this.loop = !!spec.loop
     this.parameterDefinitions = clone(spec.scene.parameters || {})
     this.parameters = normalizeParameters(spec.scene.parameters || {})
+    applyDerivedParameters(this.parameterDefinitions, this.parameters)
     this.initial = new Map(spec.scene.entities.map((e) => [e.id, registry.normalize(e)]))
   }
   normalizeTime (time) {
     if (!finite(time)) throw new Error('Tijd moet eindig zijn')
     const t = Math.max(0, Math.trunc(time)); return this.loop ? t % this.duration : Math.min(t, this.duration)
   }
-  setParameter (name, value) { if (!this.parameters.has(name)) throw new Error(`Onbekende parameter: ${name}`); this.parameters.set(name, clampParameter(this.parameterDefinitions[name], value)); return this.parameters.get(name) }
+  setParameter (name, value) { if (!this.parameters.has(name)) throw new Error(`Onbekende parameter: ${name}`); if (typeof this.parameterDefinitions[name]?.expr === 'string' && this.parameterDefinitions[name].expr.trim()) throw new Error(`Parameter ${name} is afgeleid en niet bewerkbaar`); this.parameters.set(name, clampParameter(this.parameterDefinitions[name], value)); applyDerivedParameters(this.parameterDefinitions, this.parameters); return this.parameters.get(name) }
   parameterValues () { return Object.fromEntries(this.parameters) }
   stateAt (time) {
     const now = this.normalizeTime(time); const entities = new Map([...this.initial].map(([id, e]) => [id, clone(e)])); const camera = {}; const parameters = new Map(this.parameters)
@@ -92,6 +93,7 @@ export class AnimationRuntime {
       else if (event.action === 'unhighlight') target.highlighted = false
       else if (['move', 'morph', 'set', 'camera'].includes(event.action)) Object.assign(target, now >= end || end === event.at_ms ? clone(event.to || {}) : blend(target, event.to || {}, ease(event.interpolation || 'linear', (now - event.at_ms) / (end - event.at_ms))))
     }
+    applyDerivedParameters(this.parameterDefinitions, parameters)
     return { time_ms: now, entities: resolveDynamicScene(entities, parameters), camera, parameters: Object.fromEntries(parameters) }
   }
 }
