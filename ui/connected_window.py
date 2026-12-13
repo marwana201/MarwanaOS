@@ -51,19 +51,21 @@ logger = get_logger("Connected")
 
 TABS = ("overview", "conversations", "teams", "activity")
 TAB_LABELS = {
-    "overview": "Overzicht",
-    "conversations": "Gesprekken",
-    "teams": "Teams",
-    "activity": "Activiteit",
+    "overview": tr("connected.tab_overview"),
+    "conversations": tr("connected.tab_conversations"),
+    "teams": tr("connected.tab_teams"),
+    "activity": tr("connected.tab_activity"),
 }
 
 
 def open_connected_window(app: Any,
                           navigate_to: Any = None) -> ctk.CTkToplevel:
+    from ui.beta_gate import ensure_beta_ack
+    if not ensure_beta_ack("connected", parent=app):
+        return None
     window = ctk.CTkToplevel(app)
     window.title("Connected")
     window.geometry("1180x760")
-    window.minscale(900, 600)
     window.minsize(900, 600)
     window.configure(fg_color=BG)
     register_window(window, "CONNECTED")
@@ -105,17 +107,17 @@ class _Controller:
 
         head = ctk.CTkFrame(root, fg_color="transparent")
         head.pack(fill="x", pady=(0, 10))
-        ctk.CTkLabel(head, text="Connected",
+        ctk.CTkLabel(head, text=tr("connected.title"),
                      font=("Segoe UI", 18, "bold"),
                      text_color=TEXT).pack(side="left")
-        ctk.CTkLabel(head, text="Samenwerken aan lesmateriaal",
+        ctk.CTkLabel(head, text=tr("connected.subtitle"),
                      font=("Segoe UI", 10), text_color=MUTED,
                      ).pack(side="left", padx=(12, 0))
         self._status = ctk.CTkLabel(head, text="",
                                     font=("Segoe UI", 10),
                                     text_color=MUTED, anchor="e")
         self._status.pack(side="right")
-        ctk.CTkButton(head, text="Uitloggen", width=90, height=26,
+        ctk.CTkButton(head, text=tr("connected.logout"), width=90, height=26,
                       fg_color="transparent", text_color=MUTED,
                       hover_color=CARD, font=("Segoe UI", 10),
                       command=self._logout).pack(side="right",
@@ -173,8 +175,7 @@ class _Controller:
             self.window, app, message_key="chat.gate.body",
             return_app="Connected", on_authed=self._start)
         if not chat_service.is_available():
-            self._set_status("Offline — verbinding met backend "
-                             "niet beschikbaar")
+            self._set_status(tr("connected.offline_backend"))
         self._refresh_all()
         self._bg(lambda: connection_status.probe(force=True),
                  self._probe_done)
@@ -235,9 +236,9 @@ class _Controller:
             self._set_status("")
         elif snap.state.value == "offline":
             detail = snap.detail.split(":", 1)[-1].strip()
-            self._set_status(f"Geen verbinding: {detail}")
+            self._set_status(tr("connected.no_connection", detail=detail))
         else:
-            self._set_status("Backend-fout — probeer later opnieuw")
+            self._set_status(tr("connected.backend_error"))
 
     def _on_chat_event(self, evt: dict) -> None:
         if self._closed:
@@ -273,7 +274,7 @@ class _Controller:
         if self._closed:
             return
         if err is not None:
-            self._set_status(f"Fout: {err}")
+            self._set_status(tr("connected.error_prefix", err=err))
         else:
             done(res)
 
@@ -310,8 +311,14 @@ class _Controller:
     def _docs_done(self, res) -> None:
         if getattr(res, "ok", False):
             self._docs = _items_list(res.data)
-            if self.tab in ("overview", "activity", "teams"):
-                getattr(self, f"_render_{self.tab}")()
+            # Only surfaces that actually display _docs re-render.
+            # Teams reads _docs lazily (link picker) and Conversations
+            # never shows them — a full rebuild there used to stack a
+            # duplicate pane body on every refresh (UI-duplication bug).
+            if self.tab == "overview":
+                self._render_overview()
+            elif self.tab == "activity":
+                self._render_activity()
 
     def _ws_done(self, res) -> None:
         if getattr(res, "ok", False):
@@ -395,18 +402,23 @@ class _Controller:
         return card
 
     def _render_overview(self) -> None:
+        # Idempotent render: async data callbacks (_convs_done,
+        # _docs_done) re-invoke this while the tab is already shown —
+        # without clearing, every refresh stacked another copy of the
+        # whole overview (WP-CONNECTED-UI-DUPLICATION).
+        clear_window_content(self.content)
         wrap = ctk.CTkScrollableFrame(self.content, fg_color="transparent")
         wrap.pack(fill="both", expand=True)
 
         # Snelle acties
         quick = ctk.CTkFrame(wrap, fg_color="transparent")
         quick.pack(fill="x", pady=(0, 8))
-        ctk.CTkButton(quick, text="＋ Nieuw gesprek",
+        ctk.CTkButton(quick, text=tr("connected.new_chat_btn"),
                       fg_color=ACCENT, hover_color=ACCENT_HOVER,
                       width=150, height=32,
                       command=self._new_conversation_dialog
                       ).pack(side="left")
-        ctk.CTkButton(quick, text="✉ Uitnodigingen",
+        ctk.CTkButton(quick, text=tr("connected.invitations_btn"),
                       fg_color="transparent", text_color=TEXT,
                       border_width=1, border_color=BORDER,
                       width=140, height=32,
@@ -414,7 +426,7 @@ class _Controller:
                       ).pack(side="left", padx=8)
 
         # Recente gesprekken
-        card = self._card(wrap, "Recente gesprekken")
+        card = self._card(wrap, tr("connected.recent_conversations"))
         inner = ctk.CTkFrame(card, fg_color="transparent")
         inner.pack(fill="x", padx=10, pady=(0, 10))
         shown = 0
@@ -430,31 +442,30 @@ class _Controller:
                 ).pack(fill="x", pady=1)
             shown += 1
         if not shown:
-            ctk.CTkLabel(inner, text="Geen gesprekken yet — start een "
-                         "nieuw gesprek om te beginnen.",
+            ctk.CTkLabel(inner, text=tr("connected.no_conversations_yet"),
                          text_color=MUTED, font=("Segoe UI", 10),
                          ).pack(anchor="w", pady=6)
 
         # Recent gedeelde documenten
-        card = self._card(wrap, "Recent gedeeld")
+        card = self._card(wrap, tr("connected.recent_shared"))
         inner = ctk.CTkFrame(card, fg_color="transparent")
         inner.pack(fill="x", padx=10, pady=(0, 10))
         for d in (self._docs or [])[:6]:
-            name = d.get("display_name") or d.get("filename") or "Document"
+            name = d.get("display_name") or d.get("filename") or tr("connected.document_fallback")
             ctk.CTkLabel(inner, text=f"📄 {name}",
                          text_color=TEXT, font=("Segoe UI", 10),
                          anchor="w").pack(anchor="w", pady=1)
         if not self._docs:
-            ctk.CTkLabel(inner, text="Nog geen gedeelde documenten.",
+            ctk.CTkLabel(inner, text=tr("connected.no_shared_docs"),
                          text_color=MUTED, font=("Segoe UI", 10),
                          ).pack(anchor="w", pady=6)
 
         # Teams
-        card = self._card(wrap, "Teams")
+        card = self._card(wrap, tr("connected.teams"))
         inner = ctk.CTkFrame(card, fg_color="transparent")
         inner.pack(fill="x", padx=10, pady=(0, 10))
         for w in (self._workspaces or [])[:4]:
-            name = w.get("name") or "Team"
+            name = w.get("name") or tr("connected.team_fallback")
             ctk.CTkButton(
                 inner, text=f"⬡ {name}", anchor="w", height=30,
                 fg_color="transparent", text_color=TEXT,
@@ -481,6 +492,7 @@ class _Controller:
         return self._chat_pane
 
     def _render_conversations(self) -> None:
+        clear_window_content(self.content)
         self._chat_surface().build()
 
     def _open_conv(self, conv_id: str) -> None:
@@ -504,23 +516,23 @@ class _Controller:
         card = ctk.CTkFrame(parent, fg_color=PANEL, corner_radius=8,
                             border_width=1, border_color=BORDER)
         card.pack(fill="x", padx=10, pady=(2, 8))
-        title = ref.get("title") or "Document"
+        title = ref.get("title") or tr("connected.document_fallback")
         dtype = ref.get("doc_type") or "whiteboard"
         ctk.CTkLabel(card, text=f"📄 {title}",
                      font=("Segoe UI", 11, "bold"),
                      text_color=TEXT, anchor="w").pack(
             anchor="w", padx=10, pady=(8, 0))
-        ctk.CTkLabel(card, text=f"{dtype} · gedeeld document",
+        ctk.CTkLabel(card, text=f"{dtype} · {tr('connected.shared_doc_tag')}",
                      font=("Segoe UI", 9), text_color=MUTED,
                      anchor="w").pack(anchor="w", padx=10)
         row = ctk.CTkFrame(card, fg_color="transparent")
         row.pack(fill="x", padx=10, pady=(4, 10))
-        ctk.CTkButton(row, text="Openen", width=80, height=26,
+        ctk.CTkButton(row, text=tr("connected.open"), width=80, height=26,
                       fg_color=ACCENT, hover_color=ACCENT_HOVER,
                       font=("Segoe UI", 10),
                       command=lambda: self._open_shared_doc(ref)
                       ).pack(side="left")
-        ctk.CTkButton(row, text="Download", width=90, height=26,
+        ctk.CTkButton(row, text=tr("connected.download"), width=90, height=26,
                       fg_color="transparent", text_color=TEXT,
                       border_width=1, border_color=BORDER,
                       font=("Segoe UI", 10),
@@ -553,10 +565,10 @@ class _Controller:
                 from apps.whiteboard import open_shared_document
                 res = open_shared_document(self.app, doc)
                 if res.get("ok"):
-                    self._set_status("Document geopend in Whiteboard")
+                    self._set_status(tr("connected.doc_opened_whiteboard"))
                     return
                 self._set_status(
-                    f"Openen mislukt ({res.get('error')}): "
+                    tr("connected.open_failed", error=res.get("error")) + " "
                     f"{res.get('detail', '')}")
             except Exception as exc:  # noqa: BLE001
                 logger.warning("open_shared_document failed: %s", exc)
@@ -564,20 +576,19 @@ class _Controller:
             from apps.whiteboard import open_whiteboard
             open_whiteboard(self.app)
             self._set_status(
-                f"Opgeslagen — importeer in Whiteboard: {path.name}")
+                tr("connected.saved_import_whiteboard", name=path.name))
         except Exception as exc:  # noqa: BLE001
             logger.warning("open_whiteboard failed: %s", exc)
 
     def _download_doc(self, ref: dict, open_app: bool = False) -> None:
         doc_id = ref.get("doc_id")
         if not doc_id:
-            self._set_status("Documentreferentie ontbreekt")
+            self._set_status(tr("connected.doc_ref_missing"))
             return
 
         def done(res):
             if not getattr(res, "ok", False):
-                self._set_status(self._err(res, "Document niet "
-                                            "toegankelijk"))
+                self._set_status(self._err(res, tr("connected.doc_not_accessible")))
                 return
             data = res.data or {}
             raw = data.get("content_base64") or data.get("content")
@@ -589,11 +600,11 @@ class _Controller:
                 content = base64.b64decode(raw) if raw else b""
             except Exception:
                 content = b""
-            out_dir = Path.home() / "Documents" / "MarwanaOS Gedeeld"
+            out_dir = Path.home() / "Documents" / tr("connected.shared_folder_name")
             out_dir.mkdir(parents=True, exist_ok=True)
             path = out_dir / name
             path.write_bytes(content)
-            self._set_status(f"Opgeslagen: {path}")
+            self._set_status(tr("connected.saved_to", path=path))
             if open_app:
                 self._open_doc_in_whiteboard(content, path)
         self._bg(lambda: share_service.document_content(doc_id), done)
@@ -602,26 +613,25 @@ class _Controller:
     def _share_doc_dialog(self) -> None:
         cid = (self._active_conv or {}).get("id")
         if not cid:
-            self._set_status("Open eerst een gesprek")
+            self._set_status(tr("connected.open_conv_first"))
             return
         if not self._docs:
-            self._set_status("Geen eigen documenten om te delen — "
-                             "publiceer er eerst een in MarwanaOS Share")
+            self._set_status(tr("connected.no_docs_to_share"))
             return
         dlg = ctk.CTkToplevel(self.window)
-        dlg.title("Deel document")
+        dlg.title(tr("connected.share_doc_title"))
         dlg.geometry("420x360")
         dlg.configure(fg_color=PANEL)
         dlg.transient(self.window)
         dlg.grab_set()
-        ctk.CTkLabel(dlg, text="Kies een document om te delen",
+        ctk.CTkLabel(dlg, text=tr("connected.choose_doc_to_share"),
                      font=("Segoe UI", 12, "bold"),
                      text_color=TEXT).pack(anchor="w", padx=14,
                                           pady=(12, 8))
         list_frame = ctk.CTkScrollableFrame(dlg, fg_color="transparent")
         list_frame.pack(fill="both", expand=True, padx=10)
         for d in self._docs:
-            name = d.get("display_name") or d.get("filename") or "Doc"
+            name = d.get("display_name") or d.get("filename") or tr("connected.document_fallback")
             ctk.CTkButton(
                 list_frame, text=f"📄 {name}", anchor="w", height=32,
                 fg_color="transparent", text_color=TEXT,
@@ -639,7 +649,7 @@ class _Controller:
         ref = {"doc_id": doc.get("id"),
                "title": doc.get("display_name") or doc.get("filename"),
                "doc_type": doc.get("doc_type") or "whiteboard"}
-        caption = f"Gedeeld: {ref['title']}"
+        caption = tr("connected.shared_caption", title=ref["title"])
         key = uuid.uuid4().hex
 
         def done(res):
@@ -654,7 +664,7 @@ class _Controller:
                 elif pane is not None:
                     pane.reload_active()
             else:
-                self._set_status(self._err(res, "Delen mislukt"))
+                self._set_status(self._err(res, tr("connected.share_failed")))
         self._bg(lambda: chat_service.send(
             conv_id, caption, share_ref=ref, client_key=key), done)
 
@@ -743,7 +753,7 @@ class _Controller:
             from ui.invitations_window import open_invitations_window
             open_invitations_window(self.app)
         except Exception as exc:  # noqa: BLE001
-            self._set_status(f"Uitnodigingen: {exc}")
+            self._set_status(tr("connected.invitations_error", exc=exc))
 
     def _open_notification_center(self) -> None:
         """WP-13.5: Activity is a triage surface only — the full
@@ -803,6 +813,7 @@ class _Controller:
         self._bg(lambda: workspace_service.chat_link(wid), done)
 
     def _render_teams(self) -> None:
+        clear_window_content(self.content)
         self._teams_surface().build()
 
     def _open_team(self, ws: dict) -> None:
@@ -815,6 +826,7 @@ class _Controller:
 
     # ------------------------------------------------------ Activiteit ---
     def _render_activity(self) -> None:
+        clear_window_content(self.content)
         wrap = ctk.CTkScrollableFrame(self.content,
                                       fg_color="transparent")
         wrap.pack(fill="both", expand=True)
@@ -1028,7 +1040,8 @@ class _Controller:
         org = self._current_org()
         try:
             self._org_label.configure(
-                text=f"🏫 {org}" if org else "Organisatie instellen")
+                text=f"🏫 {org}" if org
+                else tr("connected.org_set_action"))
         except Exception:
             pass
 
@@ -1038,23 +1051,23 @@ class _Controller:
         except Exception as exc:  # noqa: BLE001
             logger.warning("connected logout failed: %s", exc)
         self._cleanup()
-        self._set_status("Uitgelogd")
+        self._set_status(tr("connected.logged_out"))
         self._refresh_all()
 
     def _select_org_dialog(self) -> None:
         dlg = ctk.CTkToplevel(self.window)
-        dlg.title("Organisatie")
+        dlg.title(tr("connected.org_title"))
         dlg.geometry("400x300")
         dlg.configure(fg_color=PANEL)
         dlg.transient(self.window)
         dlg.grab_set()
-        ctk.CTkLabel(dlg, text="Bij welke organisatie werk je?",
+        ctk.CTkLabel(dlg, text=tr("connected.org_prompt"),
                      font=("Segoe UI", 13, "bold"),
                      text_color=TEXT).pack(anchor="w", padx=16,
                                           pady=(14, 10))
         current = self._current_org()
         if current:
-            ctk.CTkLabel(dlg, text=f"Huidig: {current}",
+            ctk.CTkLabel(dlg, text=tr("connected.org_current", org=current),
                          text_color=MUTED,
                          font=("Segoe UI", 10)).pack(anchor="w",
                                                     padx=16)
@@ -1063,10 +1076,10 @@ class _Controller:
                       command=lambda: self._set_org("RSG Enkhuizen",
                                                     dlg)
                       ).pack(fill="x", padx=16, pady=8)
-        entry = ctk.CTkEntry(dlg, placeholder_text="Andere organisatie…",
+        entry = ctk.CTkEntry(dlg, placeholder_text=tr("connected.org_other_placeholder"),
                              fg_color=CARD, border_color=BORDER)
         entry.pack(fill="x", padx=16, pady=4)
-        ctk.CTkButton(dlg, text="Opslaan", height=32,
+        ctk.CTkButton(dlg, text=tr("connected.save"), height=32,
                       fg_color="transparent", text_color=TEXT,
                       border_width=1, border_color=BORDER,
                       command=lambda: self._set_org(entry.get().strip(),
@@ -1076,21 +1089,21 @@ class _Controller:
     def _set_org(self, name: str, dlg) -> None:
         name = (name or "").strip()
         if not name or len(name) > 120:
-            self._set_status("Organisatienaam is ongeldig")
+            self._set_status(tr("connected.org_invalid"))
             return
         try:
             user = dict(session_manager.get().user or {})
             user["organization"] = name
             session_manager.set_user(user)
         except Exception as exc:  # noqa: BLE001
-            self._set_status(f"Opslaan mislukt: {exc}")
+            self._set_status(tr("connected.org_save_failed", exc=exc))
             return
         try:
             dlg.destroy()
         except Exception:
             pass
         self._refresh_org_label()
-        self._set_status(f"Organisatie: {name}")
+        self._set_status(tr("connected.org_set", org=name))
         # Persist on the account profile too (best-effort; the local
         # session copy already works offline).
         try:
@@ -1103,19 +1116,20 @@ class _Controller:
     def _search_colleagues(self) -> None:
         q = self.colleague_entry.get().strip() or None
         if not self._current_org():
-            self._set_status("Stel eerst je organisatie in (header)")
+            self._set_status(tr("connected.org_required"))
             return
         clear_window_content(self.colleague_results)
 
         def done(res):
             if not getattr(res, "ok", False):
-                self._set_status(self._err(res, "Collega's laden mislukt"))
+                self._set_status(self._err(res,
+                                           tr("connected.colleagues_load_failed")))
                 return
             data = res.data or {}
             items = data.get("colleagues") if isinstance(data, dict)                 else (data or [])
             if not items:
                 ctk.CTkLabel(self.colleague_results,
-                             text="Geen collega's gevonden.",
+                             text=tr("connected.no_colleagues_found"),
                              text_color=MUTED,
                              font=("Segoe UI", 9)).pack(anchor="w",
                                                         padx=8, pady=2)
@@ -1148,9 +1162,9 @@ class _Controller:
                     self._open_conv(cid)
                 else:
                     self._select_tab("conversations")
-                    self._set_status(f"Gesprek met {who} geopend")
+                    self._set_status(tr("connected.chat_opened_with", who=who))
             else:
-                self._set_status(self._err(res, "Starten mislukt"))
+                self._set_status(self._err(res, tr("connected.start_failed")))
         self._bg(lambda: chat_service.create_direct(who), done)
 
     # -------------------------------------------------------- lifecycle -
