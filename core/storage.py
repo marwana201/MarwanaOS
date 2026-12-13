@@ -70,7 +70,7 @@ def read_json(path: str | Path, default: Any = None) -> Any:
     try:
         with open(target, "r", encoding="utf-8") as f:
             return json.load(f)
-    except json.JSONDecodeError as err:
+    except (json.JSONDecodeError, UnicodeDecodeError) as err:
         logger.warning("JSON decode error in %s: %s. Returning fallback.", target, err)
         return default
     except OSError as err:

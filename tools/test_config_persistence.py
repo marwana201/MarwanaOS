@@ -55,15 +55,22 @@ class ConfigPersistenceTests(unittest.TestCase):
         # Untouched defaults survive the merge.
         self.assertEqual(again["appearance"], "dark")
 
-    def test_corrupt_json_returns_defaults_without_overwrite(self):
+    def test_corrupt_json_quarantined_and_defaults_restored(self):
+        # Committed contract (core/config.py): a corrupt config is
+        # quarantined to marwanaos.corrupt-<ts>.json (data preserved,
+        # never silently lost) and factory defaults are restored.
         self._cfg_file.write_text("{not valid json!!!", encoding="utf-8")
         _reset_cache()
         cfg = config.load_config()
         self.assertEqual(cfg["language"], "nl")
         self.assertIsNotNone(config.last_config_error())
-        # The damaged file must NOT be silently replaced.
-        self.assertEqual(self._cfg_file.read_text(encoding="utf-8"),
+        backups = list(self._cfg_file.parent.glob("marwanaos.corrupt-*.json"))
+        self.assertTrue(backups, "corrupt file must be quarantined, not lost")
+        self.assertEqual(backups[0].read_text(encoding="utf-8"),
                          "{not valid json!!!")
+        # The live config is now valid JSON carrying the defaults.
+        healed = json.loads(self._cfg_file.read_text(encoding="utf-8"))
+        self.assertEqual(healed["language"], "nl")
 
     def test_wrong_root_type_returns_defaults(self):
         self._cfg_file.write_text('["a", "list"]', encoding="utf-8")

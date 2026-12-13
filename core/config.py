@@ -18,6 +18,37 @@ CONFIG_DIR = APP_DATA_DIR
 CONFIG_FILE = CONFIG_DIR / "marwanaos.json"
 
 
+def data_root() -> Path:
+    """Active profile root.
+
+    ``MARWANAOS_DATA_DIR`` is honored at call time, not only at import:
+    sandboxed runs and tests may switch profiles after ``core.config``
+    was already imported (e.g. several test modules each isolating
+    themselves).  In production the variable never changes at runtime,
+    so this resolves to ``APP_DATA_DIR`` every call.
+    """
+    env = os.environ.get("MARWANAOS_DATA_DIR")
+    return Path(env) if env else APP_DATA_DIR
+
+
+# Sentinel for the import-time config path.  ``config_file()`` honors a
+# reassigned ``CONFIG_FILE`` (the long-standing test/embedding override
+# seam); otherwise it resolves against the ACTIVE data root so
+# MARWANAOS_DATA_DIR switches after import are honored too.
+_IMPORT_CONFIG_FILE = CONFIG_FILE
+
+
+def config_file() -> Path:
+    """Active ``marwanaos.json`` path.
+
+    A patched/reassigned ``CONFIG_FILE`` wins (legacy override seam);
+    otherwise the path follows :func:`data_root` at call time.
+    """
+    if CONFIG_FILE != _IMPORT_CONFIG_FILE:
+        return CONFIG_FILE
+    return data_root() / "marwanaos.json"
+
+
 def resource_path(*parts):
     """Return a bundled resource path in source and PyInstaller builds."""
     import sys
@@ -133,7 +164,21 @@ _NESTED_KEYS = ("motion", "personalization", "boot", "ai", "chat", "notification
 _cache_lock = threading.RLock()
 _cached_config = None
 _cached_mtime_ns = None
+_cached_root = None
 _last_load_error = None
+
+
+def _active_config_file():
+    """Config path for the CURRENT data root, invalidating the cache
+    when the profile root changed since the last read/write."""
+    global _cached_config, _cached_mtime_ns, _cached_root
+    path = config_file()
+    root = path.parent
+    if _cached_root is not None and _cached_root != root:
+        _cached_config = None
+        _cached_mtime_ns = None
+    _cached_root = root
+    return path
 
 
 def last_config_error():
@@ -186,23 +231,49 @@ def _merge_config(data):
     return config
 
 
+# Thread-local reentrancy guard: the flag must only suppress NESTED
+# load_config() calls on the SAME thread (the corrupt-config healing
+# path).  A plain module global leaks across threads — any background
+# service holding the flag makes unrelated UI threads receive factory
+# defaults (e.g. language='nl' instead of the configured 'en').
+_load_state = threading.local()
+
+
 def load_config():
+    """Guarded entry point.
+
+    A nested ``load_config()`` — e.g. the logger reading the logging
+    level while a *corrupt* config is being healed — must not re-enter
+    the parse/quarantine path: that produced a recursion storm where
+    every unwind level quarantined the just-healed file again
+    (Increment 3.8, HW-02). Nested calls get factory defaults."""
+    if getattr(_load_state, "active", False):
+        return copy.deepcopy(DEFAULT_CONFIG)
+    _load_state.active = True
+    try:
+        return _load_config()
+    finally:
+        _load_state.active = False
+
+
+def _load_config():
     """Return the user configuration, reading disk only when the file changed."""
     global _cached_config, _cached_mtime_ns, _last_load_error
 
     with _cache_lock:
-        CONFIG_DIR.mkdir(
+        config_path = _active_config_file()
+        config_path.parent.mkdir(
             parents=True,
             exist_ok=True
         )
 
-        if not CONFIG_FILE.exists():
+        if not config_path.exists():
             _last_load_error = None
             save_config(copy.deepcopy(DEFAULT_CONFIG))
             return copy.deepcopy(_cached_config)
 
         try:
-            mtime_ns = CONFIG_FILE.stat().st_mtime_ns
+            mtime_ns = config_path.stat().st_mtime_ns
         except OSError:
             mtime_ns = None
 
@@ -211,7 +282,7 @@ def load_config():
 
         try:
             with open(
-                CONFIG_FILE,
+                config_path,
                 "r",
                 encoding="utf-8"
             ) as file:
@@ -235,15 +306,15 @@ def load_config():
             # user settings survive the repair.
             try:
                 import time as _time
-                quarantine = CONFIG_FILE.with_name(
-                    f"marwanaos.corrupt-{int(_time.time())}.json")
-                CONFIG_FILE.replace(quarantine)
+                quarantine = config_path.with_name(
+                    f"marwanaos.corrupt-{_time.time_ns()}.json")
+                config_path.replace(quarantine)
                 from core.storage import atomic_write
                 atomic_write(
-                    CONFIG_FILE,
+                    config_path,
                     json.dumps(_cached_config or DEFAULT_CONFIG,
                                ensure_ascii=False, indent=2))
-                _cached_mtime_ns = CONFIG_FILE.stat().st_mtime_ns
+                _cached_mtime_ns = config_path.stat().st_mtime_ns
                 get_logger("Config").warning(
                     "Corrupt config quarantined to %s; restored %s",
                     quarantine.name,
@@ -264,12 +335,23 @@ def save_config(config):
     """Write configuration atomically and refresh the cache from the same merged result."""
     global _cached_config, _cached_mtime_ns
 
+    from core.storage import write_json
+    merged = _merge_config(config)
+
     with _cache_lock:
-        from core.storage import write_json
-        write_json(CONFIG_FILE, config, indent=4)
+        config_path = _active_config_file()
+        # VLOEIENDHEID F-22: skip the disk write when the merged result is
+        # identical to what is already cached — the file content is
+        # semantically unchanged, so callers doing read-modify-write
+        # no-ops (e.g. settings round-trips) stop paying an atomic write
+        # each time.  Content that actually differs still persists
+        # immediately; there is no debounce and no deferred write.
+        if _cached_config is not None and merged == _cached_config:
+            return
+        write_json(config_path, config, indent=4)
 
         try:
-            _cached_mtime_ns = CONFIG_FILE.stat().st_mtime_ns
+            _cached_mtime_ns = config_path.stat().st_mtime_ns
         except OSError:
             _cached_mtime_ns = None
-        _cached_config = _merge_config(config)
+        _cached_config = merged

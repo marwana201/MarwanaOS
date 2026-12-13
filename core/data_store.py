@@ -4,12 +4,23 @@ import shutil
 from pathlib import Path
 from uuid import uuid4
 
-from core.config import APP_DATA_DIR
+from core.config import APP_DATA_DIR, data_root
 from core.storage import atomic_write, read_json as storage_read_json, write_json as storage_write_json
+
+# Sentinel for the import-time binding.  A reassigned ``APP_DATA_DIR``
+# (the long-standing test/embedding override seam) wins; otherwise the
+# root follows ``MARWANAOS_DATA_DIR`` at call time.
+_IMPORT_APP_DATA_DIR = APP_DATA_DIR
+
+
+def _root() -> Path:
+    if APP_DATA_DIR != _IMPORT_APP_DATA_DIR:
+        return Path(APP_DATA_DIR)
+    return data_root()
 
 
 def data_dir(name):
-    path = APP_DATA_DIR / name
+    path = _root() / name
     path.mkdir(parents=True, exist_ok=True)
     return path
 
