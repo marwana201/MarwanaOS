@@ -31,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import customtkinter as ctk  # noqa: E402
 
+from ctk_testutil import new_ctk_root  # noqa: E402
 from core.notification_service import (  # noqa: E402
     NotificationPriority, notification_service)
 from ui.toast import ToastManager  # noqa: E402
@@ -44,7 +45,7 @@ def _notif(title="Test", priority=NotificationPriority.NORMAL.value):
 
 class TestToastShutdownSafety(unittest.TestCase):
     def setUp(self):
-        self.root = ctk.CTk()
+        self.root = new_ctk_root()
         self.root.deiconify()
         self.errors = []
         self._orig_report = self.root.report_callback_exception
@@ -115,13 +116,15 @@ class TestToastShutdownSafety(unittest.TestCase):
             # destroy runs first, _do_show second (production order).
             self.root.after(0, self.root.destroy)
             _notif("dying broadcast")
-            self.root.after(1200, self.root.quit)
-        self._run(step)
-        # mainloop exits when root is destroyed; give the pending
-        # after-callbacks a beat to fire, then inspect captured errors.
+        # Let op deze machine: ``destroy .`` binnen ``mainloop()`` laat
+        # de Tcl-eventloop niet ALWAYS exiteren als er een tweede
+        # interpreter (de session-keeper) leeft — de test zou dan
+        # oneindig hang-en. Een begrensde update()-pomp dispatcht
+        # dezelfde after-events in dezelfde volgorde.
+        self.root.after(50, step)
         import time
-        end = time.time() + 1.5
-        while time.time() < end:
+        deadline = time.time() + 5
+        while time.time() < deadline:
             try:
                 self.root.update()
             except Exception:

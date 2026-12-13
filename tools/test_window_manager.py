@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import customtkinter as ctk
 
+from ctk_testutil import new_ctk_root
 from core.event_bus import event_bus
 from core.event_catalog import WindowEvents
 from core.window_manager import (
@@ -31,7 +32,7 @@ from core.window_manager import (
 
 class TestWindowManager(unittest.TestCase):
     def setUp(self):
-        self.root = ctk.CTk()
+        self.root = new_ctk_root()
         self.root.geometry("1440x900+0+0")
         self.root.withdraw()
         self.win = ctk.CTkToplevel(self.root)
@@ -151,7 +152,7 @@ class TestStaleWindowLifecycle(unittest.TestCase):
     """
 
     def setUp(self):
-        self.root = ctk.CTk()
+        self.root = new_ctk_root()
         self.root.geometry("1024x768+0+0")
         self.root.withdraw()
         self.taskbar = ctk.CTkFrame(self.root, height=60)

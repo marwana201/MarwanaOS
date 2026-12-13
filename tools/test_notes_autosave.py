@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import core.data_store as _ds  # noqa: E402
 
 import customtkinter as ctk  # noqa: E402
+from ctk_testutil import new_ctk_root  # noqa: E402
 from apps import notes as notes_mod  # noqa: E402
 
 
@@ -54,7 +55,7 @@ def _pump(win, seconds):
 class NotesAutosaveStress(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.root = ctk.CTk()
+        cls.root = new_ctk_root()
         cls.root.withdraw()
 
     @classmethod

@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import customtkinter as ctk
 
+from ctk_testutil import new_ctk_root
 from ui import glass
 from core.display_geometry import primary_monitor_geometry
 
@@ -20,7 +21,7 @@ from core.display_geometry import primary_monitor_geometry
 class TestFloatingPanelPositioning(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.root = ctk.CTk()
+        cls.root = new_ctk_root()
         cls.root.withdraw()
 
     @classmethod

@@ -14,12 +14,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import customtkinter as ctk
 
+from ctk_testutil import new_ctk_root
 from ui.password_field import password_entry
 
 
 class TestPasswordField(unittest.TestCase):
     def setUp(self):
-        self.root = ctk.CTk()
+        self.root = new_ctk_root()
         self.root.geometry("800x600+0+0")
         # Mapped (not withdrawn): Tk drops synthesized mouse events for
         # unmapped windows, which the toggle tests rely on.

@@ -34,6 +34,7 @@ def main() -> int:
         # before the hard timeout — this pinpoints hangs in CI logs.
         wrapper = (
             "import faulthandler, runpy, sys;"
+            f"sys.path.insert(0, {str(TEST_DIR)!r});"
             f"faulthandler.dump_traceback_later({TIMEOUT_SECONDS - 30}, exit=True);"
             f"sys.argv=[{str(test)!r}];"
             f"runpy.run_path({str(test)!r}, run_name='__main__')"

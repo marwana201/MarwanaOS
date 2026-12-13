@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import customtkinter as ctk
 
+from ctk_testutil import new_ctk_root
 from core.connected import admin_auth
 from ui import owner_accounts
 
@@ -49,7 +50,7 @@ class _FakeController:
 
 class TestAdminLoginEmailField(unittest.TestCase):
     def setUp(self):
-        self.root = ctk.CTk()
+        self.root = new_ctk_root()
         self.root.deiconify()
         try:
             admin_auth.logout()

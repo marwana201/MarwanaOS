@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import customtkinter as ctk
 
+from ctk_testutil import new_ctk_root
 from core.connected.auth import account_auth, AuthOutcome
 from ui.account_window import open_account_window
 
@@ -53,7 +54,7 @@ def _submit_button(win):
 
 class TestAccountWindowCallbackSafety(unittest.TestCase):
     def setUp(self):
-        self.root = ctk.CTk()
+        self.root = new_ctk_root()
         self.root.deiconify()
         self.errors = []
         self._orig_report = self.root.report_callback_exception
