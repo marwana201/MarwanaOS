@@ -15,10 +15,16 @@ from core.config import DEFAULT_CONFIG, CONFIG_FILE, last_config_error, load_con
 from core.data_store import copy_wallpaper
 from core.ai_runtime import AIRuntimeManager
 from core.i18n import tr
-from ui.design import ACCENT, BG, BG_DEEPEST, BORDER, DANGER, DANGER_SOFT, FAINT, MUTED, PANEL, PANEL_ACTIVE, PANEL_HOVER, SUCCESS, TEXT, font, primary, style_entry, style_scroll
+from ui.design import ACCENT, BG, BG_DEEPEST, BORDER, DANGER, DANGER_HOVER, DANGER_HOVER_STRONG, DANGER_SOFT, FAINT, FAINT_TEXT, font, MUTED, PANEL, PANEL_ACTIVE, PANEL_ACTIVE_HOVER, PANEL_HOVER, primary, style_entry, style_scroll, SUCCESS, TEXT
 
 
-def open_settings(app):
+def open_settings(app, page=None):
+    """Open the central Settings window.
+
+    ``page`` optionally selects a category key up-front (deep links via
+    ``core.app_navigation`` pass ``kind="page"`` + ``target_id=<key>``).
+    Unknown keys degrade to the Home page — never an error.
+    """
 
     def T(key, **values):
         return tr("settings." + key, **values)
@@ -175,7 +181,7 @@ def open_settings(app):
         ).pack(side="left", padx=(0, 6))
         ctk.CTkButton(
             btns, text=T("reset_default"), width=110, height=32,
-            fg_color=PANEL_ACTIVE, hover_color="#28536F",
+            fg_color=PANEL_ACTIVE, hover_color=PANEL_ACTIVE_HOVER,
             command=reset_default
         ).pack(side="left")
 
@@ -211,6 +217,7 @@ def open_settings(app):
     nav.pack(side="left", fill="y")
     nav.pack_propagate(False)
 
+
     search_var = ctk.StringVar()
     search_box = ctk.CTkEntry(
         nav,
@@ -236,15 +243,11 @@ def open_settings(app):
 
     pages = {}
 
-    def page_frame(key):
-        frame = ctk.CTkFrame(scroll, fg_color="transparent")
-        pages[key] = frame
-        return frame
-
     def select_page(key):
         if current_page["key"] == key:
             return
         current_page["key"] = key
+        _ensure_page(key)  # noqa: F821 — defined below, before first call
         for page_key, frame in pages.items():
             if page_key == key:
                 frame.pack(fill="both", expand=True, padx=10, pady=(4, 16))
@@ -318,6 +321,8 @@ def open_settings(app):
                                if last_backup else T("never"))
         except Exception:
             last_backup_txt = "—"
+        _open_feedback(p)
+
         ctk.CTkLabel(
             stats,
             text=(
@@ -328,20 +333,94 @@ def open_settings(app):
             justify="left", font=("Consolas", 12), text_color=MUTED
         ).pack(anchor="w", padx=20, pady=14)
 
+    def _open_feedback(p):
+        import webbrowser
+        card = ctk.CTkFrame(p, fg_color=PANEL, corner_radius=12)
+        card.pack(fill="x", padx=20, pady=4)
+        ctk.CTkLabel(card, text=T("feedback_title"),
+                     font=font("body", "bold"), text_color=TEXT,
+                     anchor="w").pack(anchor="w", padx=20, pady=(14, 2))
+        ctk.CTkLabel(card, text=T("feedback_desc"),
+                     font=font("small"), text_color=MUTED,
+                     justify="left", wraplength=560, anchor="w").pack(anchor="w", padx=20)
+        ctk.CTkLabel(card, text=T("feedback_invite"),
+                     font=font("small"), text_color=MUTED,
+                     justify="left", wraplength=560, anchor="w").pack(anchor="w", padx=20, pady=(4, 8))
+        cats = [T("fb_cat_" + k) for k in
+                ("general", "tips", "feature", "bug", "technical",
+                 "complaint", "question", "collab")]
+        cat_var = ctk.StringVar(value=cats[0])
+        ctk.CTkOptionMenu(card, values=cats, variable=cat_var,
+                          font=font("small"), height=32,
+                          fg_color=BG_DEEPEST, button_color=PANEL_ACTIVE,
+                          button_hover_color=PANEL_ACTIVE_HOVER,
+                          text_color=TEXT,
+                          dropdown_fg_color=PANEL,
+                          dropdown_text_color=TEXT,
+                          dropdown_hover_color=PANEL_HOVER,
+                          command=lambda *_: None).pack(anchor="w", padx=20, pady=4)
+        email = "MarwanaOS@outlook.com"
+        subjects = {
+            cats[0]: "[MarwanaOS] Feedback", cats[1]: "[MarwanaOS] Tip / idea",
+            cats[2]: "[MarwanaOS] Feature suggestion", cats[3]: "[MarwanaOS] Bug report",
+            cats[4]: "[MarwanaOS] Technical problem", cats[5]: "[MarwanaOS] Complaint / criticism",
+            cats[6]: "[MarwanaOS] Question / support", cats[7]: "[MarwanaOS] Collaboration proposal",
+        }
+        def open_draft():
+            import urllib.parse
+            subject = subjects.get(cat_var.get(), "[MarwanaOS] Feedback")
+            body = T("fb_body_template")
+            url = ("mailto:" + email + "?subject=" +
+                   urllib.parse.quote(subject) + "&body=" +
+                   urllib.parse.quote(body))
+            try:
+                webbrowser.open(url)
+            except Exception:
+                p.clipboard_clear(); p.clipboard_append(email)
+        def copy_addr():
+            try:
+                p.clipboard_clear(); p.clipboard_append(email)
+            except Exception:
+                pass
+        row = ctk.CTkFrame(card, fg_color="transparent")
+        row.pack(fill="x", padx=20, pady=(4, 14))
+        ctk.CTkButton(row, text=T("fb_open_email"), height=34,
+                      corner_radius=10, fg_color=PANEL_ACTIVE,
+                      hover_color=PANEL_ACTIVE_HOVER, text_color=TEXT,
+                      font=font("small", "bold"),
+                      command=open_draft).pack(side="left", padx=(0, 8))
+        ctk.CTkButton(row, text=T("fb_copy"), height=34,
+                      corner_radius=10, fg_color=PANEL,
+                      hover_color=PANEL_HOVER, border_width=1,
+                      border_color=BORDER, text_color=TEXT,
+                      font=font("small"),
+                      command=copy_addr).pack(side="left")
+        ctk.CTkLabel(row, text=email, font=font("micro", mono=True),
+                     text_color=FAINT).pack(side="left", padx=12)
+        ctk.CTkLabel(card, text=T("fb_privacy_note"),
+                     font=font("micro"), text_color=FAINT,
+                     justify="left", wraplength=560, anchor="w").pack(anchor="w", padx=20, pady=(0, 12))
+
     def build_appearance(p):
         sublabel(p, T("language"))
         language = ctk.StringVar(value=load_config().get("language", "nl"))
+        lang_notice = ctk.CTkLabel(p, text="", text_color="#8FA9BB", font=("Segoe UI", 12))
 
         def save_language(value):
+            from core.i18n import normalize_language, reload_translations
+            validated = normalize_language(value)
             config = load_config()
-            config["language"] = value
+            config["language"] = validated
             save_config(config)
+            reload_translations()
+            lang_notice.configure(text=T("language_restart_notice", language=validated))
 
         segmented(
             p,
             [("nl", T("lang_nl")), ("en", T("lang_en"))],
             language, save_language
-        ).pack(anchor="w", padx=20, pady=(0, 8))
+        ).pack(anchor="w", padx=20, pady=(0, 4))
+        lang_notice.pack(anchor="w", padx=20, pady=(0, 8))
 
         personalization = load_config().get("personalization", {})
         wallpaper_mode = ctk.StringVar(value=personalization.get("wallpaper_mode", "fill"))
@@ -1238,6 +1317,7 @@ def open_settings(app):
             command=open_chat
         ).pack(anchor="w", padx=20, pady=(0, 6))
 
+
     def build_notifications(p):
         notif_cfg = load_config().get("notifications", {})
         notifs_enabled = ctk.BooleanVar(value=notif_cfg.get("enabled", True))
@@ -1420,7 +1500,7 @@ def open_settings(app):
 
         ctk.CTkButton(
             p, text=T("clear_history"), width=220, height=32,
-            fg_color=PANEL_ACTIVE, hover_color="#28536F", command=clear_history
+            fg_color=PANEL_ACTIVE, hover_color=PANEL_ACTIVE_HOVER, command=clear_history
         ).pack(anchor="w", padx=20, pady=(4, 6))
 
         # ---- Per-app notification filters ----
@@ -1436,7 +1516,7 @@ def open_settings(app):
             if not filters:
                 ctk.CTkLabel(
                     filters_box, text=T("no_filters"),
-                    font=("Segoe UI", 11), text_color=FAINT
+                    font=("Segoe UI", 11), text_color=FAINT_TEXT
                 ).pack(anchor="w", pady=2)
             for app_name, allowed in list(filters.items()):
                 row = ctk.CTkFrame(filters_box, fg_color="transparent")
@@ -1496,7 +1576,7 @@ def open_settings(app):
             if not favorites:
                 ctk.CTkLabel(
                     fav_box, text=T("no_favorites"),
-                    font=("Segoe UI", 11), text_color=FAINT
+                    font=("Segoe UI", 11), text_color=FAINT_TEXT
                 ).pack(anchor="w", pady=2)
             for name in favorites:
                 row = ctk.CTkFrame(fav_box, fg_color="transparent")
@@ -1545,7 +1625,7 @@ def open_settings(app):
         recent_label = ctk.CTkLabel(
             recent_frame,
             text=", ".join(recent) if recent else T("none"),
-            font=("Segoe UI", 11), text_color=FAINT
+            font=("Segoe UI", 11), text_color=FAINT_TEXT
         )
         recent_label.pack(side="left", padx=(0, 10))
 
@@ -1557,7 +1637,7 @@ def open_settings(app):
 
         ctk.CTkButton(
             recent_frame, text=T("clear_recent"), width=110, height=28,
-            fg_color=PANEL_ACTIVE, hover_color="#28536F", command=clear_recent
+            fg_color=PANEL_ACTIVE, hover_color=PANEL_ACTIVE_HOVER, command=clear_recent
         ).pack(side="right")
 
     def build_privacy(p):
@@ -1976,7 +2056,7 @@ def open_settings(app):
             profiles = load_profiles()
             if not profiles:
                 ctk.CTkLabel(profile_box, text=T("no_profiles"),
-                             font=("Segoe UI", 11), text_color=FAINT).pack(anchor="w", pady=2)
+                             font=("Segoe UI", 11), text_color=FAINT_TEXT).pack(anchor="w", pady=2)
             for name in profiles:
                 row = ctk.CTkFrame(profile_box, fg_color="transparent")
                 row.pack(fill="x", pady=1)
@@ -2082,7 +2162,7 @@ def open_settings(app):
                            key=lambda f: f.stat().st_mtime, reverse=True)[:10]
             if not files:
                 ctk.CTkLabel(restore_box, text=T("no_backups"),
-                             font=("Segoe UI", 11), text_color=FAINT).pack(anchor="w", pady=2)
+                             font=("Segoe UI", 11), text_color=FAINT_TEXT).pack(anchor="w", pady=2)
                 return
             for path in files:
                 row = ctk.CTkFrame(restore_box, fg_color="transparent")
@@ -2203,7 +2283,7 @@ def open_settings(app):
 
         ctk.CTkButton(
             p, text=T("wipe_chats"), width=220, height=34,
-            fg_color=DANGER_SOFT, hover_color="#4A242E",
+            fg_color=DANGER_SOFT, hover_color=DANGER_HOVER,
             command=wipe_chats
         ).pack(anchor="w", padx=20, pady=(10, 20))
 
@@ -2286,7 +2366,7 @@ def open_settings(app):
             p,
             text=T("reset_all_button"),
             width=280, height=38, corner_radius=8,
-            fg_color="#4A242E", hover_color="#5A2B36",
+            fg_color=DANGER_HOVER, hover_color=DANGER_HOVER_STRONG,
             command=reset_all_settings
         ).pack(anchor="w", padx=20, pady=(0, 20))
 
@@ -2295,11 +2375,270 @@ def open_settings(app):
     # CATEGORIES
     # ========================================================
 
+    # ========================================================
+    # WP-U-3 — central categories: General, Account, Connected
+    # ========================================================
+
+    def build_general(p):
+        ctk.CTkLabel(
+            p, text=T("general_title"), font=("Segoe UI", 16, "bold"),
+            text_color=TEXT
+        ).pack(anchor="w", padx=20, pady=(8, 4))
+        ctk.CTkLabel(
+            p, text=T("general_desc"), font=("Segoe UI", 11),
+            text_color=MUTED, justify="left", wraplength=560
+        ).pack(anchor="w", padx=20, pady=(0, 12))
+
+        sublabel(p, T("language"))
+        language = ctk.StringVar(value=load_config().get("language", "nl"))
+        gen_lang_notice = ctk.CTkLabel(
+            p, text="", text_color="#8FA9BB", font=("Segoe UI", 12))
+
+        def save_language(value):
+            from core.i18n import normalize_language, reload_translations
+            validated = normalize_language(value)
+            config = load_config()
+            config["language"] = validated
+            save_config(config)
+            reload_translations()
+            gen_lang_notice.configure(
+                text=T("language_restart_notice", language=validated))
+
+        segmented(
+            p,
+            [("nl", T("lang_nl")), ("en", T("lang_en"))],
+            language, save_language
+        ).pack(anchor="w", padx=20, pady=(0, 4))
+        gen_lang_notice.pack(anchor="w", padx=20, pady=(0, 8))
+
+    def build_account(p):
+        ctk.CTkLabel(
+            p, text=T("account_title"), font=("Segoe UI", 16, "bold"),
+            text_color=TEXT
+        ).pack(anchor="w", padx=20, pady=(8, 4))
+        ctk.CTkLabel(
+            p, text=T("account_desc"), font=("Segoe UI", 11),
+            text_color=MUTED, justify="left", wraplength=560
+        ).pack(anchor="w", padx=20, pady=(0, 12))
+
+        card = ctk.CTkFrame(p, fg_color=PANEL, corner_radius=12)
+        card.pack(fill="x", padx=20, pady=4)
+        status_label = ctk.CTkLabel(
+            card, text="", justify="left", anchor="w",
+            font=("Segoe UI", 12), text_color=TEXT)
+        status_label.pack(anchor="w", padx=20, pady=14)
+
+        def refresh_status():
+            try:
+                from core.connected.auth import account_auth
+                signed_in = account_auth.is_signed_in()
+            except Exception:
+                signed_in = False
+            if signed_in:
+                try:
+                    session = account_auth.current_session()
+                    user = dict(getattr(session, "user", None) or {})
+                except Exception:
+                    user = {}
+                name = (user.get("display_name") or user.get("username")
+                        or user.get("email") or "—")
+                lines = [T("account_signed_in", name=name)]
+                email = user.get("email")
+                if email:
+                    lines.append(str(email))
+                status_label.configure(text="\n".join(lines))
+            else:
+                status_label.configure(
+                    text=T("account_signed_out"))
+
+        refresh_status()
+        try:
+            from core.connected.auth import account_auth
+
+            def _on_auth(_signed_in):
+                try:
+                    window.after(0, refresh_status)
+                except Exception:
+                    pass
+
+            account_auth.add_listener(_on_auth)
+            window.bind(
+                "<Destroy>",
+                lambda e: account_auth.remove_listener(_on_auth)
+                if e.widget is window else None,
+                add="+")
+        except Exception:
+            pass
+
+        def open_account():
+            try:
+                from core.app_navigation import activate_app
+                activate_app(app, "My Account")
+                return
+            except Exception:
+                pass
+            try:
+                from ui.account_window import open_account_window
+                open_account_window(app)
+            except Exception:
+                pass
+
+        ctk.CTkButton(
+            p, text=T("account_open"), width=220, height=36,
+            fg_color=PANEL_ACTIVE, hover_color=PANEL_ACTIVE_HOVER,
+            command=open_account
+        ).pack(anchor="w", padx=20, pady=(10, 6))
+
+    def build_connected(p):
+        ctk.CTkLabel(
+            p, text=T("connected_title"), font=("Segoe UI", 16, "bold"),
+            text_color=TEXT
+        ).pack(anchor="w", padx=20, pady=(8, 4))
+        ctk.CTkLabel(
+            p, text=T("connected_desc"), font=("Segoe UI", 11),
+            text_color=MUTED, justify="left", wraplength=560
+        ).pack(anchor="w", padx=20, pady=(0, 12))
+
+        card = ctk.CTkFrame(p, fg_color=PANEL, corner_radius=12)
+        card.pack(fill="x", padx=20, pady=4)
+        status_label = ctk.CTkLabel(
+            card, text="", justify="left", anchor="w",
+            font=("Segoe UI", 12), text_color=TEXT)
+        status_label.pack(anchor="w", padx=20, pady=14)
+
+        def _signed_in():
+            try:
+                from core.connected.auth import account_auth
+                return bool(account_auth.is_signed_in())
+            except Exception:
+                return False
+
+        def refresh_status():
+            lines = []
+            try:
+                from core.connected import backend_host
+                state = backend_host.last_state() or "unknown"
+            except Exception:
+                state = "unknown"
+            lines.append(T("connected_backend_state", state=state))
+            lines.append(
+                T("connected_signed_in" if _signed_in()
+                  else "connected_signed_out"))
+            status_label.configure(text="\n".join(lines))
+
+        refresh_status()
+
+        # ---- Presence preference (existing chat setting) -------------
+        sublabel(p, T("connected_presence"))
+        presence_var = ctk.BooleanVar(value=False)
+        presence_switch = ctk.CTkSwitch(
+            p, text=T("connected_show_presence"),
+            variable=presence_var)
+        presence_switch.configure(state="disabled")
+        presence_switch.pack(anchor="w", padx=20, pady=3)
+        presence_note = ctk.CTkLabel(
+            p, text="", font=("Segoe UI", 11), text_color=MUTED)
+        presence_note.pack(anchor="w", padx=20, pady=(0, 6))
+
+        def _apply_presence(value):
+            presence_var.set(bool(value))
+            presence_switch.configure(state="normal")
+
+        def _load_presence():
+            """Runs on a worker thread — returns the raw setting value
+            (or None); widget updates happen via ``window.after``."""
+            if not _signed_in():
+                return "__signed_out__"
+            try:
+                from core.connected.chat import chat_service
+                result = chat_service.settings()
+            except Exception:
+                return None
+            if not getattr(result, "ok", False):
+                return None
+            data = getattr(result, "data", None) or {}
+            return (data.get("show_presence")
+                    if isinstance(data, dict)
+                    else getattr(data, "show_presence", None))
+
+        def _presence_done(value):
+            try:
+                if value == "__signed_out__":
+                    presence_note.configure(text=T("connected_signin_hint"))
+                    return
+                if value is not None:
+                    _apply_presence(value)
+            except Exception:
+                pass
+
+        def _save_presence():
+            if not _signed_in():
+                return
+            wanted = bool(presence_var.get())
+
+            def _bg():
+                try:
+                    from core.connected.chat import chat_service
+                    result = chat_service.update_settings(wanted)
+                    ok = bool(getattr(result, "ok", False))
+                except Exception:
+                    ok = False
+                try:
+                    window.after(0, lambda: presence_note.configure(
+                        text=T("connected_presence_saved") if ok
+                        else T("connected_presence_failed")))
+                except Exception:
+                    pass
+
+            threading.Thread(target=_bg, daemon=True).start()
+
+        presence_switch.configure(command=_save_presence)
+
+        def open_connected():
+            try:
+                from core.app_navigation import activate_app
+                if activate_app(app, "Connected") is not None:
+                    return
+            except Exception:
+                pass
+            try:
+                from ui.connected_window import open_connected_window
+                open_connected_window(app)
+            except Exception:
+                pass
+
+        ctk.CTkButton(
+            p, text=T("connected_open"), width=220, height=36,
+            fg_color=PANEL_ACTIVE, hover_color=PANEL_ACTIVE_HOVER,
+            command=open_connected
+        ).pack(anchor="w", padx=20, pady=(10, 6))
+
+        # Presence/settings fetch is a network call — never on the UI
+        # thread (same pattern as the AI page's threaded refreshes).
+        def _bg():
+            try:
+                value = _load_presence()
+                window.after(0, lambda: _presence_done(value))
+            except Exception:
+                pass
+            try:
+                window.after(0, refresh_status)
+            except Exception:
+                pass
+
+        threading.Thread(target=_bg, daemon=True).start()
+
     CATEGORIES = [
         ("home", T("nav_home"), T("home_desc"), "home overzicht status",
          build_home),
+        ("general", T("nav_general"), T("general_desc"),
+         "algemeen language taal generally", build_general),
         ("appearance", T("appearance"), T("appearance_desc"),
          "language wallpaper background motion boot animation", build_appearance),
+        ("account", T("nav_account"), T("account_desc"),
+         "account signed in login profile", build_account),
+        ("connected", T("nav_connected"), T("connected_desc"),
+         "connected collaboration presence backend teams", build_connected),
         ("ai", T("nav_ai"), T("ai_desc"), "ollama model runtime context chat",
          build_ai),
         ("notifications", T("notifications"), T("notifications_desc"),
@@ -2325,14 +2664,31 @@ def open_settings(app):
     ]
 
     CATEGORY_ICONS = {
-        "home": "🏠", "appearance": "🎨", "ai": "◉", "notifications": "🔔",
+        "home": "🏠", "general": "🌐", "appearance": "🎨", "account": "◉",
+        "connected": "⬡", "ai": "◉", "notifications": "🔔",
         "apps": "▦", "privacy": "🛡", "panels": "🧩", "shortcuts": "⌨", "updates": "⟳",
         "system": "ℹ", "diagnostics": "📋", "data": "💾", "danger": "⚠",
     }
 
-    for key, _title, _desc, _keywords, builder in CATEGORIES:
-        page_frame(key)
-        builder(pages[key])
+    # Pages are built lazily inside select_page/_ensure_page — nothing
+    # is constructed here at open time.
+    _builders = {key: builder for key, _t, _d, _k, builder in CATEGORIES}
+    _built = set()
+
+    def _ensure_page(key):
+        """Build a category page on first visit.
+
+        CTk widgets cost ~5 ms each to create; building all 14 pages
+        eagerly made opening Settings take seconds. Pages are now
+        constructed lazily — the window opens instantly and only the
+        visible page pays the widget cost."""
+        if key in _built:
+            return pages.get(key)
+        _built.add(key)
+        frame = ctk.CTkFrame(scroll, fg_color="transparent")
+        pages[key] = frame
+        _builders[key](frame)
+        return frame
 
     # ========================================================
     # NAV BUTTONS + SEARCH
@@ -2380,4 +2736,24 @@ def open_settings(app):
 
     search_var.trace_add("write", apply_search)
 
-    select_page("home")
+    def _select_valid(key):
+        """Select a category by key; unknown keys fall back to Home.
+
+        Exposed on the window as ``_settings_select_page`` so
+        ``core.app_navigation`` can deep-link into a Settings category
+        on an already-open window (returns False for unknown keys so the
+        caller knows the target did not resolve).
+        """
+        key = str(key or "")
+        if key in _builders:
+            select_page(key)
+            return True
+        select_page("home")
+        return False
+
+    try:
+        window._settings_select_page = _select_valid
+    except Exception:
+        pass
+    _select_valid(page)
+    return window
