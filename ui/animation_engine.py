@@ -1,9 +1,11 @@
 """Small, cancellable Tk animation controller using only ``after`` callbacks."""
 from math import cos, pi
 
+from ui.motion import SPEEDS
+
 
 class AnimationEngine:
-    SPEEDS = {"fast": 120, "normal": 190, "calm": 300}
+    SPEEDS = SPEEDS
 
     def __init__(self, owner, settings):
         self.owner, self.settings, self._jobs = owner, settings, {}

@@ -8,6 +8,41 @@ import customtkinter as ctk
 
 from core.config import accent_color
 
+
+# ---------------------------------------------------------------------------
+# Color math — shared derivation helpers (used by accent tokens below and
+# by animated_hover further down)
+# ---------------------------------------------------------------------------
+
+def _hex_to_rgb(value):
+    value = str(value).lstrip("#")
+    if len(value) == 3:
+        value = "".join(ch * 2 for ch in value)
+    if len(value) != 6:
+        return None
+    try:
+        return tuple(int(value[i:i + 2], 16) for i in (0, 2, 4))
+    except ValueError:
+        return None
+
+
+def _rgb_to_hex(rgb):
+    return "#{:02X}{:02X}{:02X}".format(
+        *[max(0, min(255, int(round(c)))) for c in rgb])
+
+
+def _lerp_color(a, b, t):
+    return tuple(a[i] + (b[i] - a[i]) * t for i in range(3))
+
+
+def _mix_hex(a, b, t):
+    """Blend ``#RRGGBB`` colors; ``t`` is the weight of ``b`` (0..1)."""
+    ra, rb = _hex_to_rgb(a), _hex_to_rgb(b)
+    if ra is None or rb is None:
+        return a
+    return _rgb_to_hex(_lerp_color(ra, rb, max(0.0, min(1.0, t))))
+
+
 # ---------------------------------------------------------------------------
 # Palette — layered dark surfaces, one configurable accent
 # ---------------------------------------------------------------------------
@@ -25,10 +60,46 @@ BORDER_STRONG = "#2C4054"   # emphasized borders
 NAVY = BG_ALT               # legacy alias
 CYAN = accent_color()       # legacy alias -> configured accent
 ACCENT = CYAN
-ACCENT_SOFT = "#1B2A45"     # accent-tinted surface (subtle-blue family)
+
+
+def accent_soft() -> str:
+    """Accent-tinted surface derived from the configured accent.
+
+    Blends the accent ~20% over ``BG_ALT`` — the same dark tint family
+    as the legacy ``#1B2A45`` for the default blue accent, but it now
+    follows accent changes instead of staying hardcoded blue.
+    """
+    return _mix_hex(BG_ALT, accent_color(), 0.20)
+
+
+def accent_soft_hover() -> str:
+    """Slightly stronger accent tint for hover states on soft surfaces."""
+    return _mix_hex(BG_ALT, accent_color(), 0.32)
+
+
+# Import-time alias: existing ``from ui.design import ACCENT_SOFT``
+# consumers automatically get the accent-derived value (same lifecycle
+# as ACCENT — applies on next app start, live for newly created widgets
+# via accent_soft()).
+ACCENT_SOFT = accent_soft()
+
+# Interactive-state tokens shared by design presets and apps — these
+# values were previously duplicated as literals across files.
+PANEL_ACTIVE_HOVER = "#28536F"    # hover on PANEL_ACTIVE surfaces
+DANGER_HOVER = "#4A242E"          # hover on DANGER_SOFT surfaces
+DANGER_HOVER_STRONG = "#5A2B36"   # hover on transparent danger buttons
+SUCCESS_SOFT = "#17352A"          # success-tinted badge surface
+WARNING_SOFT = "#3D3320"          # warning-tinted badge surface
+
 TEXT = "#EAF3F8"
 MUTED = "#8FA9BB"
 FAINT = "#5E7386"
+# VLOEIENDHEID F-17: FAINT fails WCAG 4.5:1 for normal text on every
+# surface (2.7-4.0:1) — fine for decorative glyphs, not for readable
+# hints/placeholders. FAINT_TEXT is the readable tier (~4.8:1 on the
+# darkest active surface, ~6.2:1 on panels) while staying dimmer
+# than MUTED to preserve hierarchy.
+FAINT_TEXT = "#8A9DB0"
 
 SUCCESS = "#4CC38A"
 WARNING = "#FFB454"
@@ -54,7 +125,7 @@ COLORS = {
     "surface_active": PANEL_ACTIVE,
     "accent": ACCENT,
     "accent_hover": "#6C9FDF" if ACCENT.upper() in ("#58D6E8", "#568DD1") else ACCENT,
-    "accent_subtle": ACCENT_SOFT,
+    "accent_subtle": accent_soft(),
     "cyan": "#35B9D2",
     "text_primary": TEXT,
     "text_secondary": MUTED,
@@ -105,8 +176,17 @@ ELEVATION = {
 
 
 def color(name, default=None):
-    """Look up a semantic color token by name (case-insensitive)."""
-    return COLORS.get(str(name).lower().replace("-", "_"), default)
+    """Look up a semantic color token by name (case-insensitive).
+
+    Accent-derived keys resolve live on every call so personalization
+    changes propagate to new lookups without an app restart.
+    """
+    key = str(name).lower().replace("-", "_")
+    if key == "accent_subtle":
+        return accent_soft()
+    if key == "accent_hover":
+        return COLORS.get("accent_hover", ACCENT)
+    return COLORS.get(key, default)
 
 
 # ---------------------------------------------------------------------------
@@ -146,16 +226,16 @@ def font(size="body", weight=None, mono=False):
 
 def card(parent, **kwargs):
     """Standard content card."""
-    kwargs.setdefault("fg_color", PANEL)
+    kwargs.setdefault("fg_color", resolve("surface"))
     kwargs.setdefault("corner_radius", 12)
     kwargs.setdefault("border_width", 1)
-    kwargs.setdefault("border_color", BORDER)
+    kwargs.setdefault("border_color", resolve("border"))
     return ctk.CTkFrame(parent, **kwargs)
 
 
 def panel(parent, **kwargs):
     """Flat panel surface (no border) for sidebars and tool areas."""
-    kwargs.setdefault("fg_color", BG_ALT)
+    kwargs.setdefault("fg_color", resolve("surface_secondary"))
     kwargs.setdefault("corner_radius", 12)
     return ctk.CTkFrame(parent, **kwargs)
 
@@ -163,7 +243,7 @@ def panel(parent, **kwargs):
 def section_label(parent, text, **kwargs):
     """Small uppercase section header."""
     kwargs.setdefault("font", font("micro", "bold", mono=True))
-    kwargs.setdefault("text_color", MUTED)
+    kwargs.setdefault("text_color", resolve("text_secondary"))
     kwargs.setdefault("anchor", "w")
     return ctk.CTkLabel(parent, text=text.upper(), **kwargs)
 
@@ -172,7 +252,7 @@ def icon_badge(parent, icon, size=40, **kwargs):
     """Rounded accent-tinted tile holding a glyph (app icon, category, etc.)."""
     kwargs.setdefault("width", size)
     kwargs.setdefault("height", size)
-    kwargs.setdefault("fg_color", ACCENT_SOFT)
+    kwargs.setdefault("fg_color", accent_soft())
     kwargs.setdefault("corner_radius", max(8, size // 4))
     badge = ctk.CTkFrame(parent, **kwargs)
     badge.pack_propagate(False)
@@ -189,10 +269,10 @@ def empty_state(parent, icon="◇", title="Nothing here yet", hint=None, **kwarg
     """Centered placeholder for empty lists/panels."""
     frame = ctk.CTkFrame(parent, fg_color="transparent", **kwargs)
     frame.pack_propagate(False)
-    ctk.CTkLabel(frame, text=icon, font=font(28), text_color=FAINT).pack(pady=(24, 6))
-    ctk.CTkLabel(frame, text=title, font=font("body", "bold"), text_color=MUTED).pack()
+    ctk.CTkLabel(frame, text=icon, font=font(28), text_color=resolve("text_faint")).pack(pady=(24, 6))
+    ctk.CTkLabel(frame, text=title, font=font("body", "bold"), text_color=resolve("text_secondary")).pack()
     if hint:
-        ctk.CTkLabel(frame, text=hint, font=font("small"), text_color=FAINT, wraplength=260,
+        ctk.CTkLabel(frame, text=hint, font=font("small"), text_color=resolve("text_muted"), wraplength=260,
                      justify="center").pack(pady=(2, 0))
     return frame
 
@@ -204,10 +284,10 @@ def status_badge(parent, text, kind="neutral", **kwargs):
     ``danger``. Text uses the matching status color on a soft tint.
     """
     palettes = {
-        "neutral": (MUTED, PANEL_ACTIVE),
-        "accent": (ACCENT, ACCENT_SOFT),
-        "success": (SUCCESS, "#17352A"),
-        "warning": (WARNING, "#3D3320"),
+        "neutral": (resolve("text_secondary"), resolve("surface_active")),
+        "accent": (ACCENT, accent_soft()),
+        "success": (SUCCESS, SUCCESS_SOFT),
+        "warning": (WARNING, WARNING_SOFT),
         "danger": (DANGER, DANGER_SOFT),
     }
     fg, bg = palettes.get(kind, palettes["neutral"])
@@ -227,10 +307,10 @@ def list_row(parent, title, subtitle=None, icon=None, *, selected=False,
     Returns the row frame. Rows get consistent hover/selection colors,
     optional accent icon badge, secondary line and a right-side badge.
     """
-    kwargs.setdefault("fg_color", PANEL_ACTIVE if selected else PANEL)
+    kwargs.setdefault("fg_color", resolve("surface_active" if selected else "surface"))
     kwargs.setdefault("corner_radius", RADII["md"])
     kwargs.setdefault("border_width", 1)
-    kwargs.setdefault("border_color", ACCENT if selected else BORDER)
+    kwargs.setdefault("border_color", ACCENT if selected else resolve("border"))
     row = ctk.CTkFrame(parent, height=52, **kwargs)
     row.pack_propagate(False)
 
@@ -241,17 +321,17 @@ def list_row(parent, title, subtitle=None, icon=None, *, selected=False,
     text_col = ctk.CTkFrame(inner, fg_color="transparent")
     text_col.pack(side="left", fill="both", expand=True)
     ctk.CTkLabel(text_col, text=title, font=font("small", "bold"),
-                 text_color=TEXT, anchor="w").pack(anchor="w")
+                 text_color=resolve("text_primary"), anchor="w").pack(anchor="w")
     if subtitle:
         ctk.CTkLabel(text_col, text=subtitle, font=font("micro"),
-                     text_color=MUTED, anchor="w").pack(anchor="w")
+                     text_color=resolve("text_secondary"), anchor="w").pack(anchor="w")
     if badge is not None:
         if isinstance(badge, tuple):
             status_badge(row, badge[0], kind=badge[1]).place(relx=1.0, x=-8,
                                                            rely=0.5, anchor="e")
         else:
             ctk.CTkLabel(row, text=str(badge), font=font("micro", "bold"),
-                         text_color=MUTED).place(relx=1.0, x=-8, rely=0.5,
+                         text_color=resolve("text_secondary")).place(relx=1.0, x=-8, rely=0.5,
                                                  anchor="e")
 
     if on_click or on_context:
@@ -269,7 +349,7 @@ def list_row(parent, title, subtitle=None, icon=None, *, selected=False,
         _walk(row)
 
     animated_hover(row, row.cget("fg_color"),
-                   PANEL_ACTIVE if selected else PANEL_HOVER,
+                   resolve("surface_active" if selected else "surface_hover"),
                    recursive=True)
     return row
 
@@ -281,10 +361,10 @@ def list_row(parent, title, subtitle=None, icon=None, *, selected=False,
 def style_button(button, kind="ghost", **_ignored):
     """Apply the standard button palette to an existing CTkButton."""
     presets = {
-        "primary": dict(fg_color=PANEL_ACTIVE, hover_color="#28536F", text_color=TEXT),
-        "accent": dict(fg_color=ACCENT_SOFT, hover_color="#235066", text_color=ACCENT),
-        "ghost": dict(fg_color="transparent", hover_color=PANEL_HOVER, text_color=TEXT),
-        "danger": dict(fg_color=DANGER_SOFT, hover_color="#4A242E", text_color=DANGER),
+        "primary": dict(fg_color=resolve("surface_active"), hover_color=resolve("surface_active_hover"), text_color=resolve("text_primary")),
+        "accent": dict(fg_color=accent_soft(), hover_color=accent_soft_hover(), text_color=ACCENT),
+        "ghost": dict(fg_color="transparent", hover_color=resolve("surface_hover"), text_color=resolve("text_primary")),
+        "danger": dict(fg_color=DANGER_SOFT, hover_color=DANGER_HOVER, text_color=DANGER),
     }
     for key, value in presets.get(kind, presets["ghost"]).items():
         button.configure(**{key: value})
@@ -326,9 +406,9 @@ def icon_button(parent, glyph, command=None, *, size=30, kind="ghost",
     kwargs.setdefault("corner_radius", 8)
     kwargs.setdefault("border_width", 0)
     presets = {
-        "ghost": dict(fg_color="transparent", hover_color=PANEL_HOVER,
-                      text_color=MUTED),
-        "danger": dict(fg_color="transparent", hover_color="#5A2B36",
+        "ghost": dict(fg_color="transparent", hover_color=resolve("surface_hover"),
+                      text_color=resolve("text_secondary")),
+        "danger": dict(fg_color="transparent", hover_color=DANGER_HOVER_STRONG,
                        text_color=DANGER),
     }
     preset = presets.get(kind, presets["ghost"])
@@ -341,13 +421,13 @@ def icon_button(parent, glyph, command=None, *, size=30, kind="ghost",
 def style_segmented(seg, **kwargs):
     """Normalize a CTkSegmentedButton to the shared surface palette."""
     seg.configure(
-        fg_color=BG_DEEPEST,
-        selected_color=PANEL_ACTIVE,
-        selected_hover_color="#28536F",
+        fg_color=resolve("background"),
+        selected_color=resolve("surface_active"),
+        selected_hover_color=resolve("surface_active_hover"),
         unselected_color="transparent",
-        unselected_hover_color=PANEL_HOVER,
-        text_color=TEXT,
-        selected_text_color=TEXT,
+        unselected_hover_color=resolve("surface_hover"),
+        text_color=resolve("text_primary"),
+        selected_text_color=resolve("text_primary"),
         font=kwargs.pop("font", font("small")),
         corner_radius=8,
         **kwargs,
@@ -358,10 +438,10 @@ def style_segmented(seg, **kwargs):
 def style_entry(entry, **kwargs):
     """Normalize an entry/search field to the shared surface palette."""
     entry.configure(
-        fg_color=BG_DEEPEST,
-        border_color=BORDER_STRONG,
-        text_color=TEXT,
-        placeholder_text_color=FAINT,
+        fg_color=resolve("background"),
+        border_color=resolve("border_strong"),
+        text_color=resolve("text_primary"),
+        placeholder_text_color=resolve("text_muted"),
         font=kwargs.pop("font", font("body")),
         corner_radius=10,
         border_width=1,
@@ -373,8 +453,8 @@ def style_entry(entry, **kwargs):
 def style_scroll(frame, **kwargs):
     """Normalize a CTkScrollableFrame scrollbar/track colors."""
     kwargs.setdefault("fg_color", "transparent")
-    kwargs.setdefault("scrollbar_button_color", BORDER_STRONG)
-    kwargs.setdefault("scrollbar_button_hover_color", MUTED)
+    kwargs.setdefault("scrollbar_button_color", resolve("border_strong"))
+    kwargs.setdefault("scrollbar_button_hover_color", resolve("text_secondary"))
     frame.configure(**kwargs)
     return frame
 
@@ -407,26 +487,6 @@ _install_scroll_theme()
 # Micro-interactions: smooth hover color tweens
 # ---------------------------------------------------------------------------
 
-def _hex_to_rgb(value):
-    value = value.lstrip("#")
-    if len(value) == 3:
-        value = "".join(ch * 2 for ch in value)
-    if len(value) != 6:
-        return None
-    try:
-        return tuple(int(value[i:i + 2], 16) for i in (0, 2, 4))
-    except ValueError:
-        return None
-
-
-def _rgb_to_hex(rgb):
-    return "#{:02X}{:02X}{:02X}".format(*[max(0, min(255, int(round(c)))) for c in rgb])
-
-
-def _lerp_color(a, b, t):
-    return tuple(a[i] + (b[i] - a[i]) * t for i in range(3))
-
-
 def animated_hover(widget, normal, hover, *, attr="fg_color", steps=6,
                    step_ms=22, recursive=False):
     """Tween ``attr`` between two ``#RRGGBB`` colors on pointer enter/leave.
@@ -455,6 +515,20 @@ def animated_hover(widget, normal, hover, *, attr="fg_color", steps=6,
             except Exception:
                 pass
             state["job"] = None
+        # Scroll-glide: cards die onder de cursor langs gaan vuren
+        # Enter/Leave — elke tween dan is flitsen. Eerst de lopende tween
+        # stoppen, dan even wachten tot de glide pauzeert; de retry
+        # constructeert de eindkleur zodra de scroll gestopt is.
+        try:
+            from ui import glass as _glass
+            if _glass.panel_scroll_active():
+                try:
+                    widget.after(160, lambda: apply(target_rgb))
+                except Exception:
+                    pass
+                return
+        except Exception:
+            pass
         try:
             start_rgb = _hex_to_rgb(str(widget.cget(attr))) or rgb_a
         except Exception:
@@ -522,3 +596,96 @@ def animated_hover(widget, normal, hover, *, attr="fg_color", steps=6,
         except Exception:
             pass
     return widget
+
+
+# ---------------------------------------------------------------------------
+# Theme layer (WP-DS-01) — Elegant Floating Glass, light + dark
+#
+# The constants above remain the canonical DARK values consumed by legacy
+# code. This layer adds theme-aware resolution for new and shared
+# components: ``resolve()`` returns the surface/text/border token for the
+# active theme (``config["appearance"]``: "dark" default, "light" opt-in).
+# Accent and status colors stay theme-independent — the configured accent
+# (#568DD1 family) reads correctly on both surfaces.
+# ---------------------------------------------------------------------------
+
+
+def theme_name() -> str:
+    """Active theme name: ``"dark"`` (default) or ``"light"``.
+
+    Reads ``config["appearance"]`` live so a settings change applies to
+    newly built components without an app restart. Unknown values fall
+    back to dark — the historically only supported theme.
+    """
+    try:
+        from core.config import load_config
+        value = str(load_config().get("appearance", "dark")
+                    or "dark").strip().lower()
+    except Exception:
+        value = "dark"
+    return "light" if value == "light" else "dark"
+
+
+# Surface/text/border roles per theme. The dark entry references the
+# existing constants — single source of truth, no duplicated values.
+_THEME_TOKENS = {
+    "dark": {
+        "background": BG_DEEPEST,
+        "background_secondary": BG,
+        "surface": PANEL,
+        "surface_secondary": BG_ALT,
+        "surface_elevated": ELEVATED,
+        "surface_hover": PANEL_HOVER,
+        "surface_active": PANEL_ACTIVE,
+        "surface_active_hover": PANEL_ACTIVE_HOVER,
+        "text_primary": TEXT,
+        "text_secondary": MUTED,
+        "text_muted": FAINT_TEXT,
+        "text_faint": FAINT,
+        "border": BORDER,
+        "border_subtle": "#1C293A",
+        "border_strong": BORDER_STRONG,
+    },
+    # Elegant Floating Glass — light: calm off-white desktop, white
+    # floating surfaces, quiet slate text, restrained borders. The
+    # primary accent #568DD1 carries interactive meaning on both themes.
+    "light": {
+        "background": "#EDF0F4",
+        "background_secondary": "#F5F7FA",
+        "surface": "#FFFFFF",
+        "surface_secondary": "#F0F3F7",
+        "surface_elevated": "#FFFFFF",
+        "surface_hover": "#E7ECF2",
+        "surface_active": "#DDE5EE",
+        "surface_active_hover": "#CFD9E4",
+        "text_primary": "#17212B",
+        "text_secondary": "#45566B",
+        "text_muted": "#66788C",
+        "text_faint": "#93A1B1",
+        "border": "#D2DAE3",
+        "border_subtle": "#E1E7EE",
+        "border_strong": "#BFCAD6",
+    },
+}
+
+
+def resolve(name, default=None):
+    """Theme-aware token lookup for shared/new components.
+
+    Resolution order: active theme's surface/text/border token → the
+    existing semantic ``COLORS`` map (accent stays live via ``color()``)
+    → ``default``. Legacy ``from ui.design import BG`` style constants
+    remain dark-theme values — migrate call sites to ``resolve()`` when
+    a surface is touched for light-mode support.
+    """
+    key = str(name).lower().replace("-", "_")
+    theme = _THEME_TOKENS.get(theme_name()) or _THEME_TOKENS["dark"]
+    if key in theme:
+        return theme[key]
+    return color(key, default)
+
+
+def theme_palette() -> dict:
+    """Snapshot of the active theme's surface/text/border tokens."""
+    theme = _THEME_TOKENS.get(theme_name()) or _THEME_TOKENS["dark"]
+    return dict(theme)

@@ -162,6 +162,27 @@ def _merge_config(data):
         nested = data.get(key, {})
         merged.update(nested)
         config[key] = merged
+
+    # VLOEIENDHEID F-01: single motion authority. ``motion.enabled`` is
+    # the canonical preference for ALL interface motion; the legacy
+    # ``boot.reduced_motion`` flag folds into it deterministically —
+    # reduced boot motion means reduced interface motion too. The raw
+    # flag is preserved (normalized) so an unrelated save cannot
+    # silently re-enable motion, and writers clear it on convergence.
+    motion_cfg = config.get("motion", {})
+    boot_cfg = config.get("boot", {})
+    enabled = motion_cfg.get("enabled", True)
+    if not isinstance(enabled, bool):
+        enabled = True
+    speed = motion_cfg.get("speed", "normal")
+    if speed not in ("fast", "normal", "calm", "minimal"):
+        speed = "normal"
+    reduced = boot_cfg.get("reduced_motion", False)
+    if not isinstance(reduced, bool):
+        reduced = False
+    config["motion"]["enabled"] = bool(enabled and not reduced)
+    config["motion"]["speed"] = speed
+    config["boot"]["reduced_motion"] = reduced
     return config
 
 

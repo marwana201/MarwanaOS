@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import time
 
 import customtkinter as ctk
 
@@ -38,6 +39,46 @@ GLASS_HIGHLIGHT = "#4A6A96" # upper-edge reflection — actually visible
 GLASS_RIM = "#0B1119"       # darker lower/perimeter edge — depth cue
 GLASS_DIVIDER = "#2A3A55"   # internal separators
 GLASS_SHADOW = "#05080F"    # separation tone (used as outer rim)
+
+# Elegant Floating Glass — light theme palette (WP-U-2). Same layered
+# treatment, inverted luminance: bright canvas, white elevated surfaces,
+# quiet slate edges. Resolved at call time; dark values above are the
+# single source for the default theme and stay byte-identical.
+_GLASS_LIGHT = {
+    "base": "#EEF1F5",
+    "elevated": "#FFFFFF",
+    "interactive": "#E4EAF1",
+    "hover": "#D9E1EA",
+    "pressed": "#CBD5E0",
+    "edge": "#C3CEDB",
+    "highlight": "#FFFFFF",
+    "rim": "#BCC8D6",
+    "divider": "#D5DDE7",
+    "shadow": "#8E9BAB",
+}
+_GLASS_DARK = {
+    "base": GLASS_BASE,
+    "elevated": GLASS_ELEVATED,
+    "interactive": GLASS_INTERACTIVE,
+    "hover": GLASS_HOVER,
+    "pressed": GLASS_PRESSED,
+    "edge": GLASS_EDGE,
+    "highlight": GLASS_HIGHLIGHT,
+    "rim": GLASS_RIM,
+    "divider": GLASS_DIVIDER,
+    "shadow": GLASS_SHADOW,
+}
+
+
+def _glass_palette() -> dict:
+    """Active glass palette — light tokens when ``appearance="light"``."""
+    try:
+        from ui.design import theme_name
+        if theme_name() == "light":
+            return _GLASS_LIGHT
+    except Exception:
+        pass
+    return _GLASS_DARK
 
 
 def current_accent() -> str:
@@ -71,22 +112,23 @@ def glass_frame(parent, *, level: str = "base", radius: int = 14,
     Returns the CTkFrame (highlight is an inner strip the caller may
     ignore — it is packed at the top automatically).
     """
-    colors = {"base": GLASS_BASE, "elevated": GLASS_ELEVATED,
-              "interactive": GLASS_INTERACTIVE}
-    fg = colors.get(level, GLASS_BASE)
+    pal = _glass_palette()
+    colors = {"base": pal["base"], "elevated": pal["elevated"],
+              "interactive": pal["interactive"]}
+    fg = colors.get(level, pal["base"])
     frame = ctk.CTkFrame(
         parent, fg_color=fg, corner_radius=radius,
         border_width=kwargs.pop("border_width", 1),
-        border_color=kwargs.pop("border_color", GLASS_EDGE), **kwargs)
+        border_color=kwargs.pop("border_color", pal["edge"]), **kwargs)
     # Two-tone rim as packed 1px rows: they claim the top/bottom parcels
     # before the caller packs content — deterministic render, and the
     # padx keeps strips clear of the rounded corners.
     if highlight:
         try:
-            ctk.CTkFrame(frame, height=2, fg_color=GLASS_HIGHLIGHT,
+            ctk.CTkFrame(frame, height=2, fg_color=pal["highlight"],
                          corner_radius=0).pack(fill="x",
                                                padx=max(6, radius // 2))
-            ctk.CTkFrame(frame, height=2, fg_color=GLASS_RIM,
+            ctk.CTkFrame(frame, height=2, fg_color=pal["rim"],
                          corner_radius=0).pack(side="bottom", fill="x",
                                                padx=max(6, radius // 2))
         except Exception:
@@ -406,14 +448,34 @@ def position_floating_panel(win, panel, *, anchor="bottom_right",
         pass
 
 
+# Tijdstip van de laatste scroll-beweging van een gebonden panel
+# (monotonic seconds). animated_hover () consults panel_scroll_active()
+# om kleur-tweens tijdens de glide te onderdrukken.
+_scroll_activity = [0.0]
+_SCROLL_QUIET_S = 0.14
+
+
+def panel_scroll_active() -> bool:
+    """True terwijl een panel nog nazweeft na wheel-input (~140 ms).
+
+    Cards die onder de stilstaande cursor scrollen vuren anders een
+    Enter/Leave-storm per widget → hover-tweens laten de tegels flitsen.
+    """
+    try:
+        return (time.monotonic() - _scroll_activity[0]) < _SCROLL_QUIET_S
+    except Exception:
+        return False
+
+
 def bind_panel_scroll(container, canvas):
     """Mouse-wheel scrolling for popup panels — works over EVERY widget.
 
-    CTkScrollableFrame's own ``bind_all("<MouseWheel>")`` handler only
-    fires when the event widget chains back to its canvas; inside
-    toplevel panels that check can miss (and any "break" upstream kills
-    it entirely). Binding at widget level runs BEFORE the ``all`` tag,
-    so returning "break" gives exactly one scroll per notch.
+    Bound ONCE on the panel's toplevel: Tk dispatch runs widget → class
+    → toplevel → all, so a single toplevel binding covers every current
+    AND future descendant (cards re-render constantly — per-widget
+    binds silently died on refresh, which made scroll feel different
+    per panel). Returning "break" stops CTkScrollableFrame's own
+    ``bind_all("<MouseWheel>")`` handler so exactly one scroll fires.
     """
     try:
         import customtkinter as ctk
@@ -421,27 +483,124 @@ def bind_panel_scroll(container, canvas):
     except Exception:
         _skip = ()
 
+    def _inside_skip(widget):
+        """True when the event landed on (or inside) a native-scroll
+        widget — those must keep their own scroll, not the panel's."""
+        w = widget
+        for _ in range(12):
+            if _skip and isinstance(w, _skip):
+                return True
+            try:
+                w = w.master
+            except Exception:
+                return False
+            if w is None:
+                return False
+        return False
+
+    # --- vloeiende scroll -------------------------------------------------
+    # Vóór dit was elke notch een instant sprong van een vast aantal
+    # canvas-units — op precision-touchpads (kleine delta's, hoge
+    # frequentie) voelde dat als haperige mini-animaties. Nu accumuleren
+    # wheel-events naar een fraction-target en een exponential-ease
+    # animeert er in ~16 ms-stappen vloeiend naartoe — Windows-achtig.
+    _PX_PER_NOTCH = 110.0     # ~110 px per volle muis-notch (delta 120)
+    _state = {"cur": None, "target": None, "job": None}
+
+    def _mark_scroll():
+        _scroll_activity[0] = time.monotonic()
+
+    def _scroll_height():
+        """Hoogte van de scrollregion in px — de noemer voor
+        fraction-rekeningen (yview-fraction = offset / scrollHeight).
+        None als er niets te scrollen valt."""
+        try:
+            parts = (canvas.cget("scrollregion") or "").split()
+            if len(parts) < 4:
+                return None
+            height = float(parts[3]) - float(parts[1])
+            view_h = max(1.0, float(canvas.winfo_height()))
+            return height if height > view_h + 1.0 else None
+        except Exception:
+            return None
+
+    def _clamp01(v):
+        return 0.0 if v < 0.0 else (1.0 if v > 1.0 else v)
+
+    def _animate():
+        st = _state
+        st["job"] = None
+        try:
+            if st["cur"] is None or st["target"] is None:
+                return
+            diff = st["target"] - st["cur"]
+            if abs(diff) < 0.0006:
+                canvas.yview_moveto(st["target"])
+                st["cur"], st["target"] = st["target"], None
+                _mark_scroll()
+                return
+            # exponential ease: ~35% van de resterende afstand per tick —
+            # snapStart snel, decel aan het eind, framedrop-vrij.
+            st["cur"] += diff * 0.35
+            canvas.yview_moveto(st["cur"])
+            _mark_scroll()
+            st["job"] = canvas.after(16, _animate)
+        except Exception:
+            pass
+
     def _on_wheel(event):
         try:
-            canvas.yview_scroll(-int(event.delta / 120), "units")
+            if _inside_skip(getattr(event, "widget", None)):
+                return None  # native widget scrolls itself
+            height = _scroll_height()
+            if height is None:
+                return "break"  # content past niet scrollen
+            try:
+                top, bottom = canvas.yview()
+            except Exception:
+                return "break"
+            view_frac = max(0.001, bottom - top)
+            max_top = max(0.0, 1.0 - view_frac)
+
+            st = _state
+            if st["job"] is None:
+                # Animatie idle → cur/target kunnen stale zijn na een
+                # scrollbar-drag of content-refresh; resync op de echte
+                # positie voordat de nieuwe delta erop komt.
+                st["cur"] = st["target"] = top
+            elif st["cur"] is None:
+                st["cur"] = top
+            if st["target"] is None:
+                st["target"] = top
+
+            # delta>0 = wiel van je af → content omhoog (target daalt).
+            # Kleine precisie-delta's scrollen proporcional.
+            #
+            # Direct + glide: ~65% van elke delta springt DIRECT mee —
+            #:null input-lag, vloelt als native scroll; de resterende
+            # 35%_joint de eased animatie die vloeiend bijtrekt. Pure
+            # ease_only had ~50-80 ms na-loop — dat was de "nog niet
+            # vloeiend"-klacht.
+            px = -float(event.delta) * (_PX_PER_NOTCH / 120.0)
+            st["cur"] = _clamp01(
+                min(max_top, max(0.0, st["cur"] + px * 0.65 / height)))
+            st["target"] = _clamp01(
+                min(max_top, max(0.0,
+                                 st["target"] + px * 0.35 / height)))
+            try:
+                canvas.yview_moveto(st["cur"])
+                _mark_scroll()
+            except Exception:
+                pass
+
+            if st["job"] is None:
+                st["job"] = canvas.after(16, _animate)
         except Exception:
             pass
         return "break"
 
-    def _walk(widget):
-        try:
-            if not _skip or not isinstance(widget, _skip):
-                widget.bind("<MouseWheel>", _on_wheel)
-        except Exception:
-            pass
-        try:
-            for child in widget.winfo_children():
-                _walk(child)
-        except Exception:
-            pass
-
     try:
-        _walk(container)
+        container.winfo_toplevel().bind("<MouseWheel>", _on_wheel, add="+")
     except Exception:
         pass
 

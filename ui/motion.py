@@ -10,7 +10,14 @@ from typing import Any, Callable
 
 from core.config import load_config
 
-_SPEEDS = {"fast": 120, "normal": 190, "calm": 300}
+SPEEDS = {"fast": 120, "normal": 190, "calm": 300, "minimal": 60}
+
+# WP-DS-01: ~60 ms is the design baseline for subtle interaction
+# feedback (hover/press/state ticks). It is the "minimal" speed tier's
+# total transition budget — a reference for new micro-interactions,
+# not a mandated duration for entrances/transitions (those scale with
+# transition_ms()). Reduced-motion users get 0 via motion_enabled().
+INTERACTION_MS = SPEEDS["minimal"]
 
 
 def _settings() -> dict:
@@ -21,11 +28,30 @@ def _settings() -> dict:
 
 
 def motion_enabled() -> bool:
+    """Master switch for nonessential interface motion.
+
+    ``core.config`` folds the legacy ``boot.reduced_motion`` flag into
+    ``motion.enabled`` at merge time, so this single query is the
+    authoritative reduced-motion preference for the whole OS.
+    """
     return bool(_settings().get("enabled", True))
 
 
+def motion_speed() -> str:
+    """Normalized motion speed: ``fast`` | ``normal`` | ``calm`` |
+    ``minimal`` (VLOEIENDHEID F-18 — near-instant eased feedback,
+    the intermediate tier between full motion and disabled)."""
+    speed = _settings().get("speed", "normal")
+    return speed if speed in SPEEDS else "normal"
+
+
+def transition_ms() -> int:
+    """Total transition duration in ms for the configured speed."""
+    return SPEEDS.get(motion_speed(), SPEEDS["normal"])
+
+
 def _duration() -> int:
-    return _SPEEDS.get(_settings().get("speed"), 190)
+    return transition_ms()
 
 
 def _steps(count: int) -> int:
@@ -180,15 +206,19 @@ def slide_fade_out(widget: Any, dy: int = 20, steps: int = 6,
 
 
 def slide_rise(widget: Any, dy: int = 14, steps: int = 5,
-               step_ms: int = 20) -> None:
+               step_ms: int | None = None) -> None:
     """Geometry-only vertical slide for toplevels — no alpha channel.
 
     ``-alpha`` per frame forces expensive layered-window updates on
     Windows; pure window moves are dramatically cheaper on weak GPUs.
+    ``step_ms=None`` derives the step interval from the configured
+    motion speed so the total duration follows the user preference.
     """
     steps = _steps(steps)
     if not motion_enabled():
         return
+    if step_ms is None:
+        step_ms = max(12, _duration() // steps)
     state: dict[str, Any] = {}
 
     def start() -> None:
@@ -221,14 +251,18 @@ def slide_rise(widget: Any, dy: int = 14, steps: int = 5,
 
 
 def slide_drop(widget: Any, dy: int = 16, steps: int = 5,
-               step_ms: int = 22, on_done: Callable[[], None] | None = None) -> None:
+               step_ms: int | None = None, on_done: Callable[[], None] | None = None) -> None:
     """Geometry-only downward slide for toplevels — cheap window moves,
-    no ``-alpha`` (which forces expensive layered-window updates)."""
+    no ``-alpha`` (which forces expensive layered-window updates).
+    ``step_ms=None`` derives the step interval from the configured
+    motion speed."""
     steps = _steps(steps)
     if not motion_enabled():
         if on_done:
             on_done()
         return
+    if step_ms is None:
+        step_ms = max(12, _duration() // steps)
     state: dict[str, Any] = {}
 
     def start() -> None:
