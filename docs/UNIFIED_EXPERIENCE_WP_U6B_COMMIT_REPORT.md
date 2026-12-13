@@ -95,14 +95,35 @@ tussenstanden zijn gevalideerd via gecompileerde blobs + inspectie van
 - `apps/settings.py`: largest mixed file;decorrelated split niet
   veilig geacht (CATEGORIES-tabel verweven) — conform plan deferred.
 
-## 7. Eindverificatie
+## 7. Eindverificatie (uitgevoerd)
 
-(Wordt na G9 uitgevoerd — zie §8 van de definitieve versie.)
-Volledige `test/`-suite, i18n-pariteit, werkboomcontrole en
-behoudscontrole van parallelle WIP.
+- **Clean-checkout-verificatie:** aparte `git worktree` op HEAD
+  (`7723833`) — `unittest discover test/`: **336 tests, 0 failures**;
+  enige errors = 4× `test_hosting_prep` (`pydantic_settings` ontbreekt
+  in deze Python-omgeving — **pre-existing, identiek in de hoofd-
+  werkboom**, geen regressie). De bekende flaky
+  `test_connected_notif_sse` slaagde in deze run; eerder 1×
+  flaky-failure (timing, unrelated).
+- **Herstelde defect:** `ui/dialogs.py` ontbrak in de G1-commit terwijl
+  `test_design_system_wpds01.py` hem importeert → hersteld met commit
+  `7723833` (leaf-module, customtkinter-only; callers blijven WIP).
+- **i18n-pariteit (werkboom):** nl 2895 / en 2895 keys — identiek.
+  De 14 `whiteboard.geo.*`-keys zijn in beide catalogi EVENWEL
+  onaangeroerd WIP (wel in de werkboom, niet in commits).
+- **Werkboom:** 682 statusregels resterend — alle uitgestelde
+  workstreams intact (GEVERIFIEERD: `apps/settings.py`,
+  `whiteboard/app/src/main.js`, `tools/animation_preview_qa.py`,
+  `locales/*.json` geo-hunks, `core/app_registry.py`/`ui/desktop.py`/
+  `apps/{notes,math_toolbox}.py`/`ui/start_menu.py` restanten).
+- **Werkboom-tests (hoofdmap):** ongewijzigd ten opzichte van de
+  WP-U-5I-eindmeting (380/381, enige failure de bekende flaky
+  `test_connected_notif_sse`) — commits raakten de werkboom niet.
 
 ## 8. Git-eindstatus
 
-HEAD voor G1: `6679d38` (+ i18n-pair `a8112f2`/`6679d38` intact).
-Na G8: `962ffc4`. Geen push/fetch. Working tree bevat alle
-uitgestelde WIP onaangeroerd.
+HEAD voor G1: `6679d38` (+ i18n-pair `a8112f2`/`6679d38` intact,
+ongewijzigd). Eindtoestand: **`7723833`** — 10 commits:
+`7cbe0e5` G1, `56c6e23` G2, `beb1a96` G3, `7f8a26e` G4, `2a78204` G5,
+`ce33190` G6, `a3f82a0` G7, `962ffc4` G8, `0abb163` G9 docs,
+`7723833` repair. Geen push/fetch/deploy/tags. Working tree bevat
+alle uitgestelde WIP onaangeroerd.
