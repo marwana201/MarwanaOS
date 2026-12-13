@@ -1,4 +1,5 @@
 import customtkinter as ctk
+from core.i18n import tr
 
 from core.config import load_config, save_config
 from core.search_engine import search as universal_search
@@ -20,8 +21,9 @@ class CommandPalette(ctk.CTkToplevel):
         self.selected = 0
         self._row_widgets = []
         self._refresh_job = None
-        self.title("MarwanaOS Command Palette")
-        self.geometry("700x500")
+        self.title(tr("command_palette.title"))
+        from core.window_manager import clamp_geometry_to_work_area
+        self.geometry(clamp_geometry_to_work_area(self, "700x500"))
         self.resizable(False, False)
         self.configure(fg_color=BG)
         self.transient(master)
@@ -32,12 +34,12 @@ class CommandPalette(ctk.CTkToplevel):
         header.pack(fill="x", padx=24, pady=(20, 8))
         ctk.CTkLabel(header, text="⌘", font=font("heading", "bold"),
                      text_color=ACCENT).pack(side="left", padx=(0, 8))
-        ctk.CTkLabel(header, text="Command Palette", font=font("heading", "bold"),
+        ctk.CTkLabel(header, text=tr("command_palette.header"), font=font("heading", "bold"),
                      text_color=TEXT).pack(side="left")
         ctk.CTkLabel(header, text="Ctrl+Space", font=font("micro", mono=True),
                      text_color=MUTED).pack(side="right", pady=6)
 
-        self.query = ctk.CTkEntry(self, placeholder_text="Zoek apps, notities, lessen, werkbladen…",
+        self.query = ctk.CTkEntry(self, placeholder_text=tr("command_palette.placeholder"),
                                   height=44)
         style_entry(self.query, font=font("body"))
         self.query.pack(fill="x", padx=24)
@@ -55,7 +57,7 @@ class CommandPalette(ctk.CTkToplevel):
 
         footer = ctk.CTkFrame(self, fg_color="transparent")
         footer.pack(fill="x", padx=24, pady=(0, 14))
-        for hint in ("↑↓ navigeren", "Enter openen", "Esc sluiten"):
+        for hint in (tr("cp.hint_nav"), tr("cp.hint_enter"), tr("cp.hint_esc")):
             ctk.CTkLabel(footer, text=hint, font=font("micro", mono=True),
                          text_color=MUTED).pack(side="left", padx=(0, 14))
 
@@ -87,13 +89,13 @@ class CommandPalette(ctk.CTkToplevel):
         quiet_on = cfg.get("notifications", {}).get("quiet_hours", {}).get("enabled", False)
         return [
             ("⚙", "Open Settings", "Voorkeuren, snelkoppelingen en updates",
-             "settings voorkeuren", lambda: self._launch_named("Settings")),
+             tr("cp.kw_settings"), lambda: self._launch_named("Settings")),
             ("🔕" if notif_on else "🔇", f"Notifications: {'ON' if notif_on else 'OFF'}",
-             "Alle meldingen aan/uit",
-             "notifications meldingen toggle", self._toggle_notifications),
+             tr("cp.kw_notif_all"),
+             tr("cp.kw_notif_toggle"), self._toggle_notifications),
             ("🌙" if not quiet_on else "☀️", f"Quiet hours: {'OFF' if not quiet_on else 'ON'}",
-             "Stille uren voor lessen aan/uit",
-             "quiet silent focus stille", self._toggle_quiet_hours),
+             tr("cp.kw_quiet_desc"),
+             tr("cp.kw_quiet"), self._toggle_quiet_hours),
         ] + self._window_actions() + self._desktop_actions() + self._overview_actions()
 
     def _desktop(self):
@@ -137,20 +139,20 @@ class CommandPalette(ctk.CTkToplevel):
                 pass
 
         return [
-            ("⠿", "Bureaublad aanpassen", "Widgets verplaatsen, schalen en beheren",
-             "desktop bureaublad widgets edit aanpassen", _edit),
-            ("＋", "Desktop-widget toevoegen", "Open widgetbibliotheek",
-             "desktop widget toevoegen add", _add_widget),
-            ("↺", "Standaard bureaubladherstel", "Layout terugzetten naar fabrieksindeling",
-             "desktop reset herstel standaard", _reset),
-            ("◐", "Desktop-personalisatie", "Wallpaper en weergave-instellingen",
-             "desktop wallpaper personalisatie appearance", _personalize),
+            ("⠿", tr("cp.cmd_edit_desktop"), tr("cp.cmd_edit_desktop_desc"),
+             tr("cp.kw_edit_desktop"), _edit),
+            ("＋", tr("cp.cmd_add_widget"), tr("cp.cmd_add_widget_desc"),
+             tr("cp.kw_add_widget"), _add_widget),
+            ("↺", tr("cp.cmd_reset_desktop"), tr("cp.cmd_reset_desktop_desc"),
+             tr("cp.kw_reset_desktop"), _reset),
+            ("◐", tr("cp.cmd_personalize"), tr("cp.cmd_personalize_desc"),
+             tr("cp.kw_personalize"), _personalize),
         ]
 
     def _overview_actions(self):
         return [
-            ("▦", "Vensteroverzicht", "Alle open vensters beheren en wisselen",
-             "windows vensters overview multitask", self._window_overview),
+            ("▦", tr("cp.cmd_window_overview"), tr("cp.cmd_window_overview_desc"),
+             tr("cp.kw_window_overview"), self._window_overview),
         ]
 
     def _window_overview(self):
@@ -187,6 +189,13 @@ class CommandPalette(ctk.CTkToplevel):
 
     def _launch_named(self, name):
         self.destroy()
+        app = getattr(self.registry, "app", None)
+        try:
+            from core.app_navigation import activate_app
+            if app is not None and activate_app(app, name) is not None:
+                return
+        except Exception:
+            pass
         app_def = self.registry.by_name(name, include_hidden=True)
         if app_def:
             self.registry.launch(app_def)
@@ -248,7 +257,7 @@ class CommandPalette(ctk.CTkToplevel):
         self.selected = 0
 
         if not self._entries:
-            ctk.CTkLabel(self.results, text="Geen resultaten", font=font("body"),
+            ctk.CTkLabel(self.results, text=tr("command_palette.no_results"), font=font("body"),
                          text_color=MUTED).pack(pady=24)
             return
 

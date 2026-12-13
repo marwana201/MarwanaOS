@@ -1,20 +1,27 @@
-"""Start Menu: registry-driven search, categories, favourites and recents."""
+"""Start Menu: registry-driven search, nav groups, favourites and recents.
+
+WP-U-2: this popup IS the unified Launcher/Overview — it groups apps
+via ``core.nav_groups`` (the WP-U-1 structure), launches everything
+through ``core.app_navigation.activate_app`` and resolves its colors
+through the WP-DS-01 theme layer so dark and light mode both work.
+"""
 import customtkinter as ctk
+from core.i18n import tr
 from tkinter import Menu
 from core.config import load_config, save_config
 from core.search_engine import SearchResult, search as universal_search
+from core import nav_groups
 from ui import glass
 from ui.design import (
-    ACCENT, BORDER, BORDER_STRONG, MUTED, PANEL, PANEL_ACTIVE, PANEL_HOVER,
-    TEXT, animated_hover, font, icon_badge, primary, section_label, style_entry,
-    style_scroll,
+    ACCENT, animated_hover, font, icon_badge, primary, resolve,
+    section_label, style_entry, style_scroll, theme_name, theme_palette,
 )
 from ui.focus import schedule_focus
 from ui.search_actions import open_search_result
 
 
 def _relative_time(iso: str | None) -> str:
-    """Dutch relative timestamp for the 'Recently used' cards."""
+    """Localized relative timestamp for the 'Recently used' cards."""
     if not iso:
         return ""
     try:
@@ -23,18 +30,18 @@ def _relative_time(iso: str | None) -> str:
         delta = datetime.now() - then
         secs = max(0, int(delta.total_seconds()))
         if secs < 60:
-            return "zojuist gebruikt"
+            return tr("launcher.time.just_now")
         mins = secs // 60
         if mins < 60:
-            return f"{mins}m geleden"
+            return tr("launcher.time.minutes_ago", n=mins)
         hours = mins // 60
         if hours < 24:
-            return f"{hours}u geleden"
+            return tr("launcher.time.hours_ago", n=hours)
         days = delta.days
         if days == 1:
-            return "gisteren"
+            return tr("launcher.time.yesterday")
         if days < 7:
-            return f"{days}d geleden"
+            return tr("launcher.time.days_ago", n=days)
         return then.strftime("%d %b")
     except Exception:
         return ""
@@ -42,7 +49,8 @@ def _relative_time(iso: str | None) -> str:
 
 class StartMenu:
     WIDTH, HEIGHT = 620, 640
-    CATEGORIES = ("All", "System", "Productivity", "Mathematics", "Classroom", "Tools", "Settings")
+    # WP-U-1 nav groups (core.nav_groups): "All" + the five app groups.
+    CATEGORIES = ("All",) + nav_groups.GROUP_ORDER[1:]
 
     def __init__(self, desktop, registry, animation):
         self.desktop, self.registry, self.animation = desktop, registry, animation
@@ -55,66 +63,45 @@ class StartMenu:
         self.closing = False
         self._focus_job = None
         self._render_job = None
+        self._pal = theme_palette()
+        self._shown_ids = set()  # dedupe keyboard-highlight across sections
+        # Keep-alive: the popup is withdrawn (hidden), never destroyed, so
+        # re-opening is instant. _sig fingerprints the rendered content —
+        # an unchanged signature lets open() skip the card rebuild.
+        self._sig = None
+        self._stale = False  # a streamed card pump was cut short by close()
+        self._warming = False  # warmup() pre-builds the menu hidden
 
     def is_open(self):
-        return self.menu is not None and self.menu.winfo_exists()
+        # "Open" means *visible*: the keep-alive window stays alive but
+        # withdrawn between uses, and winfo_ismapped() reports that.
+        win = self._win
+        try:
+            return (self.menu is not None and self.menu.winfo_exists()
+                    and win is not None and win.winfo_exists()
+                    and bool(win.winfo_ismapped()))
+        except Exception:
+            return self.menu is not None and self.menu.winfo_exists()
 
     def toggle(self):
         self.close() if self.is_open() else self.open()
 
-    def open(self):
-        if self.is_open():
-            return
-        self._win, self.menu = glass.popup_window(
-            self.desktop, level="elevated",
-            width=self.WIDTH, height=self.HEIGHT,
-            radius=18, highlight=True)
+    def _signature(self, cfg=None):
+        """Fingerprint of everything render() would display. If it matches
+        the last render, the kept-alive cards are already correct and
+        open() can skip the rebuild entirely."""
+        cfg = cfg if cfg is not None else load_config()
+        # recent_apps_ts bewust weggelaten: élke app-launch schrijft een
+        # nieuwe timestamp → zou de signature altijd laten breken en het
+        # menu bij élke open volledig herbouwen. De "x ago"-labels zijn
+        # cosmetisch; de volgorde zit al in recent_apps.
+        return (self.category, self.search.get().strip(),
+                theme_name(),
+                tuple(cfg.get("favorites", [])),
+                tuple(cfg.get("recent_apps", [])),
+                tuple(a.name for a in self.registry.apps))
 
-        header = ctk.CTkFrame(self.menu, fg_color="transparent")
-        header.pack(fill="x", padx=22, pady=(18, 12))
-        brand = ctk.CTkFrame(header, fg_color="transparent")
-        brand.pack(side="left")
-        ctk.CTkLabel(brand, text="✦", font=font("title", "bold"), text_color=ACCENT).pack(side="left", padx=(0, 8))
-        ctk.CTkLabel(brand, text="MarwanaOS", font=font("title", "bold"), text_color=TEXT).pack(side="left")
-        from datetime import datetime
-        ctk.CTkLabel(header, text=datetime.now().strftime("%A %d %B").capitalize(),
-                     font=font("micro", mono=True), text_color=MUTED).pack(side="right", pady=8)
-
-        self.search = ctk.CTkEntry(self.menu, placeholder_text="Apps, notities, lessen, werkbladen zoeken…",
-                                   height=44, corner_radius=22)
-        style_entry(self.search, font=font("body"))
-        self.search.pack(fill="x", padx=22)
-        from core import text_limits
-        text_limits.guard_paste(self.search, "search")
-        self.search.bind("<KeyRelease>", self.changed)
-        self.search.bind("<Down>", self.navigate)
-        self.search.bind("<Up>", self.navigate)
-        self.search.bind("<Return>", self.launch_selected)
-        self.search.bind("<Escape>", lambda e: self.close())
-        # Escape works even when focus leaves the search entry.
-        self.menu.bind("<Escape>", lambda e: self.close())
-
-        # ====================================================
-        # FOOTER — quick actions + keyboard hints
-        # ====================================================
-        footer = ctk.CTkFrame(self.menu, fg_color="transparent")
-        footer.pack(side="bottom", fill="x", padx=22, pady=(0, 14))
-        self._quick_action(footer, "⌘  Palette", self._open_palette)
-        self._quick_action(footer, "⚙  Settings", self._open_named("Settings"))
-        self._quick_action(footer, "◉  Account", self._open_account())
-        self._quick_action(footer, "⌂  Desktop", self._show_desktop)
-        ctk.CTkLabel(footer, text="↑↓ navigeren · Enter openen · Esc sluiten",
-                     font=font("micro", mono=True), text_color=MUTED).pack(side="right", pady=4)
-
-        # Category filter as a horizontal chip row (Windows-11 style)
-        # instead of a sidebar — the grid gets the full width back.
-        self.chips = ctk.CTkFrame(self.menu, fg_color="transparent")
-        self.chips.pack(fill="x", padx=22, pady=(0, 4))
-        self.content = ctk.CTkScrollableFrame(self.menu, fg_color="transparent")
-        style_scroll(self.content)
-        self.content.pack(fill="both", expand=True, padx=16, pady=(0, 8))
-        self.render_nav()
-        self.render()
+    def _position(self):
         # Position in physical px once layout is known: centered over the
         # Start button, bottom edge a small gap above the taskbar — the
         # menu can never cover the bar.
@@ -131,14 +118,130 @@ class StartMenu:
                 radius=18)
         except Exception:
             pass
+
+    def open(self):
+        if self.is_open():
+            return
+        if self._win is not None and self.menu is not None \
+                and self.menu.winfo_exists():
+            # Warm path: the menu was kept alive (withdrawn) — re-show it
+            # instantly instead of rebuilding ~500 widgets.
+            try:
+                self.search.delete(0, "end")
+            except Exception:
+                pass
+            self.selected = 0
+            try:
+                self._win.deiconify()
+            except Exception:
+                pass
+            self._position()
+            # Only rebuild cards when the underlying data changed
+            # (favourites/recents/category/query) or a previous streamed
+            # render was interrupted mid-flight.
+            if self._sig is None or self._signature() != self._sig \
+                    or self._stale:
+                self._stale = False
+                self.render()
+            from ui.motion import slide_rise
+            slide_rise(self._win, dy=10)
+            self._focus_job = schedule_focus(self.search, 30)
+            return
+        self._build()
+        self._position()
+        from ui.motion import slide_rise
+        # VLOEIENDHEID F-14: use shared defaults — step timing derives
+        # from the configured motion speed (~190ms normal) instead of a
+        # hardcoded 3x16ms (~48ms) that ignored the speed preference.
+        slide_rise(self._win, dy=10)
+        self._focus_job = schedule_focus(self.search, 30)
+
+    def _build(self):
+        """Create the popup + full widget tree. Used by open() (cold)
+        and warmup() (hidden pre-build after boot)."""
+        self._pal = theme_palette()
+        self._win, self.menu = glass.popup_window(
+            self.desktop, level="elevated",
+            width=self.WIDTH, height=self.HEIGHT,
+            radius=18, highlight=True)
+
+        header = ctk.CTkFrame(self.menu, fg_color="transparent")
+        header.pack(fill="x", padx=22, pady=(18, 12))
+        brand = ctk.CTkFrame(header, fg_color="transparent")
+        brand.pack(side="left")
+        ctk.CTkLabel(brand, text="✦", font=font("title", "bold"), text_color=ACCENT).pack(side="left", padx=(0, 8))
+        ctk.CTkLabel(brand, text="MarwanaOS", font=font("title", "bold"), text_color=self._tok("text_primary")).pack(side="left")
+        from datetime import datetime
+        ctk.CTkLabel(header, text=datetime.now().strftime("%A %d %B").capitalize(),
+                     font=font("micro", mono=True), text_color=self._tok("text_secondary")).pack(side="right", pady=8)
+
+        self.search = ctk.CTkEntry(self.menu, placeholder_text=tr("start_menu.placeholder"),
+                                   height=44, corner_radius=22)
+        style_entry(self.search, font=font("body"))
+        self.search.pack(fill="x", padx=22)
+        from core import text_limits
+        text_limits.guard_paste(self.search, "search")
+        self.search.bind("<KeyRelease>", self.changed)
+        self.search.bind("<Down>", self.navigate)
+        self.search.bind("<Up>", self.navigate)
+        self.search.bind("<Return>", self.launch_selected)
+        self.search.bind("<Escape>", lambda e: self.close())
+        # Escape works even when focus leaves the search entry. Bind on the
+        # toplevel: self.menu is a CTkFrame (canvas-bound, never focused).
+        self._win.bind("<Escape>", lambda e: self.close())
+
+        # ====================================================
+        # FOOTER — quick actions + keyboard hints
+        # ====================================================
+        footer = ctk.CTkFrame(self.menu, fg_color="transparent")
+        footer.pack(side="bottom", fill="x", padx=22, pady=(0, 14))
+        self._quick_action(footer, f"⌘  {tr('launcher.action.palette')}", self._open_palette)
+        self._quick_action(footer, f"⬡  {tr('launcher.action.connected')}", self._open_named("Connected"))
+        self._quick_action(footer, f"⚙  {tr('launcher.action.settings')}", self._open_named("Settings"))
+        self._quick_action(footer, f"◉  {tr('launcher.action.account')}", self._open_named("My Account"))
+        self._quick_action(footer, f"⌂  {tr('launcher.action.desktop')}", self._show_desktop)
+        ctk.CTkLabel(footer, text=tr("start_menu.footer_hint"),
+                     font=font("micro", mono=True), text_color=self._tok("text_secondary")).pack(side="right", pady=4)
+
+        # Category filter as a horizontal chip row (Windows-11 style)
+        # instead of a sidebar — the grid gets the full width back.
+        self.chips = ctk.CTkFrame(self.menu, fg_color="transparent")
+        self.chips.pack(fill="x", padx=22, pady=(0, 4))
+        self.content = ctk.CTkScrollableFrame(self.menu, fg_color="transparent")
+        style_scroll(self.content)
+        self.content.pack(fill="both", expand=True, padx=16, pady=(0, 8))
+        self.render_nav()
+        self.render()
         try:
             glass.bind_panel_scroll(
                 self.menu, self.content._parent_canvas)
         except Exception:
             pass
-        from ui.motion import slide_rise
-        slide_rise(self._win, dy=10, steps=3, step_ms=16)
-        self._focus_job = schedule_focus(self.search, 30)
+
+    def warmup(self):
+        """Pre-build the menu while hidden (called ~seconds after boot).
+
+        The popup toplevel is created mapped, but withdraw() runs in the
+        same synchronous block — before the event loop can paint a
+        single frame — so nothing ever flashes. Card pumps are allowed
+        to run hidden via _warming and stream in at a bigger batch
+        size; by the time the user opens the menu, everything exists.
+        """
+        if self._win is not None or self.closing:
+            return
+        try:
+            self._warming = True
+            self._build()
+            self._win.withdraw()
+        except Exception:
+            self._warming = False
+            # Half-built popup would confuse the warm path — drop it.
+            try:
+                if self._win is not None:
+                    self._win.destroy()
+            except Exception:
+                pass
+            self._win = self.menu = None
 
     def close(self):
         if not self.is_open() or self.closing:
@@ -154,29 +257,33 @@ class StartMenu:
 
         def done():
             try:
+                # Keep-alive: hide instead of destroy so the next open()
+                # is instant. The widget tree (~500 CTk widgets) persists.
                 if self._win is not None:
-                    self._win.destroy()
+                    self._win.withdraw()
             except Exception:
                 pass
-            if self.menu is menu:
-                self.menu = None
-            self._win = None
             self.closing = False
 
         from ui.motion import slide_drop
         slide_drop(self._win if self._win is not None else menu,
-                   dy=8, steps=3, step_ms=16, on_done=done)
+                   dy=8, on_done=done)
 
     def _quick_action(self, parent, label, command):
         btn = ctk.CTkButton(
             parent, text=label, height=30, corner_radius=8,
-            fg_color="transparent", hover_color=PANEL_HOVER,
-            border_width=1, border_color=BORDER,
-            text_color=MUTED, font=font("micro", "bold"),
+            fg_color="transparent", hover_color=self._tok("surface_hover"),
+            border_width=1, border_color=self._tok("border"),
+            text_color=self._tok("text_secondary"), font=font("micro", "bold"),
             command=command,
         )
         btn.pack(side="left", padx=(0, 6))
         return btn
+
+    def _tok(self, key):
+        """Theme-aware color token (WP-DS-01 palette snapshot)."""
+        pal = getattr(self, "_pal", None) or theme_palette()
+        return pal.get(key) or resolve(key)
 
     def _app(self):
         """The MarwanaOS shell instance owning this menu."""
@@ -194,21 +301,16 @@ class StartMenu:
     def _open_named(self, name):
         def run():
             self.close()
+            app = getattr(self.registry, "app", None)
+            try:
+                from core.app_navigation import activate_app
+                if app is not None and activate_app(app, name) is not None:
+                    return
+            except Exception:
+                pass
             app_def = self.registry.by_name(name, include_hidden=True)
             if app_def:
                 self.registry.launch(app_def)
-        return run
-
-    def _open_account(self):
-        def run():
-            self.close()
-            app = self._app()
-            if app is not None:
-                try:
-                    from ui.account_window import open_account_window
-                    open_account_window(app)
-                except Exception:
-                    pass
         return run
 
     def _show_desktop(self):
@@ -219,18 +321,24 @@ class StartMenu:
         except Exception:
             pass
 
+    def _group_label(self, group):
+        key = nav_groups.GROUP_LABEL_KEYS.get(group)
+        return tr(key) if key else nav_groups.group_name(group)
+
     def render_nav(self):
         for x in self.chips.winfo_children():
             x.destroy()
         for category in self.CATEGORIES:
             active = category == self.category
-            primary(self.chips, category,
+            label = (tr("launcher.group.all") if category == "All"
+                     else self._group_label(category))
+            primary(self.chips, label,
                     lambda value=category: self.set_category(value),
                     height=28,
                     corner_radius=14,
-                    fg_color=PANEL_ACTIVE if active else "transparent",
-                    hover_color=PANEL_HOVER,
-                    text_color=ACCENT if active else MUTED,
+                    fg_color=self._tok("surface_active") if active else "transparent",
+                    hover_color=self._tok("surface_hover"),
+                    text_color=ACCENT if active else self._tok("text_secondary"),
                     font=font("micro", "bold" if active else None)).pack(
                         side="left", padx=(0, 6), pady=2)
 
@@ -271,10 +379,25 @@ class StartMenu:
 
     def filtered(self):
         results = universal_search(self.search.get(), registry=self.registry, limit=60)
-        return tuple(results) if self.category == "All" else tuple(x for x in results if x.category == self.category)
+        if self.category == "All":
+            return tuple(results)
+        group = self.category
+        return tuple(x for x in results
+                     if nav_groups.group_for_result(x) == group)
 
-    def section(self, title):
-        section_label(self.content, title).pack(anchor="w", padx=6, pady=(4, 8))
+    def section(self, title, count=None, icon=None):
+        """Section header: optional glyph + uppercase label + count chip."""
+        head = ctk.CTkFrame(self.content, fg_color="transparent")
+        head.pack(anchor="w", padx=6, pady=(12, 6))
+        if icon:
+            ctk.CTkLabel(head, text=icon, font=font("small"),
+                         text_color=ACCENT).pack(side="left", padx=(0, 6))
+        section_label(head, title).pack(side="left")
+        if count is not None:
+            ctk.CTkLabel(head, text=f" {count} ",
+                         font=font("micro", "bold", mono=True),
+                         text_color=self._tok("text_secondary"), fg_color=self._tok("surface"),
+                         corner_radius=8).pack(side="left", padx=(8, 0))
 
     def _name(self, item):
         return getattr(item, "name", None) or item.title
@@ -289,15 +412,20 @@ class StartMenu:
         return getattr(item, "category", None) or item.category
 
     def render(self):
+        # Bump the render generation: in-flight chunked card pumps from
+        # a previous render must abort before touching destroyed widgets.
+        self._render_gen = getattr(self, "_render_gen", 0) + 1
+        self._pal = theme_palette()
+        self._shown_ids = set()
         for x in self.content.winfo_children():
             x.destroy()
-        self.matches = self.filtered()
-        self.selected = min(self.selected, max(0, len(self.matches) - 1))
-        query = self.search.get().strip()
-        # One config read per render pass; grid()/context() reuse it so a
-        # debounced keystroke no longer hits disk three times.
         self._cfg = load_config()
+        self._sig = self._signature(self._cfg)
+        self._stale = False
+        query = self.search.get().strip()
+        overview_items = []
         if not query and self.category == "All":
+            # ---- Overview: favourites, recents, then nav groups ----
             favourites = self.registry.by_names(self._cfg.get("favorites", []))
             recent_names = self._cfg.get("recent_apps", [])
             ts_map = self._cfg.get("recent_apps_ts", {})
@@ -308,15 +436,33 @@ class StartMenu:
                 self.registry.by_names(recent_names),
                 key=lambda d: ts_map.get(d.name, ""), reverse=True)
             if favourites:
-                self.section(f"Favorites · {len(favourites)}")
-                self.grid(favourites)
+                self.section(tr("launcher.favorites"), len(favourites), "★")
+                self.grid(favourites, True)
+                overview_items.extend(favourites)
             if recent:
-                self.section(f"Recently used · {len(recent)}")
+                self.section(tr("launcher.recent"), len(recent), "◷")
                 meta = {d.name: _relative_time(ts_map.get(d.name))
                         for d in recent}
-                self.grid(recent, meta=meta)
-        base = "Search results" if query else "Applications"
-        self.section(f"{base} · {len(self.matches)}" if self.matches else base)
+                self.grid(recent, True, meta=meta)
+                overview_items.extend(recent)
+            for group, apps in nav_groups.apps_by_group(self.registry).items():
+                if not apps:
+                    continue
+                self.section(self._group_label(group), len(apps))
+                self.grid(apps, True)
+                overview_items.extend(apps)
+            # De-duplicate for keyboard navigation: the same app can
+            # legitimately appear in Favorites/Recent AND its group
+            # section — arrow keys should visit it once.
+            self.matches = tuple(dict.fromkeys(overview_items))
+            self.selected = min(self.selected, max(0, len(self.matches) - 1))
+            return
+        # ---- Filtered view: search results or a single nav group ----
+        self.matches = self.filtered()
+        self.selected = min(self.selected, max(0, len(self.matches) - 1))
+        base = (tr("launcher.results") if query
+                else self._group_label(self.category))
+        self.section(base, len(self.matches) if self.matches else None)
         if self.matches:
             # Always highlight: without a query the arrow keys were dead —
             # selection changed but nothing marked it visually.
@@ -325,11 +471,11 @@ class StartMenu:
             empty = ctk.CTkFrame(self.content, fg_color="transparent")
             empty.pack(fill="both", expand=True, pady=40)
             ctk.CTkLabel(empty, text="⌕", font=font("display"),
-                         text_color=BORDER_STRONG).pack()
-            ctk.CTkLabel(empty, text="Geen applicaties gevonden.",
-                         font=font("body"), text_color=MUTED).pack(pady=(8, 0))
-            ctk.CTkLabel(empty, text="Probeer een andere zoekterm of categorie.",
-                         font=font("micro"), text_color=MUTED).pack()
+                         text_color=self._tok("border_strong")).pack()
+            ctk.CTkLabel(empty, text=tr("start_menu.empty_title"),
+                         font=font("body"), text_color=self._tok("text_secondary")).pack(pady=(8, 0))
+            ctk.CTkLabel(empty, text=tr("start_menu.empty_sub"),
+                         font=font("micro"), text_color=self._tok("text_secondary")).pack()
 
     def _bind_card_click(self, card_widget, item):
         def launch(_e=None):
@@ -352,10 +498,10 @@ class StartMenu:
         is_fav = name in fav
         cardw = ctk.CTkFrame(
             grid,
-            fg_color=PANEL_ACTIVE if chosen else PANEL,
+            fg_color=self._tok("surface_active") if chosen else self._tok("surface"),
             corner_radius=12,
             border_width=1,
-            border_color=ACCENT if chosen else BORDER,
+            border_color=ACCENT if chosen else self._tok("border"),
             cursor="hand2",
         )
         inner = ctk.CTkFrame(cardw, fg_color="transparent")
@@ -366,9 +512,10 @@ class StartMenu:
         text_col = ctk.CTkFrame(inner, fg_color="transparent")
         text_col.pack(side="left", fill="both", expand=True)
         ctk.CTkLabel(text_col, text=name, font=font("small", "bold"),
-                     text_color=TEXT, anchor="w").pack(anchor="w")
+                     text_color=self._tok("text_primary"), anchor="w").pack(anchor="w")
         ctk.CTkLabel(text_col, text=self._subtitle(item), font=font("micro"),
-                     text_color=MUTED, anchor="w").pack(anchor="w")
+                     text_color=self._tok("text_secondary"), anchor="w",
+                     wraplength=190, justify="left").pack(anchor="w")
         if meta:
             ctk.CTkLabel(text_col, text=meta, font=font("micro"),
                          text_color=ACCENT, anchor="w").pack(anchor="w")
@@ -376,7 +523,7 @@ class StartMenu:
         if not isinstance(item, SearchResult) or item.kind == "app":
             star = ctk.CTkButton(
                 cardw, text="★" if is_fav else "☆", width=24, height=24,
-                corner_radius=6, fg_color="transparent", hover_color=PANEL_HOVER,
+                corner_radius=6, fg_color="transparent", hover_color=self._tok("surface_hover"),
                 text_color=ACCENT, font=font("small"),
                 command=lambda x=item: self.toggle_favourite(x),
             )
@@ -386,7 +533,7 @@ class StartMenu:
         animated_hover(
             cardw,
             cardw.cget("fg_color"),
-            "#28536F" if chosen else PANEL_HOVER,
+            self._tok("surface_active_hover") if chosen else self._tok("surface_hover"),
             recursive=True,
         )
         return cardw
@@ -396,13 +543,57 @@ class StartMenu:
         grid.pack(fill="x", pady=(0, 10))
         cfg = getattr(self, "_cfg", None) or load_config()
         fav = set(cfg.get("favorites", []))
-        for index, item in enumerate(items):
-            r, col = divmod(index, 2)
-            chosen = highlight and item == self.matches[self.selected]
-            name = self._name(item)
-            cardw = self._app_card(grid, item, chosen, fav,
-                                   meta=(meta or {}).get(name))
-            cardw.grid(row=r, column=col, sticky="nsew", padx=4, pady=4)
+        meta = meta or {}
+        # Chunked build: a CTk widget costs ~5 ms to create, so rendering
+        # ~36 app cards synchronously froze the menu for seconds. Cards
+        # now stream in small batches — the window is usable instantly
+        # and fills progressively. A re-render bumps _render_gen and
+        # aborts any stale pump.
+        gen = getattr(self, "_render_gen", 0)
+        queue = list(items)
+
+        def pump():
+            if gen != getattr(self, "_render_gen", 0):
+                return
+            if not self.is_open() and not getattr(self, "_warming", False):
+                # Closed mid-stream: the visible cards are incomplete —
+                # force a rebuild on the next warm open.
+                self._stale = True
+                return
+            try:
+                # bigger batches fill the grid faster; 8 keeps the UI
+                # responsive while cutting visible fill time ~40%.
+                batch = 14 if getattr(self, "_warming", False) else 8
+                for _ in range(batch):
+                    if not queue:
+                        return
+                    index = len(items) - len(queue)
+                    item = queue.pop(0)
+                    iid = id(item)
+                    # Identity + first-occurrence wins: an app shown in
+                    # Favorites and again in its group highlights only on
+                    # its first card.
+                    chosen = (highlight and self.selected < len(
+                        self.matches)
+                        and item is self.matches[self.selected]
+                        and iid not in self._shown_ids)
+                    self._shown_ids.add(iid)
+                    name = self._name(item)
+                    cardw = self._app_card(grid, item, chosen, fav,
+                                           meta=meta.get(name))
+                    cardw.grid(row=index // 2, column=index % 2,
+                               sticky="nsew", padx=4, pady=4)
+            except Exception:
+                return
+            try:
+                self.menu.after(6, pump)
+            except Exception:
+                pass
+
+        try:
+            self.menu.after(0, pump)
+        except Exception:
+            pump()
         grid.grid_columnconfigure((0, 1), weight=1)
 
     def context(self, event, item):
@@ -416,21 +607,25 @@ class StartMenu:
         menu = Menu(self.menu, tearoff=False)
         if not isinstance(item, SearchResult) or item.kind == "app":
             favs = (getattr(self, "_cfg", None) or load_config()).get("favorites", [])
-            menu.add_command(label="Remove from favorites" if name in favs else "Add to favorites", command=lambda: self.toggle_favourite(item))
+            fav_key = ("launcher.menu.remove_favorite" if name in favs
+                       else "launcher.menu.add_favorite")
+            menu.add_command(label=tr(fav_key),
+                             command=lambda: self.toggle_favourite(item))
             # Taskbar pin/unpin — routed to the desktop's pin store.
             try:
                 desk = getattr(getattr(self.desktop, "master", None), "desktop", None)
                 pins = desk._taskbar_pins() if desk is not None else []
                 if desk is not None:
                     if name in pins:
-                        menu.add_command(label="Unpin from taskbar",
+                        menu.add_command(label=tr("launcher.menu.unpin_taskbar"),
                                          command=lambda: desk.unpin_app(name))
                     else:
-                        menu.add_command(label="Pin to taskbar",
+                        menu.add_command(label=tr("launcher.menu.pin_taskbar"),
                                          command=lambda: desk.pin_app(name))
             except Exception:
                 pass
-        menu.add_command(label="Open", command=lambda: self.launch(item))
+        menu.add_command(label=tr("launcher.menu.open"),
+                         command=lambda: self.launch(item))
         menu.tk_popup(event.x_root, event.y_root)
         self._ctx_menu = menu
         try:
@@ -457,6 +652,30 @@ class StartMenu:
     def launch(self, item):
         self.close()
         if isinstance(item, SearchResult):
+            # Universal results carry their own deep-link payload;
+            # open_search_result routes app-bound kinds through
+            # activate_app itself (WP-U-2).
             open_search_result(self.registry.app, self.registry, item)
-        else:
+            return
+        # AppDefinition (overview groups, favourites, recents): every
+        # activation goes through the unified contract so window reuse,
+        # focus and _app_id tagging behave identically everywhere.
+        name = self._name(item)
+        app = getattr(self.registry, "app", None)
+        try:
+            from core.app_navigation import activate_app
+            if app is not None and activate_app(app, name) is not None:
+                return
+        except Exception:
+            pass
+        try:
             self.registry.launch(item)
+        except Exception:
+            try:
+                from ui import notify
+                notify.transient(
+                    tr("launcher.open_failed_title", app=name),
+                    tr("launcher.open_failed_body"),
+                    source_app="Launcher", priority="high")
+            except Exception:
+                pass

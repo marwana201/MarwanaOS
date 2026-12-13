@@ -2,7 +2,13 @@
 from dataclasses import dataclass
 from datetime import datetime
 import importlib
+import time
 from typing import Callable
+
+# Apps whose UI build takes longer than this get the loading card on
+# subsequent launches (first launch always shows it once — the timing
+# is learned per app name in AppRegistry._load_ms).
+_LOADER_THRESHOLD_MS = 400.0
 
 
 def _lazy(module: str, attr: str, name: str) -> Callable:
@@ -49,6 +55,7 @@ class AppDefinition:
 class AppRegistry:
     def __init__(self, app):
         self.app = app
+        self._load_ms: dict[str, float] = {}
         A = lambda mod, attr, name: _lazy(mod, attr, name)
         self.apps = (
             AppDefinition("Display Guard", "🛡", "Privacy and power protection", "System", A("apps.display_guard", "open_display_guard", "Display Guard"), fullscreen_start=True),
@@ -93,6 +100,7 @@ class AppRegistry:
         deep-link targets). Apps whose entry point takes no kwargs are
         only ever launched without them.
         """
+        from core import window_manager as _wm
         from core.config import load_config, save_config
         from core import window_manager as _wm
         config = load_config()
@@ -108,6 +116,20 @@ class AppRegistry:
         # Hand the fullscreen preference to the next register_window call;
         # cleared in finally so non-window launches never leak the flag.
         _wm.request_fullscreen(definition.fullscreen_start)
+        # Loading card: shown only for apps whose build actually takes
+        # long enough to notice (first launch always measures once).
+        # Everything inside command() is synchronous, so the card is
+        # already destroyed before any dialog the app raises can paint —
+        # it can never cover a modal.
+        loader = None
+        try:
+            predicted = self._load_ms.get(definition.name)
+            if predicted is None or predicted > _LOADER_THRESHOLD_MS:
+                from ui.app_loader import maybe_show_loader
+                loader = maybe_show_loader(self.app, definition.name,
+                                           definition.icon)
+        except Exception:
+            loader = None
         # Snapshot open windows so a command that returns None (some
         # open_* helpers return nothing) can still be tagged via the
         # window it registered — otherwise activate_app reuse would
@@ -116,10 +138,21 @@ class AppRegistry:
             pre_existing = set(_wm.OPEN_WINDOWS)
         except Exception:
             pre_existing = set()
+        t0 = time.perf_counter()
         result = None
         try:
             result = definition.command(self.app, **nav_kwargs)
         finally:
+            try:
+                self._load_ms[definition.name] = (
+                    time.perf_counter() - t0) * 1000.0
+            except Exception:
+                pass
+            if loader is not None:
+                try:
+                    loader.close()
+                except Exception:
+                    pass
             _wm.request_fullscreen(False)
         # Tag the launched window so core.app_navigation can reuse it
         # later (window_manager keys OPEN_WINDOWS by object, not app).
