@@ -35,7 +35,9 @@ REQ = ("Maak een complete wiskundeles over lineaire verbanden voor "
 
 
 def _wf(msg=REQ):
-    return lw.start(msg)
+    # M6-5: generieke pipeline expliciet — het standaardprofiel is
+    # het negen-diaprofiel.
+    return lw.start(msg, profile="generic")
 
 
 # ---------------------------------------------------------------------

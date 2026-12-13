@@ -481,8 +481,15 @@ class TestCombinedEvents(unittest.TestCase):
         event_bus.publish(
             "display.topology.changed",
             data={"reason": "test"}, publisher="test")
-        # adapter refresh + combined refusion are synchronous here
+        # Fase 2: the adapter's initial detect may make this event
+        # take the coalesced/deferred path — poll briefly for the
+        # async refresh + refusion instead of asserting instantly.
+        import time as _time
+        deadline = _time.monotonic() + 2.0
         ctx = c.combined_context()
+        while ctx.monitor_count != 2 and _time.monotonic() < deadline:
+            _time.sleep(0.02)
+            ctx = c.combined_context()
         self.assertEqual(ctx.monitor_count, 2)
         self.assertTrue(any(
             e.name == LessonEvents.COMBINED_CONTEXT_CHANGED

@@ -307,14 +307,15 @@ class TestDisplayContextAdapter(unittest.TestCase):
         a = self._adapter([_topo([_monitor()])], subscribe=True)
         n_before = len(a._subscriptions)
         self.assertGreater(n_before, 0)
+        a.refresh()   # deterministic context before shutdown
         a.shutdown()
         self.assertEqual(len(a._subscriptions), 0)
-        # events after shutdown are ignored
+        before = a.context()
+        # events after shutdown are ignored — context must not change
         event_bus.publish(DisplayEvents.TOPOLOGY_CHANGED,
                           data={}, publisher="test")
         time.sleep(0.1)
-        self.assertEqual(a.context().reliability,
-                         DisplayReliability.UNKNOWN)
+        self.assertEqual(a.context(), before)
 
     def test_no_second_detector_or_bus(self):
         import inspect

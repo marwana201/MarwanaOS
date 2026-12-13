@@ -46,7 +46,16 @@ from core.lesson_whiteboard import (
 )
 from core.ai_tools.registry import ToolRequest
 
-WORKFLOW_VERSION = "1.1"
+WORKFLOW_VERSION = "1.2"
+
+# M6-5: lesprofielen. Standaard is het vaste negen-diaprofiel van de
+# docente; ``generic`` behoudt de G4.7-sectionpipeline (compatibiliteit
+# en fallback). Onbekende profiel-id's vallen terug op generic.
+from core.lesson_profiles import (  # noqa: E402
+    DEFAULT_LESSON_PROFILE,
+    GENERIC_LESSON_PROFILE,
+    build_lesson_profile,
+)
 
 # Een preview older dan dit vervalt: de docent moet een vers
 # lesvoorstel genereren i.p.v. een mogelijk verouderde payload te
@@ -88,8 +97,10 @@ class LessonWorkflow:
     content: object              # lesson_content.LessonContent
     spec: dict                   # lesson_whiteboard payload
     preview: str
-    status: str = "preview"      # preview|done|cancelled
+    status: str = "preview"      # preview|placing|done|cancelled
     placed: dict | None = None
+    place_done: bool = False     # M6-4: async-place leverde resultaat
+    profile: str = ""            # M6-5: ""=generic, anders profiel-id
     created: float = field(default_factory=time.monotonic)
 
     def to_summary(self) -> dict:
@@ -173,20 +184,47 @@ def _is_edit(low: str) -> bool:
 # Start
 # ---------------------------------------------------------------------
 
-def _build(request_text: str, plan=None) -> LessonWorkflow:
+def _build(request_text: str, plan=None,
+           profile: str | None = None) -> LessonWorkflow:
     plan = plan if plan is not None else plan_lesson(request_text)
     if getattr(plan, "needs_clarification", False):
         q = (getattr(plan, "clarification", "")
              or "Kunt u het onderwerp of de klas wat specifieker maken?")
         raise WorkflowClarify(q)
-    try:
-        content = generate_content(plan)
-        spec = content_to_lesson_spec(content)
-    except Exception as e:
-        raise WorkflowClarify(
-            "De les kon niet automatisch worden opgebouwd "
-            f"({type(e).__name__}). Probeer een concreter, "
-            "wiskundig onderwerp.")
+
+    # M6-5: probeer's eerst het gevraagde lesprofiel; bij onbekend
+    # profiel of fout valt de pipeline terug op de generieke
+    # G4.7-sectionopbouw (nooit een kapotte les).
+    profile_name = profile or DEFAULT_LESSON_PROFILE
+    if profile_name == GENERIC_LESSON_PROFILE:
+        profile_name = ""
+    prof = None
+    if profile_name:
+        try:
+            prof = build_lesson_profile(
+                plan, request_text=request_text, profile=profile_name)
+        except Exception:
+            prof = None
+        if prof is None:
+            profile_name = ""
+
+    if prof is not None:
+        content, spec, preview = prof, prof.spec, prof.preview
+    else:
+        try:
+            content = generate_content(plan)
+            spec = content_to_lesson_spec(content)
+        except Exception as e:
+            raise WorkflowClarify(
+                "De les kon niet automatisch worden opgebouwd "
+                f"({type(e).__name__}). Probeer een concreter, "
+                "wiskundig onderwerp.")
+        preview = render_preview(content)
+        if profile:
+            # profiling gevraagd maar niet gebouwd → eerlijke noot
+            preview += ("\n\nLet op: het gevraagde lesprofiel kon "
+                        "niet worden opgebouwd; de generieke "
+                        "sectie-indeling is gebruikt.")
     problems = validate_lesson_spec(spec)
     if problems:
         raise WorkflowClarify(
@@ -196,17 +234,21 @@ def _build(request_text: str, plan=None) -> LessonWorkflow:
         request_id=_new_rid(),
         request_text=request_text,
         plan=plan, content=content, spec=spec,
-        preview=render_preview(content))
+        preview=preview, profile=profile_name)
 
 
-def start(message: str) -> LessonWorkflow:
+def start(message: str, profile: str | None = None) -> LessonWorkflow:
     """Nieuwe workflow voor een lesverzoek; ``None`` als het bericht
     géén lesverzoek is. Werpt ``WorkflowClarify`` bij onvoldoende
-    context of builder-fouten."""
+    context of builder-fouten.
+
+    ``profile`` selecteert het lesprofiel (M6-5): standaard
+    ``personalized_nine_slide``; ``"generic"`` forceert de
+    G4.7-sectionpipeline."""
     text = (message or "").strip()
     if not text or not is_request(text):
         return None
-    return _build(text)
+    return _build(text, profile=profile)
 
 
 # ---------------------------------------------------------------------
@@ -241,10 +283,33 @@ def preview_message(wf: LessonWorkflow) -> str:
 # ---------------------------------------------------------------------
 
 def _regen_from_plan(wf: LessonWorkflow, plan) -> None:
-    content = generate_content(plan)
-    spec = content_to_lesson_spec(content)
-    wf.plan, wf.content, wf.spec = plan, content, spec
-    wf.preview = render_preview(content)
+    """Regeneer content+spec+preview na een plan-wijziging.
+
+    M6-5: een profiel-workflow (``wf.profile`` gezet) herbouwt via
+    hetzelfde lesprofiel; een profieldat niet (meer) bouwbaar is valt
+    terug op de generieke pipeline — de workflow blijft bruikbaar."""
+    if getattr(wf, "profile", ""):
+        try:
+            prof = build_lesson_profile(
+                plan, request_text=wf.request_text, profile=wf.profile)
+        except Exception:
+            prof = None
+        if prof is not None:
+            wf.plan, wf.content, wf.spec = plan, prof, prof.spec
+            wf.preview = prof.preview
+        else:
+            wf.profile = ""
+            content = generate_content(plan)
+            spec = content_to_lesson_spec(content)
+            wf.plan, wf.content, wf.spec = plan, content, spec
+            wf.preview = render_preview(content) + \
+                "\n\nLet op: het lesprofiel is vervallen; de " \
+                "generieke sectie-indeling is gebruikt."
+    else:
+        content = generate_content(plan)
+        spec = content_to_lesson_spec(content)
+        wf.plan, wf.content, wf.spec = plan, content, spec
+        wf.preview = render_preview(content)
     wf.status = "preview"
     wf.placed = None
     # nieuwe spec-versie → nieuwe request-identiteit: een oude
@@ -259,6 +324,78 @@ def _regen_content(wf: LessonWorkflow, content) -> None:
     wf.status = "preview"
     wf.placed = None
     wf.request_id = _new_rid()
+
+
+_PROFILE_SUPPORTED_EDITS = (
+    "In dit lesprofiel zijn de dia-indeling en de vaste dia's "
+    "(welkom, quiz, uitleg, voorbeeld/oefening, huiswerk) niet "
+    "aanpasbaar. Wel ondersteund: 'N minuten', 'voor vmbo/havo/vwo N', "
+    "'eenvoudiger' of 'moeilijker'.")
+
+
+def _apply_profile_edit(wf: LessonWorkflow, message: str):
+    """Bewerkingen voor profiel-workflows: alleen plan-niveau
+   aanpassingen (duur/niveau/moeilijkheid) regenereren het profiel;
+    alles wat de dia-structuur raakt wordt eerlijk geweigerd."""
+    low = (message or "").strip().lower()
+
+    # --- duur ---
+    m = re.search(r"(\d{1,3})\s*minuten\b", low)
+    if not m:
+        m = re.search(_NUM_RE + r"\s*min\b", low)
+    mins = None
+    if m:
+        mins = _to_int(m.group(1))
+    elif re.search(r"\bhalf\s*uur\b", low):
+        mins = 30
+    elif re.search(r"(\d{1,2})\s*uur\b", low):
+        h = re.search(r"(\d{1,2})\s*uur\b", low)
+        mins = int(h.group(1)) * 60 if h else None
+    if mins:
+        mins = max(15, min(240, int(mins)))
+        try:
+            new_plan = plan_lesson(wf.request_text, duration_min=mins)
+        except Exception:
+            new_plan = replace(wf.plan, duration_min=mins)
+        _regen_from_plan(wf, new_plan)
+        return True, f"Lesduur aangepast naar {mins} minuten; " \
+                     "het profiel is opnieuw opgebouwd."
+
+    # --- niveau ---
+    m = re.search(r"\b(vmbo|havo|vwo|mbo)\b\s*(\d)?", low)
+    if m and re.search(r"\b(les|uitleg|geschikt|voor|aan|pas)\b", low):
+        level = m.group(1)
+        year = m.group(2)
+        wf.plan = replace(
+            wf.plan,
+            education_level=level,
+            year_group=year or getattr(wf.plan, "year_group", None),
+            difficulty_level={"vmbo": 1, "mbo": 2, "havo": 2,
+                              "vwo": 3}.get(level,
+                                            wf.plan.difficulty_level))
+        _regen_from_plan(wf, wf.plan)
+        return True, f"Niveau aangepast naar {level}" \
+                     + (f" {year}" if year else "") + \
+                     "; het profiel is opnieuw opgebouwd."
+
+    # --- moeilijkheid ---
+    if re.search(r"\b(eenvoudiger|makkelijker|basisniveau|"
+                 r"leerlingen\s+die\s+moeite\s+hebben|vastlopen)\b",
+                 low):
+        d = max(1, wf.plan.difficulty_level - 1)
+        wf.plan = replace(wf.plan, difficulty_level=d)
+        _regen_from_plan(wf, wf.plan)
+        return True, f"Les gemaakt eenvoudiger (niveau L{d}); " \
+                     "het profiel is opnieuw opgebouwd."
+    if re.search(r"\b(moeilijker|uitdagender|verdieping)\b", low):
+        d = min(3, wf.plan.difficulty_level + 1)
+        wf.plan = replace(wf.plan, difficulty_level=d)
+        _regen_from_plan(wf, wf.plan)
+        return True, f"Les gemaakt moeilijker (niveau L{d}); " \
+                     "het profiel is opnieuw opgebouwd."
+
+    return False, ("Die aanpassing past niet binnen het "
+                   "negen-diaprofiel. " + _PROFILE_SUPPORTED_EDITS)
 
 
 _SUPPORTED_EDITS = (
@@ -281,6 +418,14 @@ def apply_edit(wf: LessonWorkflow, message: str) -> tuple[bool, str]:
     if wf.status not in ("preview", "done"):
         return False, ("Deze lesworkflow is niet bewerkbaar in de "
                        "huidige status.")
+
+    # M6-5: het vaste negen-diaprofiel heeft een eigen, beperkte
+    # bewerkingsruimte — de dia-indeling, dia 5/6/9 en de
+    # twee-kolomsstructuur zijn vast. Wel bewerkbaar: duur, niveau
+    # en moeilijkheid (die regenereren het hele profiel).
+    if getattr(wf, "profile", ""):
+        return _apply_profile_edit(wf, message)
+
     low = (message or "").strip().lower()
     notes: list[str] = []
 
@@ -463,4 +608,5 @@ __all__ = [
     "is_request", "classify", "start", "preview_message",
     "apply_edit", "to_tool_request", "placement_message",
     "is_expired", "WORKFLOW_TTL_S",
+    "DEFAULT_LESSON_PROFILE", "GENERIC_LESSON_PROFILE",
 ]

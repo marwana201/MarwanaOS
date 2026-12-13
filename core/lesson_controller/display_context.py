@@ -248,9 +248,15 @@ class DisplayContextAdapter:
         self._refresh_pending = False
         self._pending_thread: threading.Thread | None = None
         self._closed = False
+        self._refresh_lock = threading.Lock()
 
         if subscribe:
             self._subscribe_events()
+            # Fase 2/beta.6: production adapters must not sit on
+            # UNKNOWN forever — kick a one-shot baseline detection
+            # off the caller's thread. subscribe=False stays fully
+            # manual (tests drive refresh() themselves).
+            self._start_initial_refresh()
 
     # ---------------------------------------------------------------
     # EventBus wiring
@@ -313,27 +319,57 @@ class DisplayContextAdapter:
     def request_refresh(self) -> None:
         """Schedule a re-detection, coalescing bursts into one call."""
         now = time.monotonic()
+        do_inline = False
         with self._lock:
             if self._closed:
                 return
             elapsed = now - self._last_refresh
             if elapsed >= self._min_interval and not self._refresh_pending:
                 self._last_refresh = now
-                # do the detect inline-ish but off caller? EventBus
-                # handlers run on publisher threads; detect() is fast
-                # (cheap monitor enumeration) — run it here, guarded.
-                self._do_refresh()
+                do_inline = True
+            else:
+                # Too soon — mark pending; a single worker performs
+                # the deferred refresh once the interval has elapsed.
+                self._refresh_pending = True
+        # _do_refresh is NEVER called while holding self._lock: it
+        # takes _refresh_lock then self._lock — calling it under
+        # self._lock would invert the order vs worker threads.
+        if do_inline:
+            self._do_refresh()
+        else:
+            self._ensure_pending_worker()
+
+    def schedule_refresh(self) -> None:
+        """Force a DEFERRED re-detection — never blocks the caller.
+
+        Used at lesson start so lifecycle transitions stay
+        non-blocking while still picking up the freshest topology.
+        """
+        with self._lock:
+            if self._closed:
                 return
-            # Too soon — mark pending; a single worker performs the
-            # deferred refresh once the interval has elapsed.
             self._refresh_pending = True
-            if self._pending_thread is None or not \
-                    self._pending_thread.is_alive():
-                self._pending_thread = threading.Thread(
-                    target=self._deferred_refresh,
-                    name="lesson-display-context-refresh",
-                    daemon=True)
-                self._pending_thread.start()
+        self._ensure_pending_worker()
+
+    def _start_initial_refresh(self) -> None:
+        """One-shot baseline detect on a daemon thread (non-blocking)."""
+        def _run() -> None:
+            try:
+                self._do_refresh()
+            except Exception as exc:
+                _log.debug("initial display detect failed: %s", exc)
+        threading.Thread(
+            target=_run, name="lesson-display-initial-detect",
+            daemon=True).start()
+
+    def _ensure_pending_worker(self) -> None:
+        t = self._pending_thread
+        if t is None or not t.is_alive():
+            self._pending_thread = threading.Thread(
+                target=self._deferred_refresh,
+                name="lesson-display-context-refresh",
+                daemon=True)
+            self._pending_thread.start()
 
     def _deferred_refresh(self) -> None:
         try:
@@ -358,33 +394,44 @@ class DisplayContextAdapter:
         return self._detect()
 
     def _do_refresh(self) -> DisplayContext:
-        """Run detect() and rebuild context. Never raises."""
-        try:
-            topology = self._detect_topology()
-        except Exception as exc:
-            _log.debug("display detect failed: %s", exc)
-            with self._lock:
-                self._last_error = str(exc)[:300]
-                self._context = context_from_topology(
-                    self._topology,
-                    reliability=DisplayReliability.DEGRADED,
-                    last_change_at=self._last_change_at,
-                    last_error=self._last_error)
-            self._publish_context_changed()
-            return self.context()
+        """Run detect() and rebuild context. Never raises.
 
-        with self._lock:
-            self._topology = topology
-            self._last_error = None
-            self._context = context_from_topology(
-                topology,
-                last_change_at=self._last_change_at,
-                last_error=None)
-            # A successful detect clears the degraded flag implicitly:
-            # reliability is recomputed from the fresh topology.
-            ctx = self._context
-        self._publish_context_changed()
-        return ctx
+        Serialized via ``_refresh_lock`` so concurrent triggers
+        (initial detect, events, manual refresh, lesson start) can
+        never run two detections at once; a closed adapter is a no-op.
+        """
+        if self._closed:
+            return self.context()
+        with self._refresh_lock:
+            if self._closed:
+                return self.context()
+            self._last_refresh = time.monotonic()
+            try:
+                topology = self._detect_topology()
+            except Exception as exc:
+                _log.debug("display detect failed: %s", exc)
+                with self._lock:
+                    self._last_error = str(exc)[:300]
+                    self._context = context_from_topology(
+                        self._topology,
+                        reliability=DisplayReliability.DEGRADED,
+                        last_change_at=self._last_change_at,
+                        last_error=self._last_error)
+                self._publish_context_changed()
+                return self.context()
+
+            with self._lock:
+                self._topology = topology
+                self._last_error = None
+                self._context = context_from_topology(
+                    topology,
+                    last_change_at=self._last_change_at,
+                    last_error=None)
+                # A successful detect clears the degraded flag implicitly:
+                # reliability is recomputed from the fresh topology.
+                ctx = self._context
+            self._publish_context_changed()
+            return ctx
 
     # ---------------------------------------------------------------
     # Reads + lifecycle
