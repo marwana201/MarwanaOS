@@ -283,6 +283,15 @@ class Desktop:
             except Exception as error:
                 print(f"[MarwanaOS] Desktop editor unavailable: {error}")
 
+        # WP-U-5A Focus Pane — single active pane surface docked at the
+        # right edge; hosts pane-capable apps (Notes pilot) via
+        # activate_app(..., surface="pane"). Failure degrades to no pane.
+        self.focus_pane = None
+        try:
+            from ui.focus_pane import FocusPane
+            self.focus_pane = FocusPane(self)
+        except Exception as error:
+            print(f"[MarwanaOS] Focus Pane unavailable: {error}")
 
     # ========================================================
     # WALLPAPER
@@ -704,6 +713,24 @@ class Desktop:
                       border_color=BORDER, text_color=MUTED, font=font("small"),
                       command=self.master.open_command_palette)
         self.search_button.pack(side="left", padx=2, pady=9)
+
+        # WP-U-5A Focus Pane toggle — opens the pane for the last-used
+        # pane app (Notes in the pilot) or closes it when visible.
+        self.pane_button = ctk.CTkButton(
+            self.taskbar,
+            text="⧉",
+            width=40,
+            height=40,
+            corner_radius=10,
+            fg_color="transparent",
+            hover_color=PANEL_HOVER,
+            border_width=1,
+            border_color=BORDER,
+            text_color=MUTED,
+            font=font("body"),
+            command=self.toggle_focus_pane,
+        )
+        self.pane_button.pack(side="left", padx=2, pady=9)
 
         set_taskbar(self.taskbar)
 
@@ -1145,6 +1172,20 @@ class Desktop:
             )
 
     # ---------------------------------------------------- lesson assistant
+
+    def toggle_focus_pane(self, app_id=None) -> None:
+        """WP-U-5A: open/close the Focus Pane (taskbar ⧉ button).
+
+        With no pane host (init failed) this is a no-op; with a host it
+        toggles — showing ``app_id`` or the last-used pane app.
+        """
+        pane = getattr(self, "focus_pane", None)
+        if pane is None:
+            return
+        try:
+            pane.toggle(self.master, app_id)
+        except Exception as error:
+            print(f"[MarwanaOS] Focus Pane toggle failed: {error}")
 
     def toggle_lesson_assistant(self) -> None:
         rp = getattr(self, "recommendation_panel", None)

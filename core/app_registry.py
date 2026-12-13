@@ -94,6 +94,26 @@ class AppRegistry:
         return tuple(item for item in self.apps if (include_hidden or not item.hidden)
                      and (not query or query in (item.name + " " + item.description).casefold()))
 
+    def record_recent(self, name: str) -> None:
+        """Record ``name`` as a recently used app (WP-U-5B).
+
+        Shared by ``launch()`` (window surfaces) and the Focus Pane
+        activation path so pane and window opens carry the same app
+        identity. Dedupes by name — pane ↔ window transitions never
+        double-register, and re-activations just re-order the entry.
+        """
+        from core.config import load_config, save_config
+        config = load_config()
+        recent = [n for n in config.get("recent_apps", []) if n != name]
+        config["recent_apps"] = [name, *recent][:6]
+        # Real last-used timestamps let UIs sort/show recency honestly
+        # instead of trusting list order alone.
+        ts = config.setdefault("recent_apps_ts", {})
+        ts[name] = datetime.now().isoformat(timespec="seconds")
+        keep = set(config["recent_apps"])
+        config["recent_apps_ts"] = {k: v for k, v in ts.items() if k in keep}
+        save_config(config)
+
     def launch(self, definition, **nav_kwargs):
         """Launch ``definition``; ``nav_kwargs`` are forwarded to the
         app's ``open_*`` callable (used by ``core.app_navigation`` for
@@ -101,18 +121,7 @@ class AppRegistry:
         only ever launched without them.
         """
         from core import window_manager as _wm
-        from core.config import load_config, save_config
-        from core import window_manager as _wm
-        config = load_config()
-        recent = [name for name in config.get("recent_apps", []) if name != definition.name]
-        config["recent_apps"] = [definition.name, *recent][:6]
-        # Real last-used timestamps let UIs sort/show recency honestly
-        # instead of trusting list order alone.
-        ts = config.setdefault("recent_apps_ts", {})
-        ts[definition.name] = datetime.now().isoformat(timespec="seconds")
-        keep = set(config["recent_apps"])
-        config["recent_apps_ts"] = {k: v for k, v in ts.items() if k in keep}
-        save_config(config)
+        self.record_recent(definition.name)
         # Hand the fullscreen preference to the next register_window call;
         # cleared in finally so non-window launches never leak the flag.
         _wm.request_fullscreen(definition.fullscreen_start)
