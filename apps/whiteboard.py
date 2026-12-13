@@ -479,6 +479,23 @@ class _FallbackHandler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        clean_path = self.path.split("?", 1)[0]
+        if clean_path.endswith(".html"):
+            fs_path = Path(self.translate_path(clean_path))
+            if fs_path.is_file():
+                try:
+                    from core.webview_i18n import inject_webview_i18n
+
+                    html_text = fs_path.read_text(encoding="utf-8")
+                    body = inject_webview_i18n(html_text, prefixes=("whiteboard.",)).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                except Exception:
+                    pass
         return super().do_GET()
 
     def do_POST(self):

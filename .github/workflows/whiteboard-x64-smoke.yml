@@ -1,0 +1,97 @@
+name: Whiteboard x64 Runtime Smoke
+
+# Fase 4C.1 — native Windows x64 runtime-validatie van de echte
+# Whiteboard-host (apps.whiteboard_window → pywebview → pythonnet →
+# .NET → WebView2). Een groene importtest is GEEN substitute: deze
+# job start de echte host, leest WBPORT uit stdout, controleert de
+# HTTP-endpoints en shutdown en verifieert procesopruiming.
+#
+# Release-gate: deze job moet PASS zijn voordat een x64-release als
+# runtime-geverifieerd geldt. ARM64-dekking blijft op de fysieke
+# Book4 (F1.5/F2/F3-soak) plus deze runner is x64-only.
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  whiteboard-x64-smoke:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      SDL_VIDEODRIVER: dummy
+      SDL_AUDIODRIVER: dummy
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: utf-8
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13 (x64)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          architecture: x64
+          cache: pip
+
+      - name: Verify runner + interpreter architecture
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Write-Host "OS arch: $env:PROCESSOR_ARCHITECTURE"
+          $pyArch = python -c "import platform,struct; print(platform.machine(), struct.calcsize('P')*8)"
+          Write-Host "Python: $pyArch"
+          if ($pyArch -notmatch "AMD64 64") {
+            throw "Niet-native x64 Python: $pyArch"
+          }
+
+      - name: Check WebView2 runtime
+        shell: pwsh
+        run: |
+          # Evergreen WebView2-runtime detectie (HKLM/HKCU).
+          $paths = @(
+            "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}",
+            "HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}",
+            "HKCU:\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+          )
+          $found = $false
+          foreach ($p in $paths) {
+            if (Test-Path $p) {
+              $v = (Get-ItemProperty $p).pv
+              Write-Host "WebView2 runtime: $v ($p)"
+              if ($v -and [version]$v -ge [version]"1.0.0") { $found = $true }
+            }
+          }
+          # fallback: renderer binary present?
+          if (-not $found) {
+            $exe = "$env:ProgramFiles (x86)\Microsoft\EdgeWebView\Application"
+            if (Test-Path $exe) { $found = $true; Write-Host "WebView2 dir aanwezig" }
+          }
+          if (-not $found) { throw "WebView2-runtime niet gevonden op runner" }
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          # pythonnet/clr_loader ontbreken in requirements.txt maar zijn
+          # vereist voor de EdgeChromium-backend (pywebview) — vastgelegde
+          # versies uit de dev-venv (F4C-inventarisatie).
+          pip install "pythonnet==3.2.1" "clr_loader==0.3.1"
+
+      - name: Dependency import checks
+        run: |
+          python -c "import webview; print('pywebview', webview.__version__)"
+          python -c "import clr; print('pythonnet OK')"
+
+      - name: Whiteboard host runtime smoke
+        # tools/wb_host_smoke.py start de échte host als subprocess,
+        # eist arch=x64 af, leest WBPORT uit stdout (begrensde timeout),
+        # controleert /__wb_pending + /app/index.html, shut down via
+        # POST /__wb_shutdown en verifieert rc=0 + geen wees-proces.
+        run: python tools/wb_host_smoke.py --expect-arch x64 --wbport-timeout 90 --shutdown-timeout 45

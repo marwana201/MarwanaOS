@@ -145,8 +145,6 @@ _formula_results_lock = threading.Lock()
 
 MAX_LESSON_PAYLOAD = 2 * 1024 * 1024   # 2 MB
 MAX_STATE_REPORT = 64 * 1024
-
-
 def _drain_oversize_body(handler, n: int,
                          cap: int = 8 * 1024 * 1024) -> None:
     """Discard (bounded) bytes of an oversized request body before
@@ -229,6 +227,30 @@ class _Handler(SimpleHTTPRequestHandler):
             body = json.dumps({"ok": result is not None,
                                "result": result}).encode()
             self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path.startswith("/__wb_open_url"):
+            # "Open in externe browser" voor ingesloten externe sites
+            # (bv. MathDa). Strikte allowlist: alleen HTTPS op
+            # mathda.com — de webapp kan hier niet willekeurige URL's of
+            # lokale routeslaten openen.
+            import webbrowser
+            from urllib.parse import urlparse, parse_qs
+            qs = parse_qs(urlparse(self.path).query)
+            url = (qs.get("url") or [""])[0]
+            host = (urlparse(url).hostname or "").lower()
+            ok = (urlparse(url).scheme == "https"
+                  and (host == "mathda.com" or host.endswith(".mathda.com")))
+            if ok:
+                try:
+                    webbrowser.open(url)
+                except Exception:
+                    ok = False
+            body = json.dumps({"ok": ok}).encode()
+            self.send_response(200 if ok else 400)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -378,12 +400,11 @@ class _Handler(SimpleHTTPRequestHandler):
                             pass
                     _win.show()
                     if not _shown_once:
-                        # Standaard fullscreen (echte OS-fullscreen, zoals
-                        # F11) i.p.v. alleen maximaliseren — de whiteboard
-                        # is les-materiaal en moet de hele schermvulling
-                        # gebruiken. restore() bij her-openen respecteert
-                        # de fullscreen-status van dat moment.
-                        _win.toggle_fullscreen()
+                        # Open als regulier app-venster: gemaximaliseerd
+                        # in het werkgebied → de MarwanaOS-taskbar blijft
+                        # zichtbaar. Pas bij F11/⛶ (/__wb_fullscreen)
+                        # gaat het venster écht fullscreen over alles.
+                        _win.maximize()
                         _shown_once = True
                     else:
                         _win.restore()
@@ -640,6 +661,49 @@ class _Handler(SimpleHTTPRequestHandler):
         self.end_headers()
 
 
+def _under_system_root(p: Path) -> bool:
+    """True als p in een Windows-systeemroot ligt (Program Files,
+    WindowsApps, SystemRoot). msedgewebview2.exe is unpackaged en
+    kan daar NIET schrijven — Python's mkdir slaagt er wel door
+    MSIX-virtualisatie, wat een 'Edge can't read and write to its
+    data directory'-dialog geeft."""
+    try:
+        rp = p.resolve()
+    except Exception:
+        rp = p
+    roots = []
+    for key in ("SystemRoot", "ProgramFiles", "ProgramFiles(x86)",
+                "ProgramW6432"):
+        v = os.environ.get(key)
+        if v:
+            try:
+                roots.append(Path(v).resolve())
+            except Exception:
+                pass
+    for root in roots:
+        try:
+            rp.relative_to(root)
+            return True
+        except ValueError:
+            pass
+    return any(part.lower() == "windowsapps" for part in rp.parts)
+
+
+def _data_dir() -> Path:
+    """MARWANAOS_DATA_DIR met safeguard: een pad in een systeemroot
+    is onbruikbaar als WebView2 user-data-dir → terugval op de
+    standaard data-dir."""
+    default = Path.home() / "AppData" / "Local" / "MarwanaOS"
+    raw = os.environ.get("MARWANAOS_DATA_DIR")
+    if raw:
+        cand = Path(raw)
+        if not _under_system_root(cand):
+            return cand
+        print(f"MARWANAOS_DATA_DIR geweigerd (systeemroot): {raw}",
+              file=sys.stderr, flush=True)
+    return default
+
+
 def _webview_storage() -> str:
     """Persistente WebView2 user-data map voor whiteboard-documenten.
 
@@ -651,15 +715,17 @@ def _webview_storage() -> str:
     """
     # core.config is niet meebundeld in de frozen Whiteboard-exe;
     # MARWANAOS_DATA_DIR direct lezen dekt dev én frozen.
-    base = Path(os.environ.get(
-        "MARWANAOS_DATA_DIR",
-        str(Path.home() / "AppData" / "Local" / "MarwanaOS")))
+    base = _data_dir()
     p = base / "whiteboard-webview"
     try:
         p.mkdir(parents=True, exist_ok=True)
     except Exception:
         import tempfile
-        p = Path(tempfile.gettempdir()) / "marwanaos-whiteboard-webview"
+        t = Path(tempfile.gettempdir())
+        # tempdir kan zelf in een systeemroot liggen (Store-Python TMP)
+        base2 = (Path.home() / "AppData" / "Local" / "MarwanaOS"
+                 if _under_system_root(t) else t)
+        p = base2 / "marwanaos-whiteboard-webview"
         p.mkdir(parents=True, exist_ok=True)
     return str(p)
 
@@ -684,7 +750,14 @@ def main() -> None:
         # apps/whiteboard.py:WB_PREFERRED_PORT).
         port = 47832
         try:
-            server = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
+            # WP-04: allow_reuse_address=False — op Windows laat SO_REUSEADDR
+            # een tweede bind op dezelfde poort SILENT slagen → requests
+            # splitsen over twee hosts met verschillende storage (gevaarlijke
+            # cross-talk). Faalt de bind, exit(2) → parent hergebruikt de
+            # bestaande host correct.
+            class _ExclusiveServer(ThreadingHTTPServer):
+                allow_reuse_address = False
+            server = _ExclusiveServer(("127.0.0.1", port), _Handler)
         except OSError as exc:
             print(f"WBERR foreseen-poort {port} bezet: {exc}",
                   file=sys.stderr, flush=True)
