@@ -20,6 +20,7 @@ oude .mwb-formaat wordt niet meer gelezen.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -326,6 +327,12 @@ def _ensure_host() -> int | None:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
                 text=True,
+                # Warmup-contract: de host start hidden en wordt pas
+                # via /__wb_show getoond. Zonder deze markering zou
+                # een directe exe-start (geen parent-app) zijn eigen
+                # auto-show doen — nu kan de parent dat nog steeds
+                # afdwingen door de env mee te geven.
+                env={**os.environ, "MARWANAOS_WB_HIDDEN": "1"},
             )
         except Exception as e:
             _warn(f"whiteboard-host kon niet starten: {e}")

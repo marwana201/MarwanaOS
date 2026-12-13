@@ -154,6 +154,49 @@ class TestHttpClient(unittest.TestCase):
             HttpClient._raise_for_status(err)
         self.assertEqual(ctx.exception.retry_after, 42)
 
+    def test_bare_4xx_maps_to_http_status_code(self):
+        # WP-SHARE-20: een 4xx zonder backend-envelope (bv. FastAPI
+        # {"detail":…} of een proxy) is PERMANENT — code http_4xx
+        # zodat clients het niet als retryable network-fout behandelen.
+        import urllib.error, io
+        for status in (400, 403, 404, 422):
+            err = urllib.error.HTTPError(
+                "http://x", status, "e", {},
+                io.BytesIO(b'{"detail":"Not Found"}'))
+            with self.assertRaises(ConnectedError) as ctx:
+                HttpClient._raise_for_status(err)
+            self.assertEqual(ctx.exception.code, f"http_{status}",
+                             f"status {status}")
+            self.assertNotIsInstance(ctx.exception, OfflineError)
+
+    def test_bare_4xx_uses_detail_message(self):
+        import urllib.error, io
+        err = urllib.error.HTTPError(
+            "http://x", 404, "nf", {},
+            io.BytesIO(b'{"detail":"Share niet gevonden"}'))
+        with self.assertRaises(ConnectedError) as ctx:
+            HttpClient._raise_for_status(err)
+        self.assertEqual(ctx.exception.message, "Share niet gevonden")
+
+    def test_envelope_code_still_wins_over_http_status(self):
+        import urllib.error, io
+        err = urllib.error.HTTPError(
+            "http://x", 404, "nf", {},
+            io.BytesIO(json.dumps(
+                {"error": {"code": "share_not_found",
+                           "message": "Onbekende share."}}).encode()))
+        with self.assertRaises(ConnectedError) as ctx:
+            HttpClient._raise_for_status(err)
+        self.assertEqual(ctx.exception.code, "share_not_found")
+
+    def test_5xx_still_offline_backend_error(self):
+        import urllib.error, io
+        err = urllib.error.HTTPError(
+            "http://x", 503, "unavailable", {}, io.BytesIO(b""))
+        with self.assertRaises(OfflineError) as ctx:
+            HttpClient._raise_for_status(err)
+        self.assertEqual(ctx.exception.code, "backend_error")
+
 
 class TestCredentials(unittest.TestCase):
     def test_memory_store_roundtrip(self):

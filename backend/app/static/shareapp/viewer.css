@@ -62,6 +62,11 @@ body {
   background: #3b82f6; color: #fff; font-weight: 600;
 }
 .vpass-err { color: #ff9d9d !important; font-size: 13px; margin-top: 8px !important; }
+.verror-retry {
+  margin-top: 14px; padding: 10px 18px; border-radius: 8px; border: 0;
+  cursor: pointer; background: #3b82f6; color: #fff; font-weight: 600;
+}
+.verror-retry[disabled] { opacity: .55; cursor: default; }
 @media (max-width: 640px) {
   #vbar { gap: 8px; padding: 6px 8px; flex-wrap: wrap; }
   .vbrand { font-size: 13px; }

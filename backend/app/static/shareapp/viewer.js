@@ -24,6 +24,7 @@ import { contentBounds, regionCamera }
 import {
   canonicalPageToPageJson, canonicalImages,
 } from './wb/app/src/share/canonical.js'
+import { withRetry, isTransientError } from './wb/app/src/share/fetchretry.js'
 
 const $ = (id) => document.getElementById(id)
 const board = $('vboard')
@@ -61,9 +62,28 @@ const KNOWN_SHAPE_TYPES = new Set(
 
 // ---------- UI helpers -----------------------------------------------------------
 
-function showError(msg) {
+function showError(msg, { retryable = false } = {}) {
   $('verror').hidden = false
   $('verror-msg').textContent = msg
+  // Handmatige "Opnieuw" — vanuit de foutkaart, zonder herladen.
+  let btn = $('verror-retry')
+  if (!btn) {
+    btn = document.createElement('button')
+    btn.id = 'verror-retry'
+    btn.type = 'button'
+    btn.className = 'verror-retry'
+    btn.textContent = 'Opnieuw proberen'
+    btn.addEventListener('click', () => {
+      btn.disabled = true
+      boot().catch((e) => {
+        console.error(e)
+        showError('Er ging iets mis bij het laden van de les.',
+          { retryable: true })
+      }).finally(() => { btn.disabled = false })
+    })
+    $('verror-msg').after(btn)
+  }
+  btn.hidden = !retryable
 }
 function hideError() { $('verror').hidden = true }
 
@@ -410,13 +430,29 @@ async function boot() {
   $('vpass').hidden = true
   if (!TOKEN) { showError('Geen les-token in deze link.'); return }
 
+  // WP-SHARE-20: Render cold start — transiente fouten (netwerk,
+  // 500/502/503/504) worden begrensd opnieuw geprobeerd terwijl de
+  // backend wakker wordt. Permanente fouten (401/403/404/…) falen
+  // direct en tonen de nette foutkaart.
+  const wakeNote = () =>
+    setStatus('De server wordt opgestart — even geduld…')
+  const clearNote = () => setStatus('')
+  const loadJson = (path) => withRetry(
+    () => apiGet(path),
+    { onRetry: wakeNote })
+
   let meta
   try {
-    meta = await apiGet(`/public/share/${encodeURIComponent(TOKEN)}`)
+    meta = await loadJson(`/public/share/${encodeURIComponent(TOKEN)}`)
   } catch (e) {
     if (e.needsPassword) { showPassword(); return }
     if (e.wrongPassword) { showPassword(); $('vpass-err').hidden = false; return }
-    showError('De link is ongeldig of de publicatie is introkken.')
+    if (isTransientError(e)) {
+      showError('De server is tijdelijk niet bereikbaar. De les is ' +
+        'niet ongeldig — probeer het zo opnieuw.', { retryable: true })
+    } else {
+      showError('De link is ongeldig of de publicatie is introkken.')
+    }
     return
   }
   document.title = `${meta.title || 'Les'} — MarwanaOS`
@@ -424,11 +460,16 @@ async function boot() {
 
   let content
   try {
-    content = await apiGet(
+    content = await loadJson(
       `/public/share/${encodeURIComponent(TOKEN)}/content`)
   } catch (e) {
     if (e.needsPassword) { showPassword(); return }
-    showError('De les kon niet worden geladen.')
+    if (isTransientError(e)) {
+      showError('De server is tijdelijk niet bereikbaar. De les is ' +
+        'niet ongeldig — probeer het zo opnieuw.', { retryable: true })
+    } else {
+      showError('De les kon niet worden geladen.')
+    }
     return
   }
 
@@ -445,6 +486,7 @@ async function boot() {
     return
   }
 
+  clearNote()
   unsupportedReport(canon)
   await installImages(canon)
 

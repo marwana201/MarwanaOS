@@ -111,6 +111,52 @@ def _force_foreground() -> None:
     except Exception:
         pass
 
+def _show_window():
+    global _shown_once
+    try:
+        # 'shown'-event kan uitblijven voor hidden-vensters;
+        # wacht max 30s maar toon sowieso — de gate hier
+        # blokkeerde het venster eeuwig onzichtbaar.
+        _win_ready.wait(30)
+        # Self-heal: de pagina is bij warmup éénmalig
+        # geladen en wordt daarna nooit herladen. Was de
+        # webapp op dat moment kapot (bv. syntaxfout
+        # tijdens development) dan blijft het venster
+        # eeuwig dood. Check of de app echt bootte;
+        # zo niet → herlaad. evaluate_js faalt stil bij
+        # navigatie/mid-load → dan niet herladen.
+        try:
+            healthy = _win.evaluate_js(
+                "!!(window.__wb"
+                " && document.querySelector('#board'))")
+        except Exception:
+            healthy = True
+        # None = evaluatie niet mogelijk (mid-load e.d.)
+        # → niet herladen; alleen een expliciete
+        # 'app niet geboot' triggert de reload.
+        if healthy is False or healthy == "false":
+            try:
+                _win.evaluate_js("location.reload()")
+            except Exception:
+                pass
+        _win.show()
+        if not _shown_once:
+            # Standaard fullscreen (echte OS-fullscreen, zoals
+            # F11) i.p.v. alleen maximaliseren — de whiteboard
+            # is les-materiaal en moet de hele schermvulling
+            # gebruiken. restore() bij her-openen respecteert
+            # de fullscreen-status van dat moment.
+            _win.toggle_fullscreen()
+            _shown_once = True
+        else:
+            _win.restore()
+        # venster eindigt soms achter de opener of
+        # zonder taskbar-aandacht → force foreground
+        _force_foreground()
+    except Exception:
+        pass
+
+
 # G4.7.4 — lesson delivery + read-back.
 # /__wb_lesson queues a {"__lesson__": …} item on the SAME pending
 # queue (ordering preserved); the webapp drains it via insertLesson()
@@ -538,51 +584,7 @@ class _Handler(SimpleHTTPRequestHandler):
         if self.path == "/__wb_show":
             # Venster is hidden aangemaakt; parent vraagt 'open'.
             # show()/maximize() zijn thread-safe (WinForms Invoke).
-            def _do():
-                global _shown_once
-                try:
-                    # 'shown'-event kan uitblijven voor hidden-vensters;
-                    # wacht max 30s maar toon sowieso — de gate hier
-                    # blokkeerde het venster eeuwig onzichtbaar.
-                    _win_ready.wait(30)
-                    # Self-heal: de pagina is bij warmup éénmalig
-                    # geladen en wordt daarna nooit herladen. Was de
-                    # webapp op dat moment kapot (bv. syntaxfout
-                    # tijdens development) dan blijft het venster
-                    # eeuwig dood. Check of de app echt bootte;
-                    # zo niet → herlaad. evaluate_js faalt stil bij
-                    # navigatie/mid-load → dan niet herladen.
-                    try:
-                        healthy = _win.evaluate_js(
-                            "!!(window.__wb"
-                            " && document.querySelector('#board'))")
-                    except Exception:
-                        healthy = True
-                    # None = evaluatie niet mogelijk (mid-load e.d.)
-                    # → niet herladen; alleen een expliciete
-                    # 'app niet geboot' triggert de reload.
-                    if healthy is False or healthy == "false":
-                        try:
-                            _win.evaluate_js("location.reload()")
-                        except Exception:
-                            pass
-                    _win.show()
-                    if not _shown_once:
-                        # Standaard fullscreen (echte OS-fullscreen, zoals
-                        # F11) i.p.v. alleen maximaliseren — de whiteboard
-                        # is les-materiaal en moet de hele schermvulling
-                        # gebruiken. restore() bij her-openen respecteert
-                        # de fullscreen-status van dat moment.
-                        _win.toggle_fullscreen()
-                        _shown_once = True
-                    else:
-                        _win.restore()
-                    # venster eindigt soms achter de opener of
-                    # zonder taskbar-aandacht → force foreground
-                    _force_foreground()
-                except Exception:
-                    pass
-            threading.Thread(target=_do, daemon=True).start()
+            threading.Thread(target=_show_window, daemon=True).start()
             self.send_response(204)
             self.end_headers()
             return
@@ -855,6 +857,41 @@ class _Handler(SimpleHTTPRequestHandler):
         self.end_headers()
 
 
+def _warmup_hidden() -> bool:
+    """True alleen als de parent-app (apps.whiteboard) de host als
+    hidden warmup-spawn markeert via MARWANAOS_WB_HIDDEN=1. Bij een
+    directe start (dubbelklik/PowerShell, geen parent-app) is dit
+    False → het venster wordt zichtbaar getoond."""
+    return os.environ.get("MARWANAOS_WB_HIDDEN", "") == "1"
+
+
+def _try_show_existing_host() -> bool:
+    """Directe start terwijl er al een host op de voorkeurspoort draait
+    (bv. een hidden warmup-host van een eerdere sessie): vraag dat
+    venster te tonen en. Geeft True als er een host was."""
+    try:
+        # /__wb_show leeft in do_POST (net als /__wb_share).
+        req = urllib.request.Request(
+            "http://127.0.0.1:47832/__wb_show", method="POST")
+        with urllib.request.urlopen(req, timeout=3) as r:
+            return r.status == 204
+    except Exception:
+        return False
+
+
+def _log_host(msg: str) -> None:
+    """Lokaal diagnostisch logboek voor host-startup (geen secrets)."""
+    try:
+        base = Path(os.environ.get(
+            "MARWANAOS_DATA_DIR",
+            str(Path.home() / "AppData" / "Local" / "MarwanaOS")))
+        log = base / "whiteboard-host.log"
+        with open(log, "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} pid={os.getpid()} {msg}\n")
+    except Exception:
+        pass
+
+
 def _webview_storage() -> str:
     """Persistente WebView2 user-data map voor whiteboard-documenten.
 
@@ -885,7 +922,14 @@ def main() -> None:
     import webview
 
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 0
+    hidden_mode = _warmup_hidden()
     if not port:
+        # Directe start (dubbelklik): is er al een host op de
+        # voorkeurspoort, laat die dan zijn venster tonen i.p.v. te
+        # falen op de bezette poort of een tweede host te spawn.
+        if not hidden_mode and _try_show_existing_host():
+            _log_host("direct launch: bestaande host op 47832 getoond")
+            return
         # Voorkeurspoort: localStorage is origin-keyed op de poort —
         # een stabiele poort is vereist voor persist-over-herstart.
         # B-3/Optie-A: GEEN port-0-fallback in productie. Een host op een
@@ -903,6 +947,7 @@ def main() -> None:
         except OSError as exc:
             print(f"WBERR foreseen-poort {port} bezet: {exc}",
                   file=sys.stderr, flush=True)
+            _log_host(f"WBERR foreseen-poort {port} bezet: {exc}")
             sys.exit(2)
     else:
         # Expliciete poort = test-/diagnosticpad (wb_host_smoke,
@@ -927,9 +972,10 @@ def main() -> None:
         "MarwanaOS Whiteboard",
         f"http://127.0.0.1:{port}{page}",
         width=1440, height=900,
-        hidden=True,
+        hidden=hidden_mode,
         text_select=True,
     )
+    _log_host(f"host start port={port} page={page} mode={'warmup-hidden' if hidden_mode else 'direct-visible'}")
 
     def _mark_ready():
         try:
@@ -965,10 +1011,37 @@ def main() -> None:
 
     threading.Thread(target=_parent_watchdog, daemon=True).start()
 
+    if not hidden_mode:
+        # Directe start (geen parent-app): geen /__wb_show komt eraan —
+        # toon het venster zelf zodra de webapp ready is. zelfde
+        # fullscreen/foreground-pad als de parent-trigger.
+        def _auto_show():
+            try:
+                _win_ready.wait(35)
+                _show_window()
+            except Exception:
+                pass
+        threading.Thread(target=_auto_show, daemon=True).start()
+
     webview.start(private_mode=False,
                   storage_path=_webview_storage())  # blokkeert tot
     # het venster sluit → proces exited
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as exc:
+        import traceback
+        try:
+            base = Path(os.environ.get(
+                "MARWANAOS_DATA_DIR",
+                str(Path.home() / "AppData" / "Local" / "MarwanaOS")))
+            with open(base / "whiteboard-host.log", "a",
+                      encoding="utf-8") as f:
+                f.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} "
+                        f"pid={os.getpid()} CRASH ===\n")
+                traceback.print_exception(exc, file=f)
+        except Exception:
+            pass
+        raise

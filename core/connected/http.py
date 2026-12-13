@@ -182,15 +182,28 @@ class HttpClient:
 
     @staticmethod
     def _raise_for_status(err: urllib.error.HTTPError) -> None:
-        code = "error"
-        message = f"HTTP {err.code}"
+        code = ""
+        message = ""
         try:
             payload = json.loads(err.read().decode("utf-8"))
             api_err = payload.get("error") or {}
-            code = str(api_err.get("code") or code)
-            message = str(api_err.get("message") or message)
+            code = str(api_err.get("code") or "")
+            message = str(api_err.get("message") or "")
+            if not message:
+                detail = payload.get("detail")
+                if isinstance(detail, str):
+                    message = detail
+                elif detail:
+                    message = str(detail)
         except Exception:
             pass
+        # WP-SHARE-20: zonder envelope-code is de HTTP-status zelf de
+        # foutcode — http_4xx is permanent (geen retry), http_5xx wordt
+        # hierboven al als OfflineError('backend_error') geraised.
+        if not code:
+            code = f"http_{err.code}"
+        if not message:
+            message = f"HTTP {err.code}"
         if err.code == 401:
             raise AuthError(code or "unauthorized", message)
         if err.code == 429:
