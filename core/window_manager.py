@@ -163,7 +163,6 @@ def clamp_geometry_to_work_area(window: Any, geom: str) -> str:
         return geom
 
 
-
 # ---------------------------------------------------------------------------
 # Custom window chrome: drag bar with min / max / close + edge resize
 # ---------------------------------------------------------------------------
@@ -492,26 +491,9 @@ def _toggle_maximize(window: Any) -> None:
 
 
 # ---------------------------------------------------------------------------
-# In-window switcher bar: HOME + buttons for every open window
+# Window switching lives in the desktop taskbar tabs + Window Overview —
+# the old per-window bottom switcher bar was removed (duplicated UI).
 # ---------------------------------------------------------------------------
-
-def _install_window_switcher(window: Any) -> None:
-    """Slim bottom bar inside every managed window for quick switching."""
-    data = OPEN_WINDOWS.get(window)
-    if data is None or data.get("switcher"):
-        return
-    try:
-        from ui.design import BG_DEEPEST, BORDER
-    except Exception:
-        return
-    outer = ctk.CTkFrame(window, fg_color=BORDER, height=33, corner_radius=0)
-    inner = ctk.CTkFrame(outer, fg_color=BG_DEEPEST, height=32, corner_radius=0)
-    inner.pack(side="bottom", fill="x")  # leaves a 1px line on top
-    row = ctk.CTkFrame(inner, fg_color="transparent")
-    row.pack(side="left", fill="x", expand=True, padx=6, pady=3)
-    outer.pack(side="bottom", fill="x")
-    data["switcher_outer"] = outer
-    data["switcher_row"] = row
 
 
 def _active_window() -> Any | None:
@@ -541,51 +523,6 @@ def go_home() -> None:
             minimize_window(window)
 
 
-def _refresh_switchers() -> None:
-    """Rebuild the window buttons inside every in-app switcher bar."""
-    try:
-        from ui.design import (
-            BORDER, MUTED, PANEL, PANEL_ACTIVE, PANEL_HOVER, TEXT, font,
-        )
-    except Exception:
-        return
-    active = _active_window()
-    for window, data in OPEN_WINDOWS.items():
-        row = data.get("switcher_row")
-        if row is None or not _window_alive(window):
-            continue
-        try:
-            for child in row.winfo_children():
-                child.destroy()
-        except Exception:
-            continue
-
-        ctk.CTkButton(
-            row, text="⌂  HOME", width=78, height=24, corner_radius=7,
-            fg_color=PANEL_ACTIVE, hover_color=PANEL_HOVER,
-            border_width=1, border_color=BORDER,
-            text_color=TEXT, font=font("micro", "bold"),
-            command=go_home,
-        ).pack(side="left", padx=(0, 6))
-
-        for other, other_data in OPEN_WINDOWS.items():
-            if not _window_alive(other):
-                continue
-            is_active = other is active
-            ctk.CTkButton(
-                row,
-                text=other_data["title"][:18],
-                width=118, height=24, corner_radius=7,
-                fg_color=PANEL_ACTIVE if is_active else PANEL,
-                hover_color=PANEL_HOVER,
-                border_width=1,
-                border_color=BORDER,
-                text_color=TEXT if is_active else MUTED,
-                font=font("micro", "bold" if is_active else None),
-                command=lambda w=other: _activate_window(w),
-            ).pack(side="left", padx=2)
-
-
 def register_window(window: Any, title: str) -> None:
     """Register an application window with the Window Management Engine."""
     animation = AnimationEngine(window, lambda: load_config().get("motion", {}))
@@ -603,7 +540,6 @@ def register_window(window: Any, title: str) -> None:
     }
 
     _install_window_chrome(window, title)
-    _install_window_switcher(window)
     _install_round_region(window)
 
     global _pending_fullscreen
@@ -626,6 +562,19 @@ def register_window(window: Any, title: str) -> None:
         # If previous_geometry was the uninitialized 160x160 default, update it
         if OPEN_WINDOWS[window]["previous_geometry"].startswith("160x160") and not geom.startswith("160x160"):
             OPEN_WINDOWS[window]["previous_geometry"] = geom
+        # Small screens: geometry() still reports the 160x160
+        # placeholder at register time — the requested size only
+        # materialises after mapping. Now that it is real, shrink +
+        # centre once when it exceeds the work area, so the titlebar
+        # and close button can never open off-screen.
+        if not geom.startswith("160x160") and not OPEN_WINDOWS[window]["maximized"]:
+            clamped = clamp_geometry_to_work_area(window, geom)
+            if clamped != geom:
+                try:
+                    window.geometry(clamped)
+                    OPEN_WINDOWS[window]["previous_geometry"] = clamped
+                except Exception:
+                    pass
 
     try:
         window.after_idle(_sync_initial_geometry)
@@ -704,6 +653,18 @@ def register_window(window: Any, title: str) -> None:
         data={"title": title, "geometry": window.geometry()},
         publisher="WindowManager",
     )
+
+    # Paint the (still mostly empty) window frame NOW: apps call
+    # register_window() right after creating the toplevel but BEFORE
+    # packing their content, so without this the OS shows nothing until
+    # the whole synchronous build finishes — perceived "slow open".
+    # update_idletasks() flushes geometry + the first repaint only;
+    # it does not process events, so it is safe inside the caller's
+    # event handler. Content keeps streaming in afterwards.
+    try:
+        window.update_idletasks()
+    except Exception:
+        pass
 
     update_taskbar()
 
@@ -1146,8 +1107,6 @@ def update_taskbar() -> None:
         button.bind("<Button-3>", lambda _e, w=window: _window_tab_menu(button, w))
         button.pack(side="left", padx=3, pady=m["pady"])
         data["taskbar_button"] = button
-
-    _refresh_switchers()
 
 
 def _window_tab_menu(anchor: Any, window: Any) -> None:

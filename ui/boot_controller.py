@@ -81,8 +81,10 @@ class BootController:
 
         t_start = time.perf_counter()
         target_dur_sec = duration_ms / 1000.0
+        pace_ms = float(self.FRAME_MS)
 
         def tick() -> None:
+            nonlocal pace_ms
             if self.done:
                 return
             now = time.perf_counter()
@@ -93,7 +95,16 @@ class BootController:
 
             if linear < 1.0:
                 loop_took = (time.perf_counter() - now) * 1000.0
-                delay = max(5, int(self.FRAME_MS - loop_took))
+                # Adaptive pacing: when a draw+decode-poll cycle can't fit
+                # the 33 ms budget (slower CPU / HiDPI canvas), back off to
+                # ~21 fps instead of letting stale frames bunch up — the
+                # judder users saw on weaker laptops. Recovers to 30 fps
+                # when the machine can keep up again.
+                if loop_took > pace_ms * 0.75:
+                    pace_ms = min(48.0, pace_ms + 4.0)
+                else:
+                    pace_ms = max(float(self.FRAME_MS), pace_ms - 1.0)
+                delay = max(5, int(pace_ms - loop_took))
                 self.after(delay, tick)
             else:
                 complete()
@@ -114,9 +125,11 @@ class BootController:
 
         settings = load_config()
         boot = settings.get("boot", {})
-        motion = settings.get("motion", {})
-        animated = (boot.get("enabled", True) and motion.get("enabled", True)
-                    and not boot.get("reduced_motion", False))
+        # VLOEIENDHEID F-01: motion_enabled() is the single authority —
+        # the legacy boot.reduced_motion flag is already folded into
+        # motion.enabled by the config merge.
+        from ui.motion import motion_enabled
+        animated = (boot.get("enabled", True) and motion_enabled())
         if not animated:
             self.verify(instant=True)
             return

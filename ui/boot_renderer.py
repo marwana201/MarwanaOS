@@ -51,6 +51,10 @@ class BootRenderer:
 
         self._active_photo: ImageTk.PhotoImage | None = None
         self._items_created = False
+        # Identity cache: PhotoImage re-uploads every pixel to Tk — skip
+        # it entirely when the decoder hands us the same PIL frame again.
+        self._src_frame: Any = None
+        self._src_alpha: float = -1.0
 
         # Canvas persistent Item IDs
         self._bg_rect_id: int | None = None
@@ -159,13 +163,23 @@ class BootRenderer:
             frame_img = self.player.get_current_frame(elapsed_seconds)
 
         if frame_img:
-            # Handle fade out during Phase 5
-            if master_alpha < 0.99:
-                frame_img = frame_img.copy()
-                alpha_ch = Image.new("L", frame_img.size, int(255 * master_alpha))
-                frame_img.putalpha(alpha_ch)
-            self._active_photo = ImageTk.PhotoImage(frame_img)
-            self.canvas.itemconfigure(self._video_img_id, image=self._active_photo, state="normal")
+            # Skip the PhotoImage rebuild when the source frame AND the
+            # fade alpha are unchanged — re-uploading a fullscreen image
+            # to Tk every tick is what made the boot stutter on slower
+            # machines. The canvas already shows the previous frame.
+            alpha_q = round(master_alpha, 2)
+            if frame_img is self._src_frame and alpha_q == self._src_alpha:
+                pass
+            else:
+                self._src_frame = frame_img
+                self._src_alpha = alpha_q
+                # Handle fade out during Phase 5
+                if master_alpha < 0.99:
+                    frame_img = frame_img.copy()
+                    alpha_ch = Image.new("L", frame_img.size, int(255 * master_alpha))
+                    frame_img.putalpha(alpha_ch)
+                self._active_photo = ImageTk.PhotoImage(frame_img)
+                self.canvas.itemconfigure(self._video_img_id, image=self._active_photo, state="normal")
         else:
             self.canvas.itemconfigure(self._video_img_id, state="hidden")
 
