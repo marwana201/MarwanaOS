@@ -525,7 +525,7 @@ export class MathOverlay {
           a.branch ? { branch: a.branch } : null))
       })
     } catch (err) { console.warn('construct insert failed', err) }
-    this.setMode('none')
+    this._exitInsertMode()
     this.hooks.onSceneChanged?.()
   }
 
@@ -2005,8 +2005,16 @@ export class MathOverlay {
         objs.push(o)
       })
     } catch (err) { console.warn('math insert failed', err) }
-    this.setMode('none')
+    this._exitInsertMode()
     this.hooks.onSceneChanged?.()
+  }
+
+  // Insert/construct afronden: land in de QD-gelieerde rustmodus —
+  // 'select' wanneer de selecttool actief is (dan is het nieuwe object
+  // direct versleepbaar zoals een gewone shape), anders 'none'.
+  _exitInsertMode() {
+    const ed = this.hooks.getEditor?.()
+    this.setMode(ed?.tool === 'select' ? 'select' : 'none')
   }
 
   // dialog-objecten (function/expressie/numberline/coordinatenpunt)
