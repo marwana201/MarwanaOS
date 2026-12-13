@@ -13,6 +13,14 @@ class DocumentCreate(BaseModel):
     filename: str = Field(default="document.mwb", max_length=255)
     display_name: str | None = Field(default=None, max_length=200)
     content_base64: str = Field(min_length=1)
+    # WP-SHARE-02C: 'snapshot' | 'live' — optioneel, NULL = geen modus.
+    publish_mode: Literal["snapshot", "live"] | None = None
+    # WP-SHARE-07: client-gegenereerde idempotency-sleutel. Maakt
+    # publicatie-retries na een onzekere fout (cold start/timeout)
+    # veilig: herhaald aanmaken met dezelfde sleutel levert het
+    # bestaande document op in plaats van een duplicaat.
+    client_token: str | None = Field(default=None, max_length=128,
+                                     pattern=r"^[A-Za-z0-9_-]+$")
 
 
 class DocumentOut(BaseModel):
@@ -24,6 +32,7 @@ class DocumentOut(BaseModel):
     size_bytes: int
     current_version: int
     status: str
+    publish_mode: str | None = None
     owner_user_id: str
     permission: str
     shared_account_count: int | None = None
@@ -78,6 +87,13 @@ class LinkCreate(BaseModel):
     password: str | None = Field(default=None, min_length=4,
                                  max_length=200)
     expires_at: datetime | None = None
+    # WP-SHARE-07: optionele client-gegenereerde token (min. 256 bit
+    # entropy ⇒ ≥43 base64url-tekens). Maakt de "early link" mogelijk:
+    # de desktop toont de URL meteen en registreert de token pas als de
+    # backend bereikbaar is. De backend slaat alleen sha256 op.
+    token: str | None = Field(
+        default=None, min_length=43, max_length=128,
+        pattern=r"^[A-Za-z0-9_-]+$")
 
 
 class LinkUpdate(BaseModel):

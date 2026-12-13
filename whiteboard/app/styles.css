@@ -1281,3 +1281,76 @@ body.lesson-mode #statusbar { display: none !important; }
   padding: 4px 2px 10px;
 }
 .block-opt { text-align: left; }
+/* ---------- WP-SHARE-02: Delen-dialoog + Gedeelde lessen ---------- */
+.share-backdrop { z-index: 90; }
+.share-modal { width: min(560px, 92vw); max-height: 86vh; overflow-y: auto; }
+.share-body { padding: 4px 18px 12px; display: flex; flex-direction: column; gap: 12px; }
+.share-status { font-size: 12.5px; color: var(--muted, #9aa3b2); }
+.share-status.ok { color: #7fd08a; }
+.share-status.warn { color: #e0b56a; }
+.share-modes { display: flex; flex-direction: column; gap: 8px; }
+.share-mode {
+  display: flex; gap: 10px; align-items: flex-start;
+  border: 1px solid var(--border); border-radius: 10px;
+  padding: 10px 12px; cursor: pointer; transition: border-color .15s, background .15s;
+}
+.share-mode:hover { border-color: var(--accent-dim, #4a7dff); }
+.share-mode:has(input:checked) { border-color: var(--accent-dim, #4a7dff); background: rgba(74,125,255,.07); }
+.share-mode input { margin-top: 3px; accent-color: var(--accent-dim, #4a7dff); }
+.share-mode-text { display: flex; flex-direction: column; gap: 2px; }
+.share-mode-text strong { font-size: 13px; }
+.share-mode-text small { font-size: 12px; color: var(--muted, #9aa3b2); line-height: 1.45; }
+.share-title-row { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
+.share-title-row input {
+  font: inherit; padding: 7px 10px; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--bg-input, rgba(255,255,255,.05));
+  color: var(--text); width: 100%; box-sizing: border-box;
+}
+.share-foot { padding: 10px 18px 16px; }
+.share-note { font-size: 12.5px; color: var(--muted, #9aa3b2); margin: 0; line-height: 1.5; }
+.share-error { color: #e08a8a; font-size: 12.5px; min-height: 1em; }
+.share-link-row { display: flex; gap: 8px; }
+.share-link-input {
+  flex: 1; font: inherit; font-size: 12px; padding: 7px 10px;
+  border-radius: 8px; border: 1px solid var(--border);
+  background: rgba(255,255,255,.04); color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.share-meta { font-size: 12px; color: var(--muted, #9aa3b2); }
+.share-meta strong { color: #7fd08a; }
+.share-manager { display: flex; flex-direction: column; gap: 10px; padding-bottom: 8px; }
+.share-list { display: flex; flex-direction: column; gap: 8px; max-height: 50vh; overflow-y: auto; }
+.share-pub {
+  border: 1px solid var(--border); border-radius: 10px;
+  padding: 10px 12px; display: flex; flex-direction: column; gap: 6px;
+}
+.share-pub-head { display: flex; align-items: center; gap: 8px; }
+.share-pub-head strong { font-size: 13px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.share-badge {
+  font-size: 10.5px; font-weight: 600; padding: 2px 8px; border-radius: 999px;
+  text-transform: uppercase; letter-spacing: .03em; flex-shrink: 0;
+}
+.share-badge.snapshot { background: rgba(140,160,255,.16); color: #aab6ff; }
+.share-badge.live { background: rgba(127,208,138,.16); color: #7fd08a; }
+.share-pub-meta { font-size: 11.5px; color: var(--muted, #9aa3b2); line-height: 1.5; }
+.share-pub-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.btn.small { font-size: 11.5px; padding: 4px 10px; }
+.share-sync-error { font-size: 11.5px; color: #e0a08a; }
+.share-sync-ok { font-size: 11.5px; color: #7fd08a; }
+/* WP-SHARE-07 — publicatie-voortgang + early link */
+.share-progress {
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 10px 12px; border-radius: 10px;
+  border: 1px solid var(--border, rgba(255,255,255,.08));
+  background: var(--panel-2, rgba(255,255,255,.03));
+}
+.share-progress[hidden] { display: none; }
+.share-state { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; }
+.share-state-badge {
+  font-size: 10.5px; font-weight: 600; letter-spacing: .02em;
+  padding: 2px 8px; border-radius: 999px; white-space: nowrap;
+}
+.share-state-badge.share-pending { background: rgba(224,181,106,.16); color: #e0b56a; }
+.share-state-badge.ok { background: rgba(127,208,138,.16); color: #7fd08a; }
+.share-state-text { color: var(--text, #e8ecf3); }
+.share-cancel-pub { align-self: flex-start; }

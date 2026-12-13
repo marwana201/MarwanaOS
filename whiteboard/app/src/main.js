@@ -39,6 +39,8 @@ import { TemplateStore, documentFromTemplate } from './templates.js'
 import { LessonTimer } from './timer.js'
 import { Calculator } from './calculator.js'
 import { ImageTools } from './images.js'
+import { ShareUI } from './share/shareui.js'
+import { t as shareT } from './share/i18n.js'
 
 // Hex/naam → dichtstbijzijnde QD-palette-naam. De renderer crast op
 // onbekende kleur-id's (theme.colors[id] is undefined), dus QD-records
@@ -531,6 +533,9 @@ class App {
       item('Opslaan als sjabloon…', () => this._saveCurrentAsTemplate())
       sep()
       item('Instellingen…', () => this._openSettings())
+      sep()
+      item(shareT('whiteboard.share.menu_share'), () => this.shareUI?.openShareDialog())
+      item(shareT('whiteboard.share.menu_manage'), () => this.shareUI?.openManager())
       sep()
     }
     cap('Importeren')
@@ -3826,6 +3831,12 @@ export async function boot() {
     try { localStorage.setItem('__wb_lib_error', String(e?.stack || e)) } catch { /* negeren */ }
   }
   window.__wb = app // debug/toegang voor tests
+  // WP-SHARE-02: Delen-dialoog + live-sync na elke geslaagde flush.
+  // syncAfterSave is cheap als er geen live-publicaties zijn.
+  app.shareUI = new ShareUI({ docStore })
+  docStore.saveListeners.add(() => { app.shareUI.syncAfterSave() })
+  window.addEventListener('online', () => app.shareUI.resumeSync())
+  setTimeout(() => app.shareUI.resumeSync(), 5000)
   // live module-handLES voor /__wb_eval-diagnostiek
   window.__wbMath = { mathConfig, setMathConfig }
   // Live-diagnostiek voor de host (/__wb_eval): synchronisch JSON-

@@ -67,6 +67,13 @@ class DocumentEventType:
 
 class SharedDocument(TimestampMixin, Base):
     __tablename__ = "shared_documents"
+    __table_args__ = (
+        # WP-SHARE-07: idempotency-sleutel is per owner uniek —
+        # client_tokens zijn wel willekeurig maar owner-scope voorkomt
+        # cross-account collissions. NULL = geen client-token.
+        UniqueConstraint("owner_user_id", "client_token",
+                         name="uq_shared_doc_client_token"),
+    )
 
     id: Mapped[str] = mapped_column(
         String(36), primary_key=True, default=new_uuid)
@@ -83,6 +90,16 @@ class SharedDocument(TimestampMixin, Base):
                                                  default=1)
     status: Mapped[str] = mapped_column(
         String(16), nullable=False, default=DocumentStatus.ACTIVE.value)
+    # WP-SHARE-02C: publicatiemodus — 'snapshot' (immutabel) of 'live'
+    # (de Desktop-app mag content blijven updaten; de link blijft
+    # gelden). NULL = publicatie zonder modus (legacy/extern).
+    publish_mode: Mapped[str | None] = mapped_column(
+        String(16), nullable=True)
+    # WP-SHARE-07: client-gegenereerde idempotency-sleutel voor de
+    # publicatieflow (Render cold-start retries). Niet geheim — alleen
+    # voor deduplicatie; tokens blijven.sha256-gehasht.
+    client_token: Mapped[str | None] = mapped_column(
+        String(128), nullable=True)
 
 
 class DocumentVersion(Base):

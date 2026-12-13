@@ -1,0 +1,474 @@
+// MarwanaOS Share — read-only lesviewer (WP-SHARE-02B).
+//
+// Rendert een canoniek 'MarwanaOS Whiteboard' v5-document met exact de
+//zelfde renderpipeline als de desktop-app: Quickdraw Editor (readonly)
+// + installBackground-hook (grid/assen/nummerlijnen + math-laag +
+// PDF-laag). Geen eigen vereenvoudigde renderer — alle objecttypen die
+// de converter aanlevert worden getekend door de echte engine.
+//
+// Beveiliging: documentinhoud komt uitsluitend via canvas/tekst-render;
+// er wordt geen HTML/scripts uit het document opgebouwd, geen externe
+// requests gedaan (afbeeldingen zijn data-URL's in het document zelf),
+// en de API is de anonieme public-share endpoint (token = credential).
+
+import { Editor } from './wb/quickdraw/packages/core/src/index.js'
+import { installBackground } from './wb/app/src/backgrounds.js'
+import {
+  mathConfig, patternConflicts, mathObjects, mathPageBounds,
+  mathViewportBounds,
+} from './wb/app/src/math/index.js'
+import { pdfLayerFor, _resetImageStore, prefetchPdfImages }
+  from './wb/app/src/pdf/images.js'
+import { contentBounds, regionCamera }
+  from './wb/app/src/export.js'
+import {
+  canonicalPageToPageJson, canonicalImages,
+} from './wb/app/src/share/canonical.js'
+
+const $ = (id) => document.getElementById(id)
+const board = $('vboard')
+
+// ---------- token + API -------------------------------------------------------
+
+function tokenFromLocation() {
+  if (window.__SHARE_TOKEN__) return String(window.__SHARE_TOKEN__)
+  const q = new URLSearchParams(location.search).get('token')
+  if (q) return q
+  const m = location.pathname.match(/\/(?:s|les)\/([A-Za-z0-9_-]{8,128})/)
+  return m ? m[1] : null
+}
+
+// WP-SHARE-03: op de website (/les/<token>) loopt de API via de
+// same-origin Pages-Function /les-api → backend. Op de backend zelf
+// (/shareapp of /s/) is het de normale /api/v1-route.
+const API = (window.__SHARE_API__
+  || (location.pathname.startsWith('/les/') ? '/les-api'
+      : location.origin + '/api/v1'))
+  .replace(/\/+$/, '')
+const TOKEN = tokenFromLocation()
+
+// ---------- state ---------------------------------------------------------------
+
+let editor = null
+let currentBg = { pattern: 'blank' } // mutable ref voor installBackground
+let pages = []          // {rt, cpage, name, _wbBg}
+let pageIdx = 0
+let password = null
+
+const KNOWN_KINDS = new Set(['wb.shape', 'wb.asset', 'wb.math', 'wb.pdf', 'wb.image'])
+const KNOWN_SHAPE_TYPES = new Set(
+  ['draw', 'highlight', 'geo', 'line', 'arrow', 'text', 'note', 'image'])
+
+// ---------- UI helpers -----------------------------------------------------------
+
+function showError(msg) {
+  $('verror').hidden = false
+  $('verror-msg').textContent = msg
+}
+function hideError() { $('verror').hidden = true }
+
+function showPassword() {
+  $('vpass').hidden = false
+  $('vpass-input').focus()
+}
+$('vpass-form').addEventListener('submit', (e) => {
+  e.preventDefault()
+  const v = $('vpass-input').value
+  if (!v) return
+  password = v
+  $('vpass-err').hidden = true
+  boot().catch((err) => {
+    console.error(err)
+    if (err?.wrongPassword) $('vpass-err').hidden = false
+    else showError('De les kon niet worden geladen.')
+  })
+})
+
+function setStatus(text) {
+  const el = $('vstatus')
+  if (!text) { el.hidden = true; return }
+  el.textContent = text
+  el.hidden = false
+}
+
+// ---------- API -------------------------------------------------------------------
+
+async function apiGet(path) {
+  const headers = {}
+  if (password) headers['X-Share-Password'] = password
+  const r = await fetch(`${API}${path}`, { headers, cache: 'no-store' })
+  if (r.status === 401) {
+    const body = await r.json().catch(() => ({}))
+    // backend-envelope: {"error":{"code":…}}; detail/code voor legacy
+    const code = body?.error?.code || body?.detail?.code || body?.code
+    if (code === 'share_password_required' || code === 'share_password_invalid') {
+      const err = new Error('password')
+      err.needsPassword = code === 'share_password_required'
+      err.wrongPassword = code === 'share_password_invalid'
+      throw err
+    }
+  }
+  if (!r.ok) {
+    const err = new Error(`http_${r.status}`)
+    err.status = r.status
+    throw err
+  }
+  return r.json()
+}
+
+function b64ToText(b64) {
+  const bin = atob(b64)
+  const bytes = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+  return new TextDecoder('utf-8').decode(bytes)
+}
+
+// ---------- afbeeldingsarchief (pdf-laag + formule-caches) --------------------------
+
+class ShareImageArchive {
+  constructor() { this.map = new Map() }
+  async put(ref, blob) { this.map.set(ref, blob); return ref }
+  async get(ref) {
+    const v = this.map.get(ref)
+    if (v instanceof Blob) return v
+    const src = v?.src || v
+    if (typeof src === 'string' && src.startsWith('data:')) {
+      const blob = await (await fetch(src)).blob()
+      this.map.set(ref, blob)
+      return blob
+    }
+    return null
+  }
+  async has(ref) { return this.map.has(ref) }
+  async keys() { return [...this.map.keys()] }
+  async delete(ref) { this.map.delete(ref) }
+}
+
+async function installImages(canon) {
+  const arch = new ShareImageArchive()
+  for (const im of canonicalImages(canon)) {
+    if (im.ref && im.src) arch.map.set(im.ref, { src: im.src })
+  }
+  _resetImageStore(arch)
+}
+
+// ---------- pagina-runtime -----------------------------------------------------------
+
+function runtimePage(cpage) {
+  const pj = canonicalPageToPageJson(cpage)
+  const rt = {
+    extensions: pj.extensions || {},
+    background: pj.background || {},
+    format: pj.format || { preset: 'infinite' },
+  }
+  // math-objecten laden + dependencies resolven (mathBag doet dit eenmalig)
+  mathObjects(rt)
+  return { rt, cpage, name: pj.page_name || cpage.name || '' }
+}
+
+function pageSnapshot(cpage) {
+  return canonicalPageToPageJson(cpage).store_snapshot
+}
+
+function applyPage(i) {
+  const pg = pages[i]
+  if (!pg || !editor) return
+  pageIdx = i
+  const rt = pg.rt
+
+  editor.store.loadSnapshot(pageSnapshot(pg.cpage), 'remote')
+
+  const bg = rt.background || {}
+  const themeId = bg.theme || 'dark'
+  if (editor.theme.id !== themeId) editor.setTheme(themeId)
+  let patternId = bg.pattern || 'blank'
+  const mc = mathConfig(rt)
+  if (mc.enabled && patternConflicts(patternId, mc)) patternId = 'blank'
+  pg._wbBg = {
+    pattern: patternId,
+    spacing: bg.spacing,
+    theme: editor.theme,
+    math: { cfg: mc, objects: mathObjects(rt) },
+    pdf: pdfLayerFor(rt) || undefined,
+  }
+  currentBg = pg._wbBg
+
+  const cam = pg.cpage?.viewport
+  if (cam && Number.isFinite(cam.z) && cam.z > 0) {
+    editor.setCamera({ x: cam.x || 0, y: cam.y || 0, z: cam.z })
+  } else {
+    fitPage()
+  }
+  updatePageUI()
+  updateZoomLabel()
+}
+
+function fitPage() {
+  if (!editor || !pages[pageIdx]) return
+  const rt = pages[pageIdx].rt
+  const objs = mathObjects(rt)
+  const mc = mathConfig(rt)
+  const cam = editor.camera
+  const { w: vw, h: vh } = editor.viewSize()
+  const z = cam.z || 1
+  // oneindige math-types begrenzen op de actuele viewport (zelfde
+  // aanpak als de desktop content-fit in main.js)
+  const mView = mathViewportBounds(
+    -cam.x, -cam.y, vw / z - cam.x, vh / z - cam.y, mc)
+  const mathB = objs.length ? mathPageBounds(objs, mc, mView) : null
+  const b = contentBounds(editor.store, mathB)
+  // PDF-laag meetelt als rect [0,0,w,h]
+  const pdf = rt.extensions?.pdf
+  let x0 = b?.x, y0 = b?.y, x2 = b?.x2, y2 = b?.y2
+  if (pdf?.w > 0 && pdf?.h > 0) {
+    x0 = x0 == null ? 0 : Math.min(x0, 0)
+    y0 = y0 == null ? 0 : Math.min(y0, 0)
+    x2 = x2 == null ? pdf.w : Math.max(x2, pdf.w)
+    y2 = y2 == null ? pdf.h : Math.max(y2, pdf.h)
+  }
+  const region = (x0 != null)
+    ? { x: x0 - 24, y: y0 - 24, w: x2 - x0 + 48, h: y2 - y0 + 48 }
+    : { x: -200, y: -200, w: 400, h: 400 }
+  editor.setCamera(regionCamera(region, vw, vh), { animate: 160 })
+}
+
+function updatePageUI() {
+  const sel = $('vpage-sel')
+  sel.innerHTML = ''
+  pages.forEach((p, i) => {
+    const o = document.createElement('option')
+    o.value = String(i)
+    o.textContent = pages.length > 1
+      ? `${i + 1}. ${p.name || `Pagina ${i + 1}`}`
+      : (p.name || 'Les')
+    sel.appendChild(o)
+  })
+  sel.value = String(pageIdx)
+  $('vpages').hidden = pages.length <= 1
+  $('vprev').disabled = pageIdx <= 0
+  $('vnext').disabled = pageIdx >= pages.length - 1
+}
+
+function updateZoomLabel() {
+  if (editor) $('vzoom').textContent = Math.round(editor.camera.z * 100) + '%'
+}
+
+// ---------- camera-input (readonly: editor's eigen handlers staan uit) -------------
+
+function bindCameraInput() {
+  const pointers = new Map()
+  let pinchDist = 0
+
+  board.addEventListener('wheel', (e) => {
+    e.preventDefault()
+    const r = board.getBoundingClientRect()
+    const sx = e.clientX - r.left, sy = e.clientY - r.top
+    if (e.ctrlKey || e.metaKey) {
+      editor.zoomAt(sx, sy, Math.exp(-e.deltaY * 0.012))
+    } else {
+      editor.pan(-e.deltaX, -e.deltaY)
+    }
+    updateZoomLabel()
+  }, { passive: false })
+
+  board.addEventListener('pointerdown', (e) => {
+    board.setPointerCapture(e.pointerId)
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()]
+      pinchDist = Math.hypot(a.x - b.x, a.y - b.y)
+    }
+  })
+  board.addEventListener('pointermove', (e) => {
+    if (!pointers.has(e.pointerId)) return
+    const prev = pointers.get(e.pointerId)
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (pointers.size === 1) {
+      editor.pan(e.clientX - prev.x, e.clientY - prev.y)
+      updateZoomLabel()
+    } else if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()]
+      const d = Math.hypot(a.x - b.x, a.y - b.y)
+      if (pinchDist > 0 && d > 0) {
+        const r = board.getBoundingClientRect()
+        const mx = (a.x + b.x) / 2 - r.left
+        const my = (a.y + b.y) / 2 - r.top
+        editor.zoomAt(mx, my, d / pinchDist)
+        updateZoomLabel()
+      }
+      pinchDist = d
+    }
+  })
+  const up = (e) => { pointers.delete(e.pointerId); pinchDist = 0 }
+  board.addEventListener('pointerup', up)
+  board.addEventListener('pointercancel', up)
+}
+
+// ---------- toolbar -------------------------------------------------------------------
+
+function bindToolbar() {
+  $('vzoom-in').onclick = () => {
+    const { w, h } = editor.viewSize()
+    editor.zoomAt(w / 2, h / 2, 1.25); updateZoomLabel()
+  }
+  $('vzoom-out').onclick = () => {
+    const { w, h } = editor.viewSize()
+    editor.zoomAt(w / 2, h / 2, 0.8); updateZoomLabel()
+  }
+  $('vfit').onclick = fitPage
+  $('vfull').onclick = () => {
+    if (document.fullscreenElement) document.exitFullscreen()
+    else document.documentElement.requestFullscreen?.()
+  }
+  $('vprev').onclick = () => { if (pageIdx > 0) applyPage(pageIdx - 1) }
+  $('vnext').onclick = () => {
+    if (pageIdx < pages.length - 1) applyPage(pageIdx + 1)
+  }
+  $('vpage-sel').onchange = (e) => applyPage(Number(e.target.value))
+  document.addEventListener('keydown', (e) => {
+    const tag = document.activeElement?.tagName || ''
+    if (/input|textarea|select/i.test(tag)) return
+    if (e.key === 'ArrowLeft' && pageIdx > 0) applyPage(pageIdx - 1)
+    if (e.key === 'ArrowRight' && pageIdx < pages.length - 1) {
+      applyPage(pageIdx + 1)
+    }
+    if (e.key === '+' || e.key === '=') $('vzoom-in').click()
+    if (e.key === '-') $('vzoom-out').click()
+    if (e.key === '0') fitPage()
+    if (e.key === 'f') $('vfit').click()
+  })
+}
+
+// ---------- laden ----------------------------------------------------------------------
+
+// WP-SHARE-03: niet-ondersteunde objecten worden geteld (per kind) en
+// als zichtbare, sluitbare chip getoond — de canonieke data blijft
+// onaangeroerd; de chip bevat alleen tekst (nooit HTML uit het doc).
+let _unsupChip = null
+function unsupportedReport(canon) {
+  const kindCount = new Map()   // kind -> aantal
+  const badShapes = new Map()   // shape-type -> aantal
+  for (const p of canon.pages || []) {
+    for (const o of p.objects || []) {
+      if (!KNOWN_KINDS.has(o.kind)) {
+        kindCount.set(o.kind, (kindCount.get(o.kind) || 0) + 1)
+      }
+      if (o.kind === 'wb.shape' && o.record &&
+          !KNOWN_SHAPE_TYPES.has(o.record.type)) {
+        badShapes.set(o.record.type, (badShapes.get(o.record.type) || 0) + 1)
+      }
+    }
+  }
+  const total = [...kindCount.values()].reduce((a, b) => a + b, 0) +
+    [...badShapes.values()].reduce((a, b) => a + b, 0)
+  if (!total) { hideUnsupported(); return }
+
+  const names = [...kindCount.keys(), ...badShapes.keys()]
+    .map(String).slice(0, 4).join(', ')
+  const more = kindCount.size + badShapes.size > 4 ? '…' : ''
+  console.warn('[share-viewer] niet-ondersteunde objecten:',
+    total, 'stuks —', names + more)
+
+  if (!_unsupChip) {
+    _unsupChip = document.createElement('div')
+    _unsupChip.className = 'vunsupported'
+    _unsupChip.setAttribute('role', 'status')
+    const txt = document.createElement('span')
+    txt.className = 'vunsupported-text'
+    const x = document.createElement('button')
+    x.className = 'vunsupported-x'
+    x.type = 'button'
+    x.textContent = '✕'
+    x.title = 'Verberg melding'
+    x.addEventListener('click', hideUnsupported)
+    _unsupChip.append(txt, x)
+    document.getElementById('viewer').appendChild(_unsupChip)
+  }
+  _unsupChip.querySelector('.vunsupported-text').textContent =
+    `${total} object${total === 1 ? '' : 'en'} in deze les ` +
+    `${total === 1 ? 'wordt' : 'worden'} niet ondersteund ` +
+    `(${names}${more}). De rest van de les wordt normaal getoond.`
+  _unsupChip.hidden = false
+}
+function hideUnsupported() {
+  if (_unsupChip) _unsupChip.hidden = true
+}
+// Runtime-tekenfouten (onbekende types, kapotte records) augmenteren de chip.
+function noteDrawErrors() {
+  const n = editor?._drawErrors?.size || 0
+  if (!n || !_unsupChip || _unsupChip.hidden) return
+  const txt = _unsupChip.querySelector('.vunsupported-text')
+  if (txt && !txt.dataset.drawErrors) {
+    txt.dataset.drawErrors = '1'
+    txt.textContent += ` ${n} object${n === 1 ? '' : 'en'} kon` +
+      `${n === 1 ? '' : 'nen'} niet correct worden getekend.`
+  }
+}
+
+async function boot() {
+  hideError()
+  $('vpass').hidden = true
+  if (!TOKEN) { showError('Geen les-token in deze link.'); return }
+
+  let meta
+  try {
+    meta = await apiGet(`/public/share/${encodeURIComponent(TOKEN)}`)
+  } catch (e) {
+    if (e.needsPassword) { showPassword(); return }
+    if (e.wrongPassword) { showPassword(); $('vpass-err').hidden = false; return }
+    showError('De link is ongeldig of de publicatie is introkken.')
+    return
+  }
+  document.title = `${meta.title || 'Les'} — MarwanaOS`
+  $('vtitle').textContent = meta.title || 'Gedeelde les'
+
+  let content
+  try {
+    content = await apiGet(
+      `/public/share/${encodeURIComponent(TOKEN)}/content`)
+  } catch (e) {
+    if (e.needsPassword) { showPassword(); return }
+    showError('De les kon niet worden geladen.')
+    return
+  }
+
+  let canon
+  try {
+    canon = JSON.parse(b64ToText(content.content_base64))
+  } catch {
+    showError('Het document is niet leesbaar.')
+    return
+  }
+  if (!canon || canon.format !== 'MarwanaOS Whiteboard' ||
+      !Array.isArray(canon.pages)) {
+    showError('Dit documentformaat wordt niet ondersteund.')
+    return
+  }
+
+  unsupportedReport(canon)
+  await installImages(canon)
+
+  pages = canon.pages.map(runtimePage)
+  try { await prefetchPdfImages(pages.map((p) => p.rt)) } catch { /* negeer */ }
+
+  if (!editor) {
+    editor = new Editor({
+      container: board, theme: 'dark', grid: 'none', readonly: true,
+    })
+    installBackground(editor, () => currentBg)
+    editor.on('camera', updateZoomLabel)
+    bindCameraInput()
+    bindToolbar()
+  }
+  applyPage(0)
+  // draw-fouten surface na de eerste render-frames
+  setTimeout(noteDrawErrors, 600)
+  setTimeout(noteDrawErrors, 2000)
+  // debug/test-handle (read-only);
+  window.__shareViewer = { get editor() { return editor }, pages, get pageIdx() { return pageIdx } }
+}
+
+boot().catch((e) => {
+  console.error(e)
+  showError('Er ging iets mis bij het laden van de les.')
+})

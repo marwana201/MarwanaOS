@@ -58,4 +58,4 @@ def test_migration_current_reports_head(tmp_path):
     assert _alembic(db, "upgrade", "head").returncode == 0
     r = _alembic(db, "current")
     assert r.returncode == 0
-    assert "0009_collaboration" in r.stdout
+    assert "(head)" in r.stdout

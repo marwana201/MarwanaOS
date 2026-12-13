@@ -201,6 +201,77 @@ class ShareService:
         return self._call(
             lambda t: self._client.share_revoke_link(t, doc_id, link_id))
 
+    # ------------------------------------------- WP-SHARE-02 publicatieflow
+    def share_config(self) -> ShareResult:
+        """WP-SHARE-07: {public_base_url} voor de 'early link'."""
+        return self._call(self._client.share_config)
+
+    def publish_document(self, content_bytes: bytes,
+                         display_name: str | None,
+                         publish_mode: str,
+                         client_token: str | None = None,
+                         link_token: str | None = None) -> ShareResult:
+        """Maak een shared document + eerste link in één logische stap.
+
+        Retourneert data={document, link:{...}, url, token}. De token is
+        alleen bij aanmaak zichtbaar — de aanroeper moet hem direct
+        opslaan (de server kan hem later niet meer teruggeven).
+
+        WP-SHARE-07: ``client_token``/``link_token`` maken de aanroep
+        idempotent — retries na onzekere fouten (Render cold start)
+        leveren dezelfde publicatie op in plaats van duplicaten.
+        """
+        import base64
+        if publish_mode not in ("snapshot", "live"):
+            return ShareResult(False, "bad_mode",
+                               "Onbekende publicatiemodus.")
+        name = (display_name or "").strip() or "Gedeelde les"
+
+        def _go(token):
+            doc = self._client.share_document_create(
+                token, filename="les.mwb", content_bytes=content_bytes,
+                display_name=name, publish_mode=publish_mode,
+                client_token=client_token)
+            doc_id = doc.get("id")
+            if not doc_id:
+                raise ConnectedError("server", "document-id ontbreekt")
+            link = self._client.share_create_link(
+                token, doc_id, permission="viewer", token=link_token)
+            return {"document": doc, "link": link.get("link") or {},
+                    "url": link.get("url") or "",
+                    "token": link.get("token") or ""}
+
+        return self._call(_go)
+
+    def list_publications(self) -> ShareResult:
+        """Alle eigen whiteboard-documenten met hun links (publish-flow).
+
+        Retourneert data=[{document, links:[...]}] — alleen docs met een
+        publish_mode (snapshot/live); gewone share-docs blijven ongewijzigd
+        zichtbaar via documents().
+        """
+        def _go(token):
+            docs = self._client.share_documents(token)
+            out = []
+            for d in docs if isinstance(docs, list) else []:
+                if not isinstance(d, dict):
+                    continue
+                if d.get("doc_type") not in (None, "", "whiteboard"):
+                    continue
+                if d.get("publish_mode") not in ("snapshot", "live"):
+                    continue
+                if d.get("status") == "archived":
+                    continue
+                try:
+                    links = self._client.share_list_links(
+                        token, str(d.get("id")))
+                except ConnectedError:
+                    links = []
+                out.append({"document": d, "links": links or []})
+            return out
+
+        return self._call(_go)
+
 
 # Module-level singleton for app use.
 share_service = ShareService()

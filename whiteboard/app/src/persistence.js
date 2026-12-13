@@ -178,6 +178,7 @@ export class DocumentStore {
     this._timer = null
     this._listeners = new Set()
     this.suspended = false // lesmodus: geen autosave/flush tot resume()
+    this.saveListeners = new Set() // WP-SHARE-02: post-save hooks
   }
 
   // Lesmodus: blokkeert alle persistente writes. bewusste flush()
@@ -321,6 +322,11 @@ export class DocumentStore {
       this.lastSavedBytes = this.lastDocBytes
       this._reconcileIndex()
       this._setState('saved')
+      // WP-SHARE-02: listeners (bv. live-publicatie-sync) vuurt ná de
+      // geslaagde persistente write — nooit bij dirty/error.
+      for (const fn of this.saveListeners || []) {
+        try { fn(this.doc) } catch (e) { console.error('save-listener:', e) }
+      }
       return true
     } catch (e) {
       this.lastError = e

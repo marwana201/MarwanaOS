@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<title>WP-SHARE-02A: canonieke conversie</title>
+<link rel="stylesheet" href="../../quickdraw/packages/core/src/quickdraw.css" />
+<style>
+  #results { position: fixed; left: 8px; top: 8px; z-index: 99999; background: rgba(10,12,16,.92); padding: 8px 10px; border-radius: 8px; max-width: 70ch; max-height: 80vh; overflow: auto; font: 12px/1.5 system-ui, sans-serif; color: #dde; }
+  #results div { padding: 1px 4px; }
+  .pass { color: #8fe6a8; }
+  .fail { color: #ff9d9d; }
+  #summary { font-weight: bold; margin-top: 6px; }
+</style>
+</head>
+<body>
+<div id="results"></div>
+<div id="summary"></div>
+<script type="module" src="./share-canonical-test.js"></script>
+</body>
+</html>
