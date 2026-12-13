@@ -67,9 +67,9 @@ class MarwanaOS(ctk.CTk):
 
         self.desktop_started = False
         self.registry = AppRegistry(self)
-        # Whiteboard host is spawned lazily on first open (open_whiteboard
-        # -> _ensure_host) instead of a hidden pywebview+WebView2 process
-        # living for the whole session — see PERFORMANCE_AUDIT_PHASE_0 B1.
+        # Whiteboard host: warmed ~20s after boot (see _run_startup_checks)
+        # so first open is instant; still lazy-spawned on demand if the
+        # warmup hasn't landed yet. Job Objects prevent orphans (B1).
         self.palette = None
         self.animation = AnimationEngine(self, lambda: load_config().get("motion", {}))
         self.desktop = None
@@ -85,38 +85,6 @@ class MarwanaOS(ctk.CTk):
             self,
             self.toggle_marwanaos
         )
-
-        # Diagnostics: catch EVERY root hide/show — <Unmap>/<Map> fire on
-        # withdraw() and iconify() regardless of which code path caused
-        # it, so the log reveals whether the Alt-a hotkey or something
-        # else is making the shell vanish.
-        self.bind("<Unmap>", lambda _e: _log.info(
-            "Root unmapped — state=%s", self.state()))
-        self.bind("<Map>", lambda _e: _log.info(
-            "Root mapped — state=%s", self.state()))
-        # <Visibility> fires on iconic/visible transitions where <Unmap>
-        # does not — the missing signal for Windows-side minimizes.
-        self.bind("<Visibility>", lambda e: _log.info(
-            "Root visibility=%s state=%s",
-            e.widget.winfo_viewable(), self.state()))
-
-        # Wrap withdraw/iconify so ANY Python-initiated hide logs the
-        # full call stack — identifies the culprit in one reproduction.
-        import traceback as _tb
-        for _name in ("withdraw", "iconify"):
-            _orig = getattr(self, _name)
-            def _make_logged(fn, label):
-                def _logged(*a, **k):
-                    _log.warning(
-                        "root.%s() called — stack:\n%s",
-                        label, "".join(_tb.format_stack()[:-1]))
-                    return fn(*a, **k)
-                return _logged
-            try:
-                setattr(self, _name, _make_logged(_orig, _name))
-            except Exception:
-                pass
-
 
         # ====================================================
         # BOOT SCREEN
@@ -187,13 +155,28 @@ class MarwanaOS(ctk.CTk):
                     try:
                         if not twin.winfo_exists():
                             pass
-                        elif not twin.winfo_ismapped():
+                        elif not self.desktop.taskbar_win_visible():
                             abnormal = abnormal or "taskbar-unmapped"
                             _log.warning(
                                 "Acrylic taskbar hidden while shell "
                                 "visible — deiconify + raise")
                             twin.deiconify()
                             self.desktop.raise_taskbar()
+                    except Exception:
+                        pass
+            # DWM can silently drop the acrylic accent policy while the
+            # twin stays Win32-visible — the capsule then renders as an
+            # invisible rectangle (buttons float, no backdrop). raise_
+            # taskbar() re-applies the policy, so run it on a slow cadence
+            # (~10s) as a heal for any drop that no event path caught.
+            if (self.desktop_started
+                    and state not in ("withdrawn", "iconic")
+                    and self.desktop is not None):
+                self._acrylic_tick = getattr(self, "_acrylic_tick", 0) + 1
+                if self._acrylic_tick >= 20:
+                    self._acrylic_tick = 0
+                    try:
+                        self.desktop.raise_taskbar()
                     except Exception:
                         pass
             snapshot = (state, mapped, geom)
@@ -343,6 +326,14 @@ class MarwanaOS(ctk.CTk):
 
             if self.desktop is not None:
                 self.desktop.raise_taskbar()
+                # Windows can re-hide the OWNED acrylic twin a beat
+                # AFTER the owner's deiconify — re-assert once the
+                # event queue settles, and once more for slow machines.
+                for _ms in (250, 800):
+                    try:
+                        self.after(_ms, self._reassert_taskbar)
+                    except Exception:
+                        pass
 
             self.focus_force()
 
@@ -350,7 +341,25 @@ class MarwanaOS(ctk.CTk):
 
             _log.info("Alt-a hotkey: hiding shell (withdraw)")
             self.withdraw()
+            # De acrylic taskbar is een owned window en verdwijnt met de
+            # owner — expliciet SW_HIDE als garantie zodat de capsule
+            # nooit op het kale Windows-bureaublad blijft staan.
+            try:
+                if self.desktop is not None:
+                    self.desktop.hide_taskbar()
+            except Exception:
+                pass
 
+
+    def _reassert_taskbar(self):
+        """Delayed taskbar re-raise after an Alt+A restore — cheap
+        no-op when the twin is already visible."""
+        try:
+            d = getattr(self, "desktop", None)
+            if d is not None and self.state() not in ("withdrawn",):
+                d.raise_taskbar()
+        except Exception:
+            pass
 
     # ========================================================
     # START DESKTOP
@@ -392,6 +401,25 @@ class MarwanaOS(ctk.CTk):
         # Background update check & broadcast poll at startup (non-blocking)
         self.after(3000, self._run_startup_checks)
 
+        # Pre-build the start menu hidden shortly after the desktop
+        # appears — the first open() then hits the keep-alive warm path
+        # and is instant instead of building ~500 widgets on demand.
+        self.after(3500, self._warm_start_menu)
+
+        # Test/automation hook: MARWANAOS_AUTOOPEN="App A,App B" launches the
+        # named registry apps shortly after startup, staggered so each window
+        # can finish building. Inert unless the env var is set — no effect on
+        # normal users or the update channel.
+        try:
+            import os as _os
+            _auto = _os.environ.get("MARWANAOS_AUTOOPEN", "")
+            _names = [n.strip() for n in _auto.split(",") if n.strip()]
+            for _i, _name in enumerate(_names):
+                self.after(6000 + _i * 9000,
+                           lambda n=_name: self._launch_app_for_tutorial(n))
+        except Exception:
+            pass
+
         # Tell the updater (if this launch follows an update) that the new
         # build reached a working desktop — written on the first <Map> event
         # so it proves the event loop is running and the window is actually
@@ -405,6 +433,16 @@ class MarwanaOS(ctk.CTk):
         # A short delayed call is the reliable proof that the event loop is
         # live and the desktop is mapped; the one-shot flag keeps it single.
         self.after(1200, self._write_boot_marker_once)
+
+    def _warm_start_menu(self):
+        """Hidden pre-build of the start menu (see StartMenu.warmup)."""
+        try:
+            desk = getattr(self, "desktop", None)
+            menu = getattr(desk, "start_menu_controller", None)
+            if menu is not None:
+                menu.warmup()
+        except Exception:
+            pass
 
     def rebind_palette_hotkey(self):
         """Apply a changed palette_hotkey from settings without restart."""
@@ -455,6 +493,24 @@ class MarwanaOS(ctk.CTk):
         if app_def:
             self.registry.launch(app_def)
 
+    def _launch_app_for_tutorial(self, app_id: str) -> bool:
+        """Open the app an app-bound tutorial guides through.
+
+        Injected into the tutorial engine via ``set_app_launcher`` —
+        called only when the tutorial has targeted steps and none of
+        its targets are live (i.e. the window is not open).  Returns
+        False when the app cannot be launched; the engine then lets
+        steps block honestly instead of failing."""
+        try:
+            definition = self.registry.by_name(app_id,
+                                               include_hidden=True)
+            if definition is None or getattr(definition, "hidden", False):
+                return False
+            self.registry.launch(definition)
+            return True
+        except Exception:
+            return False
+
     def _run_startup_checks(self):
         """Asynchronously check for official updates and incoming broadcasts without stalling desktop."""
         try:
@@ -469,6 +525,17 @@ class MarwanaOS(ctk.CTk):
         # Immediate remote pull + recurring poll every ~60s (network off-thread)
         try:
             self._broadcast_sync_tick()
+        except Exception:
+            pass
+        # Whiteboard warmup (opzettelijk vertraagd): de pywebview+
+        # WebView2-host doet er seconden over om te spawnen — therefore
+        # the first open felt like a full load. Warming ~20s after boot
+        # keeps startup snappy AND makes the first open instant.
+        # Orphan-risk uit PERFORMANCE_AUDIT B1 is opgelost: de host zit
+        # in een kill-on-close Job Object.
+        try:
+            self.after(20000, lambda: __import__(
+                "apps.whiteboard", fromlist=["warmup"]).warmup())
         except Exception:
             pass
 
@@ -733,6 +800,11 @@ class MarwanaOS(ctk.CTk):
         except Exception:
             pass
         try:
+            from apps.geogebra_studio import shutdown_geogebra_studio
+            shutdown_geogebra_studio()
+        except Exception:
+            pass
+        try:
             from core.connected.backend_host import shutdown_backend
             shutdown_backend()
         except Exception:
@@ -786,7 +858,6 @@ def main():
         from apps.marwanacraft.game import run
         run()
         return
-
     _INSTANCE_MUTEX = _acquire_single_instance()
     if _INSTANCE_MUTEX is None:
         import tkinter as tk

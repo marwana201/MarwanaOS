@@ -293,6 +293,7 @@ class Desktop:
         except Exception as error:
             print(f"[MarwanaOS] Focus Pane unavailable: {error}")
 
+
     # ========================================================
     # WALLPAPER
     # ========================================================
@@ -569,6 +570,10 @@ class Desktop:
         # disabled by config or when the Win32 call is rejected.
         self._taskbar_win = None
         self._taskbar_acrylic = False
+        # Set while a FOREIGN fullscreen window owns the screen (whiteboard
+        # F11, browser fullscreen, …) — the acrylic twin is Win32-hidden
+        # and raise_taskbar() must not remap it until focus leaves.
+        self._taskbar_suppressed = False
         taskbar_parent = self.frame
         try:
             if _tb_acrylic_glass():
@@ -868,6 +873,7 @@ class Desktop:
             _lbl.bind("<Button-1>", lambda _e: self.toggle_clock_panel())
         self._clock_win = None
         self._tick_clock()
+        self._fs_tb_job = self.master.after(800, self._poll_fullscreen_taskbar)
         self._render_taskbar_pins()
         # Buttons whose height follows the taskbar density preset.
         self._style_buttons = [
@@ -876,6 +882,7 @@ class Desktop:
             self.power_button,
         ]
         self._apply_tray_visibility()
+
 
         # Update notification badge on events — must run on the GUI thread:
         # notification_service publishes from worker threads, and calling
@@ -1158,6 +1165,12 @@ class Desktop:
         if not hasattr(self, "notif_button") or not self.notif_button.winfo_exists():
             return
         unread = notification_service.get_unread_count()
+        # Subtle bell pulse when the unread count grows — quiet visual
+        # cue on the taskbar itself (no toast, so classroom_quiet is
+        # unaffected: it only gates notification delivery, not the badge).
+        prev = getattr(self, "_notif_badge_last", None)
+        self._notif_badge_last = unread
+        grew = prev is not None and unread > prev
         if unread > 0:
             self.notif_button.configure(
                 text=f"🔔 {unread}",
@@ -1170,6 +1183,22 @@ class Desktop:
                 width=46,
                 text_color=MUTED,
             )
+        if grew:
+            self._pulse_notif_button()
+
+    def _pulse_notif_button(self, steps: int = 3) -> None:
+        """Three soft border-color pulses on the bell — non-blocking."""
+        btn = getattr(self, "notif_button", None)
+        if btn is None or not btn.winfo_exists() or steps <= 0:
+            return
+        try:
+            btn.configure(border_color=ACCENT if steps % 2 else BORDER)
+        except Exception:
+            return
+        try:
+            self.master.after(220, lambda: self._pulse_notif_button(steps - 1))
+        except Exception:
+            pass
 
     # ---------------------------------------------------- lesson assistant
 
@@ -1261,7 +1290,10 @@ class Desktop:
             self.frame, level="elevated", width=340, radius=16,
             highlight=False)
         self._clock_win = win
-        panel.bind("<Escape>", lambda _e: self.toggle_clock_panel())
+        # Bind on the toplevel, not the glass panel frame: CTkFrame.bind
+        # proxies to a focusless canvas, so panel-level key bindings never
+        # fire. Toplevel bindings sit in every descendant's bindtags.
+        win.bind("<Escape>", lambda _e: self.toggle_clock_panel())
 
         header = ctk.CTkFrame(panel, fg_color="transparent")
         header.pack(fill="x", padx=16, pady=(14, 8))
@@ -1318,6 +1350,7 @@ class Desktop:
                 row.pack(fill="x", padx=4, pady=2)
                 ctk.CTkLabel(row, text="▦", font=font("small"),
                              text_color=ACCENT).pack(side="left", padx=(8, 6), pady=6)
+
                 ctk.CTkLabel(row, text=str(ev.get("title", "Afspraak")),
                              font=font("small"), text_color=TEXT,
                              anchor="w").pack(side="left", fill="x", expand=True, padx=2, pady=6)
@@ -1692,6 +1725,17 @@ class Desktop:
                               menu=effect_menu)
         menu.add_cascade(label=_tr("taskbar.transparency"),
                          menu=tint_menu)
+        # Taskbar density — same presets as QS/Instellingen, applied live.
+        from core.taskbar_style import DENSITY as _DENS, density as _dens
+        density_menu = Menu(menu, tearoff=False)
+        _cur_dens = _dens()
+        for _dkey in ("compact", "balanced", "spacious"):
+            _mark = "✓ " if _dkey == _cur_dens else "   "
+            density_menu.add_command(
+                label=_mark + _dkey.capitalize(),
+                command=lambda k=_dkey: self.set_taskbar_option(
+                    "density", k))
+        menu.add_cascade(label="Taakbalk-dichtheid", menu=density_menu)
         menu.add_separator()
         menu.add_command(label="MarwanaOS herstarten",
                          command=self._restart_os)
@@ -1722,12 +1766,31 @@ class Desktop:
         """
         win = getattr(self, "_taskbar_win", None)
         if win is not None:
+            # Owner hidden (Alt+A withdraw / Win+D iconic): deiconify +
+            # SWP_SHOWWINDOW hieronder zou de capsule op het kale Windows-
+            # bureaublad laten herleven — owned windows horen met de
+            # owner verborgen te blijven. De 800 ms-poll en elke raise()
+            # na herstel dekt het weer correct.
+            try:
+                if self.master.state() in ("withdrawn", "iconic"):
+                    return
+            except Exception:
+                pass
+            if getattr(self, "_taskbar_suppressed", False):
+                # A foreign fullscreen window owns the screen — do NOT
+                # deiconify/SetWindowPos-remap the capsule; it would
+                # punch through the fullscreen surface.
+                return
+            was_hidden = not self.taskbar_win_visible()
             try:
                 # The acrylic twin is an OWNED window of the desktop
                 # root, so Windows hides it together with the owner on
                 # withdraw()/iconify (Alt+A hide). lift()/SetWindowPos
                 # cannot remap a hidden window — deiconify() first.
-                if win.state() == "iconic" or not win.winfo_ismapped():
+                # Tk's winfo_ismapped can still report mapped while
+                # Win32 has the owned window hidden — trust
+                # IsWindowVisible instead.
+                if was_hidden:
                     win.deiconify()
             except Exception:
                 pass
@@ -1744,10 +1807,138 @@ class Desktop:
                 # but still below normal app windows. The previous literal
                 # 1 sent the capsule to the BOTTOM of the z-order — every
                 # raise_taskbar() call buried it behind other apps.
+                # SWP_SHOWWINDOW (0x40): Tk's deiconify() is a no-op when
+                # Tk already believes the window is "normal" — this forces
+                # the Win32 remap after owner withdraw cycles.
                 user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0,
-                                    0x0001 | 0x0002 | 0x0010)
+                                    0x0001 | 0x0002 | 0x0010 | 0x0040)
             except Exception:
                 pass
+            # DWM can drop the accent policy during owner withdraw cycles
+            # even when the twin never reports Win32-hidden — the
+            # -transparentcolor surface then renders as a fully invisible
+            # rectangle (buttons visible, acrylic backdrop gone). Re-apply
+            # on every raise; SetWindowCompositionAttribute is cheap.
+            try:
+                glass.apply_acrylic(
+                    win, glass.acrylic_tint(),
+                    accent_state=_tb_effect_state())
+            except Exception:
+                pass
+
+    def _foreign_fullscreen_active(self) -> bool:
+        """True when the FOREGROUND window belongs to another process and
+        covers (essentially) the whole primary screen — i.e. a real
+        fullscreen surface like the whiteboard's F11 mode, a browser in
+        fullscreen or a game. Own-process windows (the fullscreen
+        desktop root, MarwanaOS app windows) never qualify, so the
+        taskbar stays put for everything we draw ourselves."""
+        try:
+            import ctypes
+            import ctypes.wintypes
+            u32 = ctypes.windll.user32
+            hwnd = u32.GetForegroundWindow()
+            if not hwnd or u32.IsIconic(hwnd) or not u32.IsWindowVisible(hwnd):
+                return False
+            pid = ctypes.c_ulong(0)
+            u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value == __import__("os").getpid():
+                return False
+            rect = ctypes.wintypes.RECT()
+            if not u32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                return False
+            sw = u32.GetSystemMetrics(0)
+            sh = u32.GetSystemMetrics(1)
+            return (rect.left <= 2 and rect.top <= 2
+                    and rect.right >= sw - 2 and rect.bottom >= sh - 2)
+        except Exception:
+            return False
+
+    def _poll_fullscreen_taskbar(self) -> None:
+        """Every ~800 ms: hide the acrylic taskbar while a foreign
+        fullscreen window owns the screen, restore it when focus moves
+        back to a normal window. Real-OS behavior — the whiteboard's
+        F11/⛶ fullscreen then truly covers everything, taskbar included."""
+        try:
+            # Shell hidden (Alt+A / Win+D): raak de twin helemaal niet
+            # aan — raise_taskbar() in de unsuppress-tak zou 'm anders
+            # op het Windows-bureaublad terugpompen.
+            if self.master.state() in ("withdrawn", "iconic"):
+                self._fs_tb_job = self.master.after(
+                    800, self._poll_fullscreen_taskbar)
+                return
+        except Exception:
+            pass
+        try:
+            win = getattr(self, "_taskbar_win", None)
+            suppressed = (win is not None
+                          and self._foreign_fullscreen_active())
+            if suppressed != getattr(self, "_taskbar_suppressed", False):
+                self._taskbar_suppressed = suppressed
+                if suppressed:
+                    try:
+                        import ctypes
+                        u32 = ctypes.windll.user32
+                        hwnd = u32.GetAncestor(int(win.winfo_id()), 2) \
+                            or int(win.winfo_id())
+                        u32.ShowWindow(hwnd, 0)  # SW_HIDE
+                    except Exception:
+                        pass
+                else:
+                    # raise_taskbar() re-maps via deiconify +
+                    # SWP_SHOWWINDOW — the same path owner-withdraw
+                    # cycles already use.
+                    self.raise_taskbar()
+        except Exception:
+            pass
+        try:
+            self._fs_tb_job = self.master.after(
+                800, self._poll_fullscreen_taskbar)
+        except Exception:
+            pass
+
+    def hide_taskbar(self) -> None:
+        """Explicit SW_HIDE van de acrylic twin (Alt+A shell-hide).
+
+        De twin is een OWNED window van de desktop root en zou met de
+        owner moeten meeverdwijne — deze expliciete hide is de garantie
+        voor het geval Windows dat op een withdrawal-cyclus niet doet.
+        """
+        win = getattr(self, "_taskbar_win", None)
+        if win is None:
+            return
+        try:
+            import ctypes
+            u32 = ctypes.windll.user32
+            hwnd = u32.GetAncestor(int(win.winfo_id()), 2) \
+                or int(win.winfo_id())
+            u32.ShowWindow(hwnd, 0)  # SW_HIDE
+        except Exception:
+            pass
+
+    def taskbar_win_visible(self) -> bool:
+        """Ground-truth visibility of the acrylic twin via Win32.
+
+        ``winfo_ismapped``/``state()`` can report a normal mapped window
+        while Windows has the OWNED window hidden after an owner
+        withdraw/deiconify cycle — IsWindowVisible is the truth.
+        """
+        win = getattr(self, "_taskbar_win", None)
+        if win is None:
+            return False
+        try:
+            import ctypes
+            u32 = ctypes.windll.user32
+            hwnd = u32.GetAncestor(int(win.winfo_id()), 2) \
+                or int(win.winfo_id())
+            return bool(u32.IsWindowVisible(hwnd)) \
+                and not u32.IsIconic(hwnd)
+        except Exception:
+            try:
+                return bool(win.winfo_ismapped()) \
+                    and win.state() != "iconic"
+            except Exception:
+                return False
 
     def taskbar_phys_rect(self):
         """Physical-pixel rect ``(x, y, w, h)`` of the taskbar surface.
@@ -1971,7 +2162,14 @@ class Desktop:
             self.taskbar.place(relx=0, rely=1, anchor="sw", relwidth=1)
 
     def _show_desktop(self) -> None:
-        """Minimize every open window — the taskbar's show-desktop corner."""
+        """Hide the whole shell — the same withdraw path as Alt+A."""
+        try:
+            toggle = getattr(self.master, "toggle_marwanaos", None)
+            if callable(toggle):
+                toggle()
+                return
+        except Exception:
+            pass
         try:
             go_home()
         except Exception:
@@ -2151,7 +2349,6 @@ class Desktop:
         if opening:
             self._close_sibling_panels("overview")
         wo.toggle()
-
 
     # ========================================================
     # START MENU
