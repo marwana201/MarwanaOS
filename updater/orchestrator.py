@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import random
 import shutil
 import subprocess
 import sys
@@ -41,6 +43,19 @@ class EngineResult:
     success: bool
     message: str
     version: str | None = None
+
+
+@dataclass
+class _CraftSession:
+    """Een lopende MarwanaCraft-game plus de update-specifieke state.
+
+    ``extra_seconds`` is de extra wachttijd (10–20s) die bij het starten
+    van Update Game Mode is bepaald; die geldt alleen als de game op het
+    moment van 'klaar voor installatie' daadwerkelijk nog draait.
+    """
+    process: object
+    flag_path: Path
+    extra_seconds: float
 
 
 def _default_download(url: str, destination: Path) -> Path:
@@ -243,6 +258,12 @@ class UpdateEngine:
         download_fn=None,
         launch_fn=None,
         sleep_fn=time.sleep,
+        craft_mode: bool = False,
+        craft_launch_fn=None,
+        craft_close_timeout: float = 20.0,
+        craft_extra_min: float = 10.0,
+        craft_extra_max: float = 20.0,
+        craft_rng=None,
     ):
         self.install_dir = Path(install_dir)
         self.app_exe = self.install_dir / app_exe_name
@@ -260,6 +281,14 @@ class UpdateEngine:
         self._download = download_fn or _default_download
         self._launch = launch_fn or _launch_app
         self._sleep = sleep_fn
+        # Update Game Mode (WP-MARWANACRAFT-UPDATE-MODE-01): optioneel een
+        # MarwanaCraft-proces mee laten lopen tijdens download+verificatie.
+        self.craft_mode = craft_mode
+        self._craft_launch = craft_launch_fn or self._default_craft_launch
+        self.craft_close_timeout = craft_close_timeout
+        self.craft_extra_min = craft_extra_min
+        self.craft_extra_max = craft_extra_max
+        self._craft_rng = craft_rng or random.Random()
 
     # ------------------------------------------------------------------
     # Public entry point used by updater_app.py
@@ -283,8 +312,15 @@ class UpdateEngine:
         previous_dir: Path | None = None
         parent_waited = False
         launched_process = None
+        craft: _CraftSession | None = None
 
         try:
+            # Update Game Mode: MarwanaCraft start zodra de update
+            # geverifieerd is — de speler gebruikt de download+verificatie
+            # als speeltijd. Faalt de launch stilletjes, dan gaat de
+            # update gewoon regulier door.
+            craft = self._start_craft(stamp)
+
             # 1. Download (HTTPS enforced inside DownloadManager).
             self._download(asset_url, package)
 
@@ -301,6 +337,13 @@ class UpdateEngine:
                     f"Package version mismatch: manifest {manifest.version}, archive {staged_version}."
                 )
 
+            # Update Game Mode: de update is klaar voor installatie. De
+            # game krijgt hier zijn extra 10–20s respijt en wordt daarna
+            # netjes afgesloten — alles nog vóórdat er ook maar één
+            # install-bestand wordt aangeraakt.
+            self._finish_craft(craft)
+            craft = None
+
             # 4. Wait for the main application to exit before touching files.
             if self.parent_pid:
                 if not _wait_for_pid_exit(self.parent_pid):
@@ -311,16 +354,20 @@ class UpdateEngine:
             #    is never included).
             backup = create_backup(self.install_dir, self.backup_root)
 
-            # 6. Directory swap on the same volume.
+            # 6. Directory swap on the same volume.  The rename gets the
+            #    same transient-lock retry as the rollback paths: a just-
+            #    terminated app/craft process or an AV scan can briefly
+            #    pin files inside the install dir (observed live as
+            #    WinError 5/32 on the immediate post-kill rename).
             previous_dir = self.install_dir.with_name(self.install_dir.name + f".old-{stamp}")
             if previous_dir.exists():
                 shutil.rmtree(previous_dir)
-            self.install_dir.rename(previous_dir)
+            _retry_fs(lambda: self.install_dir.rename(previous_dir))
             try:
-                shutil.move(str(staged), str(self.install_dir))
+                _retry_fs(lambda: shutil.move(str(staged), str(self.install_dir)))
             except Exception:
                 # Roll the directory back immediately.
-                previous_dir.rename(self.install_dir)
+                _retry_fs(lambda: previous_dir.rename(self.install_dir))
                 raise
 
             # 7. Post-install verification.
@@ -366,6 +413,10 @@ class UpdateEngine:
             )
 
         except Exception as error:
+            # Update afgebroken: een eventuele game wordt netjes
+            # afgesloten (save + grace), maar blokkeert de foutafhandeling
+            # nooit — hooguit een korte best-effort-wait.
+            self._abort_craft(craft)
             # A still-running child holds file locks that would break the
             # rollback's rmtree/rename (observed live: WinError 32).  Only
             # ever terminate the process object THIS engine launched.
@@ -444,6 +495,136 @@ class UpdateEngine:
             except Exception:
                 continue
         return None
+
+    # ------------------------------------------------------------------
+    # Update Game Mode (WP-MARWANACRAFT-UPDATE-MODE-01)
+    # ------------------------------------------------------------------
+    # MarwanaCraft draait als AFZONDERLIJK proces. Communicatie loopt via
+    # een flag-file in work_root: de updater schrijft "close" en de game
+    # slaat zijn wereld op en sluit netjes af (poll in de game-loop).
+    # Zo blijft de game onafhankelijk van de bestanden die de updater
+    # later vervangt — hij is hoe dan ook weg vóór de swap.
+
+    def _craft_flag_path(self, stamp: str) -> Path:
+        return self.work_root / f"craft-close-{stamp}.flag"
+
+    def _default_craft_launch(self, flag_path: Path):
+        """Start MarwanaCraft als apart proces; None bij onmogelijkheid.
+
+        Frozen: hetzelfde app-exe met --marwanacraft (de game-entry in
+        main() omzeilt de single-instance mutex). Source/dev: python
+        main.py --marwanacraft. De game schrijft zijn world.json onder
+        APP_DATA_DIR — buiten de installatiemap, dus onaangeroerd door
+        de swap.
+        """
+        env = dict(os.environ)
+        env["MARWANACRAFT_UPDATE_MODE"] = "1"
+        env["MARWANACRAFT_CLOSE_FLAG"] = str(flag_path)
+        try:
+            if getattr(sys, "frozen", False):
+                cmd = [str(self.app_exe), "--marwanacraft"]
+                cwd = str(self.app_exe.parent)
+            else:
+                import importlib.util
+
+                if importlib.util.find_spec("pygame") is None:
+                    return None
+                root = Path(__file__).resolve().parent.parent
+                cmd = [sys.executable, str(root / "main.py"), "--marwanacraft"]
+                cwd = str(root)
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            return subprocess.Popen(cmd, cwd=cwd, env=env,
+                                    creationflags=flags)
+        except (OSError, subprocess.SubprocessError):
+            return None
+
+    def _start_craft(self, stamp: str) -> _CraftSession | None:
+        """Lanceer de game + bepaal de extra speeltijd (10–20s).
+
+        De extra tijd wordt nu al rolled, maar geldt pas als de game
+        daadwerkelijk startte én bij 'klaar voor installatie' nog draait.
+        """
+        if not self.craft_mode:
+            return None
+        try:
+            self.work_root.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+        flag_path = self._craft_flag_path(stamp)
+        try:
+            flag_path.unlink(missing_ok=True)  # stale flag niet hergebruiken
+        except OSError:
+            pass
+        try:
+            process = self._craft_launch(flag_path)
+        except Exception:
+            process = None
+        if process is None:
+            return None
+        extra = self._craft_rng.uniform(self.craft_extra_min, self.craft_extra_max)
+        return _CraftSession(process=process, flag_path=flag_path,
+                             extra_seconds=extra)
+
+    @staticmethod
+    def _craft_alive(session: _CraftSession | None) -> bool:
+        proc = getattr(session, "process", None) if session else None
+        if proc is None:
+            return False
+        try:
+            return proc.poll() is None
+        except Exception:
+            return False  # status onduidelijk -> niet als 'speelt' tellen
+
+    def _request_craft_close(self, session: _CraftSession) -> None:
+        try:
+            session.flag_path.write_text("close", encoding="utf-8")
+        except OSError:
+            pass
+
+    def _wait_craft_exit(self, session: _CraftSession,
+                         timeout: float, poll: float = 0.25) -> bool:
+        deadline = time.monotonic() + max(0.0, timeout)
+        while self._craft_alive(session) and time.monotonic() < deadline:
+            self._sleep(poll)
+        return not self._craft_alive(session)
+
+    def _finish_craft(self, session: _CraftSession | None) -> None:
+        """'Klaar voor installatie': extra speeltijd + nette game-afsluiting.
+
+        Alle verificatie is dan al achter de rug; de enige resterende
+        stap is wachten (parent + game) en pas daarna de swap. De extra
+        10–20s wordt dus uitsluitend toegevoegd in een fase waarin de
+        updater aantoonbaar kan wachten — nooit ná of tijdens checks.
+        """
+        if session is None or not self._craft_alive(session):
+            return
+        # FASE 4: extra speeltijd — alleen omdat de game echt draait.
+        # De gebruiker die zelf sluit hoeft de respijtperiode niet uit
+        # te zitten: de alive-check erna dekt dat af.
+        if session.extra_seconds > 0:
+            self._sleep(session.extra_seconds)
+        if not self._craft_alive(session):
+            return
+        self._request_craft_close(session)
+        if self._wait_craft_exit(session, self.craft_close_timeout):
+            return
+        # Game reageerde niet op de sluitvlag → hard kill. Lukt dat
+        # niet, dan zou de swap op een gelockt exe vastlopen: breek nu
+        # af, vóórdat er ook maar één install-bestand is aangeraakt.
+        if not _terminate_process(session.process, grace=5.0):
+            raise UpdateEngineError(
+                "MarwanaCraft kon niet worden afgesloten; update "
+                "geannuleerd vóór er-bestanden te wijzigen."
+            )
+
+    def _abort_craft(self, session: _CraftSession | None) -> None:
+        """Update mislukt: game best-effort laten stoppen, nooit blokkerend."""
+        if session is None or not self._craft_alive(session):
+            return
+        self._request_craft_close(session)
+        if self._wait_craft_exit(session, 3.0, poll=0.2):
+            return
+        _terminate_process(session.process, grace=2.0)
 
     def _rollback(
         self,

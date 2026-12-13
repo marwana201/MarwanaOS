@@ -90,6 +90,11 @@ def main(argv: list[str] | None = None) -> int:
                         help="Deprecated alias for --startup-timeout.")
     parser.add_argument("--backup-root", default=None)
     parser.add_argument("--work-root", default=None)
+    parser.add_argument("--marwanacraft", dest="marwanacraft", action="store_true",
+                        default=True,
+                        help="Update Game Mode: MarwanaCraft spelen tijdens de update (default).")
+    parser.add_argument("--no-marwanacraft", dest="marwanacraft", action="store_false",
+                        help="Update Game Mode uitschakelen voor deze run.")
     args = parser.parse_args(argv)
 
     # --startup-timeout wins when both are given; default 120s.
@@ -129,6 +134,7 @@ def main(argv: list[str] | None = None) -> int:
         startup_timeout=startup_timeout,
         backup_root=Path(args.backup_root) if args.backup_root else None,
         work_root=Path(args.work_root) if args.work_root else None,
+        craft_mode=args.marwanacraft,
     )
 
     if args.package:

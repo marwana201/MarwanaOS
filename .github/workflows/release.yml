@@ -57,6 +57,15 @@ jobs:
         # hanging test fails fast instead of consuming the job timeout.
         run: python tools/run_tests.py
 
+      - name: Whiteboard x64 runtime smoke (release gate)
+        # Fase 4C.1: de échte whiteboard-host moet op native x64 starten
+        # en HTTP/IPC + graceful shutdown doen — imports alleen zijn
+        # geen substitute. Faalt deze stap, wordt er geen installer
+        # gebouwd.
+        run: |
+          pip install "pythonnet==3.2.1" "clr_loader==0.3.1"
+          python tools/wb_host_smoke.py --expect-arch x64 --wbport-timeout 90 --shutdown-timeout 45
+
       - name: Build MarwanaOS.exe
         run: python -m PyInstaller --noconfirm --clean MarwanaOS.spec
 

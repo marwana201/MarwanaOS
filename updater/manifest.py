@@ -19,6 +19,21 @@ class ReleaseAsset:
 
 
 @dataclass(frozen=True)
+class InstallerAsset:
+    """Optional downloadable setup installer (R5 schema extension).
+
+    NEVER an updater-installable package — kept strictly separate from
+    ``assets`` so update selection logic cannot pick it up.
+    """
+    filename: str
+    url: str
+    sha256: str
+    size_bytes: int = 0
+    architecture: str | None = None
+    version: str | None = None
+
+
+@dataclass(frozen=True)
 class ReleaseManifest:
     version: str
     channel: str
@@ -26,6 +41,7 @@ class ReleaseManifest:
     release_notes: str = ""
     minimum_version: str | None = None
     signature: str | None = None
+    installer_assets: tuple[InstallerAsset, ...] = ()
 
     @classmethod
     def from_dict(
@@ -68,6 +84,13 @@ class ReleaseManifest:
         if not isinstance(notes, str):
             raise ManifestError("release_notes must be a string.")
 
+        # R5 optional extension: installer_assets — downloadable setup
+        # installers, strictly separate from updater packages. Old
+        # manifests simply lack the field; malformed entries are rejected.
+        installer_assets = tuple(
+            cls._installer_asset(item)
+            for item in (data.get("installer_assets") or []))
+
         return cls(
             version=version.strip(),
             channel=channel,
@@ -75,6 +98,7 @@ class ReleaseManifest:
             release_notes=notes,
             minimum_version=minimum,
             signature=signature,
+            installer_assets=installer_assets,
         )
 
     @staticmethod
@@ -92,6 +116,29 @@ class ReleaseManifest:
         if not isinstance(filename, str) or not filename or "/" in filename or "\\" in filename:
             raise ManifestError("Asset filename is unsafe.")
         return ReleaseAsset(architecture, url, digest.lower(), filename)
+
+    @staticmethod
+    def _installer_asset(item: Any) -> InstallerAsset:
+        if not isinstance(item, dict):
+            raise ManifestError("Installer asset must be an object.")
+        url, digest, filename = item.get("url"), item.get("sha256"), item.get("filename")
+        if not isinstance(url, str) or not url.startswith("https://"):
+            raise ManifestError("Installer asset URL must use HTTPS.")
+        if not isinstance(digest, str) or len(digest) != 64 or any(
+                char not in "0123456789abcdefABCDEF" for char in digest):
+            raise ManifestError("Installer asset SHA-256 is invalid.")
+        if not isinstance(filename, str) or not filename or "/" in filename or "\\" in filename:
+            raise ManifestError("Installer asset filename is unsafe.")
+        arch = item.get("architecture")
+        if arch is not None and arch not in {"x64", "arm64"}:
+            raise ManifestError("Unsupported installer architecture.")
+        size = item.get("size_bytes", 0)
+        if not isinstance(size, int) or size < 0:
+            raise ManifestError("Installer asset size_bytes must be a non-negative int.")
+        ver = item.get("version")
+        if ver is not None and not isinstance(ver, str):
+            raise ManifestError("Installer asset version must be a string.")
+        return InstallerAsset(filename, url, digest.lower(), size, arch, ver)
 
     def asset_for(self, architecture: str) -> ReleaseAsset | None:
         return next((asset for asset in self.assets if asset.architecture == architecture), None)

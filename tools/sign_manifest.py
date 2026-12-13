@@ -7,37 +7,35 @@ Usage (run OFFLINE on the signing machine — NEVER in the repository):
 This tool:
   1. Reads the private Ed25519 key from a PEM file.
   2. Loads the unsigned manifest JSON.
-  3. Computes a canonical JSON payload (sorted keys, no existing signature).
-  4. Signs the payload with Ed25519.
+  3. Computes the canonical JSON payload via updater.integrity
+     (sorted keys, no existing signature) — the same canonicalization the
+     client verifier uses.
+  4. Signs the payload with Ed25519 and self-verifies before writing.
   5. Writes the signed manifest with an 'ed25519_signature' field.
 
 The private key MUST NEVER be committed to the repository, included in a
 release archive, or stored on a network-accessible machine.
 
-To generate a keypair for the first time:
-
-    python -c "
-    from cryptography.hazmat.primitives.asymmetric import ed25519
-    from cryptography.hazmat.primitives import serialization
-    priv = ed25519.Ed25519PrivateKey.generate()
-    pub = priv.public_key()
-    with open('marwanaos_release.key', 'wb') as f:
-        f.write(priv.private_bytes(
-            serialization.Encoding.PEM,
-            serialization.PrivateFormat.PKCS8,
-            serialization.NoEncryption()))
-    print('Public key (hex):', pub.public_bytes(
-        serialization.Encoding.Raw,
-        serialization.PublicFormat.Raw).hex())
-    print('Update OFFICIAL_RELEASE_PUBLIC_KEY in updater/integrity.py with the hex above.')
-    print('Store marwanaos_release.key SECURELY OFFLINE. Never commit it.')
-    "
+Implementation lives in core/release_manifesting.py so the Release Manager
+can reuse it as a library. Signing logic is unchanged: identical canonical
+payload, identical signature field.
 """
 
 import argparse
-import json
 import sys
 from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from core.release_manifesting import (
+    ManifestPipelineError,
+    deserialize_manifest,
+    load_signing_key,
+    public_key_hex,
+    sign_manifest_dict,
+)
 
 
 def main() -> None:
@@ -47,56 +45,27 @@ def main() -> None:
     parser.add_argument("--output", default=None, help="Output path (default: overwrite input).")
     args = parser.parse_args()
 
-    try:
-        from cryptography.hazmat.primitives.asymmetric import ed25519
-        from cryptography.hazmat.primitives import serialization
-    except ImportError:
-        print("ERROR: 'cryptography' package is required. Install with: pip install cryptography", file=sys.stderr)
-        sys.exit(1)
-
-    key_path = Path(args.key)
-    if not key_path.is_file():
-        print(f"ERROR: Private key not found: {key_path}", file=sys.stderr)
-        sys.exit(1)
-
     manifest_path = Path(args.manifest)
     if not manifest_path.is_file():
         print(f"ERROR: Manifest not found: {manifest_path}", file=sys.stderr)
         sys.exit(1)
 
-    # Load private key
-    private_key = serialization.load_pem_private_key(key_path.read_bytes(), password=None)
-    if not isinstance(private_key, ed25519.Ed25519PrivateKey):
-        print("ERROR: Key is not an Ed25519 private key.", file=sys.stderr)
+    try:
+        manifest = deserialize_manifest(manifest_path.read_text(encoding="utf-8"))
+        key = load_signing_key(args.key)
+        signed = sign_manifest_dict(manifest, key)
+    except ManifestPipelineError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
         sys.exit(1)
 
-    # Load manifest
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-
-    # Remove any existing signature
-    manifest.pop("ed25519_signature", None)
-    manifest.pop("signature", None)
-
-    # Canonical payload
-    payload = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
-
-    # Sign
-    signature = private_key.sign(payload)
-    manifest["ed25519_signature"] = signature.hex()
-
-    # Verify before writing
-    public_key = private_key.public_key()
-    public_key.verify(signature, payload)
-
-    # Write
     output_path = Path(args.output) if args.output else manifest_path
-    output_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    import json
+    output_path.write_text(json.dumps(signed, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
-    pub_hex = public_key.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw).hex()
     print(f"Manifest signed successfully: {output_path}")
-    print(f"Signature: {manifest['ed25519_signature']}")
-    print(f"Public key: {pub_hex}")
-    print(f"Verify this matches OFFICIAL_RELEASE_PUBLIC_KEY in updater/integrity.py")
+    print(f"Signature: {signed['ed25519_signature']}")
+    print(f"Public key: {public_key_hex(key)}")
+    print("Verify this matches OFFICIAL_RELEASE_PUBLIC_KEY in updater/integrity.py")
 
 
 if __name__ == "__main__":
