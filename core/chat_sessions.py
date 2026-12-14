@@ -1,4 +1,4 @@
-"""Local, versioned conversation storage shared by MARWANA CHAT and AI Lab."""
+"""Local, versioned conversation storage shared by MarwanAI and AI Lab."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -268,7 +268,7 @@ def session_preview(session: dict) -> dict:
 
 
 def export_session(session, target, markdown=False):
-    lines = [f"# {session.get('title', 'MARWANA CHAT')}" if markdown else session.get("title", "MARWANA CHAT"), ""]
+    lines = [f"# {session.get('title', 'MarwanAI')}" if markdown else session.get("title", "MarwanAI"), ""]
     for message in session.get("messages", []):
         role = "Jij" if message.get("role") == "user" else "MarwanAI"
         stamp = message.get("at", "")[:19].replace("T", " ")
@@ -288,7 +288,7 @@ def _escape_html(value: str) -> str:
 def export_session_advanced(session: dict, target: str | Path, format_type: str = "markdown") -> Path:
     path = Path(target)
     fmt = format_type.lower()
-    title = session.get("title", "MARWANA CHAT")
+    title = session.get("title", "MarwanAI")
     messages = session.get("messages", [])
 
     if fmt == "json":
@@ -297,7 +297,7 @@ def export_session_advanced(session: dict, target: str | Path, format_type: str 
             "created_at": session.get("created_at"),
             "updated_at": session.get("updated_at"),
             "messages": messages,
-            "exporter": "MarwanaOS MARWANA CHAT",
+            "exporter": "MarwanaOS MarwanAI",
         }
         path.write_text(json.dumps(export_data, ensure_ascii=False, indent=2), encoding="utf-8")
         return path
@@ -318,7 +318,7 @@ def export_session_advanced(session: dict, target: str | Path, format_type: str 
 <html lang="nl">
 <head>
 <meta charset="utf-8">
-<title>{_escape_html(title)} — MARWANA CHAT</title>
+<title>{_escape_html(title)} — MarwanAI</title>
 <style>
   body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background: #070E17; color: #E8ECEF; max-width: 860px; margin: 40px auto; padding: 0 20px; line-height: 1.6; }}
   h1 {{ color: #58D6E8; border-bottom: 1px solid #1E2D3D; padding-bottom: 12px; font-size: 24px; }}
@@ -335,7 +335,7 @@ def export_session_advanced(session: dict, target: str | Path, format_type: str 
 <body>
 <h1>{_escape_html(title)}</h1>
 {"".join(rows)}
-<footer>Geëxporteerd uit MarwanaOS MARWANA CHAT</footer>
+<footer>Geëxporteerd uit MarwanaOS MarwanAI</footer>
 </body>
 </html>"""
         path.write_text(html, encoding="utf-8")

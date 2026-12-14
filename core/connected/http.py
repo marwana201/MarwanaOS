@@ -8,6 +8,7 @@ urllib/JSON exceptions to UI code.
 from __future__ import annotations
 
 import json
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -17,6 +18,16 @@ from core.connected.config import ConnectedConfig
 from core.connected.errors import (
     AuthError, ConnectedError, OfflineError, RateLimitedError,
 )
+
+# Only transient transport/server failures are retried. Auth, rate-limit,
+# validation and permanent TLS/cert errors are never retried.
+_RETRYABLE_OFFLINE_CODES = frozenset({
+    "timeout", "offline", "dns_failure", "connection_refused",
+    "connection_reset", "backend_error",
+})
+# Only safe-to-repeat methods may retry — writes (POST/PUT/PATCH/DELETE)
+# get exactly one attempt so recovery can never duplicate writes.
+_IDEMPOTENT_METHODS = frozenset({"GET", "HEAD"})
 
 
 class HttpClient:
@@ -31,6 +42,38 @@ class HttpClient:
         token: str | None = None,
         timeout: float | None = None,
         params: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | list[Any]:
+        method = method.upper()
+        budget = (self.config.retry_budget_seconds
+                  if method in _IDEMPOTENT_METHODS else 0.0)
+        if budget <= 0:
+            return self._once(method, path, body, token, timeout, params)
+        start = time.monotonic()
+        delay = self.config.retry_initial_delay
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                return self._once(method, path, body, token,
+                                  timeout, params)
+            except OfflineError as err:
+                elapsed = time.monotonic() - start
+                if (err.code not in _RETRYABLE_OFFLINE_CODES
+                        or attempt >= self.config.retry_max_attempts
+                        or elapsed + delay > budget):
+                    raise
+                time.sleep(delay)
+                delay = min(delay * 2.0,
+                            self.config.retry_max_delay)
+
+    def _once(
+        self,
+        method: str,
+        path: str,
+        body: dict[str, Any] | None,
+        token: str | None,
+        timeout: float | None,
+        params: dict[str, Any] | None,
     ) -> dict[str, Any] | list[Any]:
         url = self.config.endpoint(path)
         if params:

@@ -97,6 +97,41 @@ def _meets_min_priority(config: dict, priority: str) -> bool:
     return order.get(str(priority).lower(), 1) >= floor
 
 
+def _lesson_floor(config: dict) -> str:
+    """Minimum toast priority while a lesson context applies.
+
+    Classroom-aware floor (Increment 3.6) — read-only consumption of
+    the public ``core.lesson_context`` facade; never imports private
+    LessonController internals and never duplicates lesson state.
+
+    Mapping (deterministic, safe-fallback):
+      active    → "high"    ordinary low/normal toasts suppressed,
+                            high+critical preserved
+      preparing → "normal"  only low-priority toasts suppressed
+      paused    → "low"     lesson paused → existing preferences rule
+      ending    → "low"     lesson wrapping up → normal behavior
+      idle / unknown / unavailable → "low"  (never assume a lesson)
+
+    Disabled entirely when ``notifications.classroom_quiet`` is False
+    (default True). Any failure reading context → "low".
+    """
+    if not config.get("classroom_quiet", True):
+        return "low"
+    try:
+        from core import lesson_context as lc
+        snap = lc.snapshot()
+    except Exception:
+        return "low"
+    if snap is None:
+        return "low"
+    mode = getattr(snap, "mode", "") or ""
+    if mode == "active":
+        return "high"
+    if mode == "preparing":
+        return "normal"
+    return "low"
+
+
 @dataclass
 class Notification:
     id: str
@@ -263,8 +298,21 @@ class NotificationService:
             listener = self._toast_listener
 
         # Trigger toast UI callback if registered (quiet hours mute low/normal toasts)
+        # Increment 3.6: les-context verhoogt de toast-floor —
+        # toasts onder de floor worden onderdrukt (history + events
+        # blijven; niets wordt verwijderd of voorkeuren aangeraakt).
+        _prio_order = {"low": 0, "normal": 1, "high": 2, "critical": 3}
+        effective_floor = _lesson_floor(config)
+        _floor_ok = (_prio_order.get(p_val, 1)
+                     >= _prio_order.get(effective_floor, 0))
+        # app_filters (settings UI): a disabled app suppresses the
+        # toast only — history/events still record, same contract
+        # as floors and quiet hours (suppression != deletion).
+        _app_ok = app_filters.get(source_app, True) is not False
         if (listener is not None and config.get("enabled", True)
                 and _meets_min_priority(config, p_val)
+                and _floor_ok
+                and _app_ok
                 and not _quiet_hours_active(config, p_val)):
             try:
                 listener(notif)
