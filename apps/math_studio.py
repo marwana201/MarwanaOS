@@ -8,6 +8,7 @@ from __future__ import annotations
 from core.i18n import tr
 
 import json
+import threading
 import webbrowser
 from tkinter import Menu, filedialog, messagebox
 from uuid import uuid4
@@ -54,8 +55,7 @@ from ui.design import (ACCENT,
     style_scroll)
 
 
-TOPICS = ("Breuken", "Procenten", "Verhoudingen", "Negatieve getallen", "Machten en wortels",
-          "Lineaire verbanden", "Vergelijkingen", "Meetkunde", "Oppervlakte en inhoud", "Statistiek")
+TOPICS = tuple(tr(f"math_studio.topic.{k}") for k in ("fractions","percents","ratios","negative_numbers","powers_roots","linear","equations","geometry","area_volume","statistics"))
 LEVELS = ("Basis", "Standaard", "Uitdaging")
 ROLES = ("exercise", "instruction", "example", "challenge", "solution")
 ROLE_LABELS = {"exercise": "Oefening", "instruction": "Instructie",
@@ -66,27 +66,27 @@ BLOCK_LABELS = {"text": "TEKST", "question": "VRAAG", "graph": "GRAFIEK",
                 "animation": tr("math_studio.block_animation").upper(),
                 "steps": "UITWERKING", "hint": "HINT"}
 EXAM_TYPES = ("question", "graph", "geometry")
-DOC_ACTIONS = ("PDF werkblad", "PDF antwoordmodel",
-               "PDF werkblad (formules)", "PDF antwoorden (formules)",
-               "Naar Whiteboard", "Nakijken", "Toetsweergave", "Opslaan")
-INSERT_ACTIONS = ("Tekstblok", "Vraag", "Grafiek", "Figuur",
-                  tr("math_studio.insert_animation"),
-                  "Sjabloon", "Opgavengenerator", "Vragenbank")
+DOC_ACTIONS = (tr("math_studio.doc_pdf_worksheet"), tr("math_studio.doc_pdf_answers"),
+               tr("math_studio.doc_pdf_worksheet_formulas"), tr("math_studio.doc_pdf_answers_formulas"),
+               tr("math_studio.doc_to_whiteboard"), tr("math_studio.doc_grade"), tr("math_studio.doc_exam"), tr("math_studio.doc_save"))
+INSERT_ACTIONS = (tr("math_studio.block_text"), tr("math_studio.block_question"), tr("math_studio.block_graph"), tr("math_studio.block_figure"),
+                  tr("math_studio.block_visualization"), tr("math_studio.insert_animation"), tr("math_studio.block_template"), tr("math_studio.block_generator"),
+                  "Vragenbank")
 UNDO_LIMIT = 50
 AUTOSAVE_MS = 1500
 
-_SAVE_LABELS = {"saved": ("Opgeslagen", "success"),
-                "dirty": ("Niet-opgeslagen", "warning"),
-                "saving": ("Opslaan…", "neutral"),
-                "failed": ("Opslaan mislukt", "danger"),
+_SAVE_LABELS = {"saved": (tr("math_studio.saved"), "success"),
+                "dirty": (tr("math_studio.unsaved"), "warning"),
+                "saving": (tr("math_studio.saving"), "neutral"),
+                "failed": (tr("math_studio.save_failed"), "danger"),
                 "empty": ("Klaar", "neutral")}
 
 
 class MathStudio:
-    def __init__(self, app, document_id=None):
+    def __init__(self, app, document_id=None, document=None):
         self.app = app
         self.window = ctk.CTkToplevel(app)
-        self.window.title("MarwanaOS // MATH STUDIO")
+        self.window.title("MarwanaOS // " + tr("math_studio.title"))
         self.window.geometry("1360x840")
         self.window.minsize(1000, 620)
         self.window.configure(fg_color=BG)
@@ -106,6 +106,13 @@ class MathStudio:
         self._formula_req = None      # actief formuleverzoek
         self._formula_poll_job = None
         self._formula_gen = 0         # ongeldigmaking van oude requests
+        # B6-MS9: incrementele renderer — blok-id → card-widget
+        self._cards = {}
+        self._card_fp = {}
+        self._card_editors = {}    # blok-id → editor-widgetreferenties
+        self._empty_w = None
+        self._exam_nums = None
+        self._props_sig = None       # B6-MS9: sla props-rebuild over
         self._build()
         self._render_document_list()
         self._render_bank()
@@ -114,9 +121,18 @@ class MathStudio:
         self._set_save_state("empty")
         if document_id:
             target = next((doc for doc in self.documents
-                           if doc.get("id") == document_id), None)
+                           if isinstance(doc, dict)
+                           and doc.get("id") == document_id), None)
             if target:
                 self.open_document(target)
+        elif isinstance(document, dict):
+            # B6-MS5: extern aangeleverd document (bv. MARWANA AI
+            # worksheet). Openen ≠ opslaan — het document staat pas in
+            # de bibliotheek na een echte save via de editor.
+            try:
+                self.open_document(document)
+            except Exception:
+                pass
 
     # ------------------------------------------------------------------
     # Layout
@@ -142,9 +158,9 @@ class MathStudio:
                      corner_radius=0).pack(fill="x", side="bottom")
         ctk.CTkLabel(top, text="∫", font=font("heading", "bold"),
                      text_color=ACCENT).pack(side="left", padx=(16, 6), pady=12)
-        ctk.CTkLabel(top, text="Math Studio", font=font("title", "bold"),
+        ctk.CTkLabel(top, text=tr("math_studio.title"), font=font("title", "bold"),
                      text_color=TEXT).pack(side="left")
-        self.title_entry = ctk.CTkEntry(top, placeholder_text="Naamloos werkblad",
+        self.title_entry = ctk.CTkEntry(top, placeholder_text=tr("math_studio.untitled_worksheet"),
                                         height=34, width=320)
         style_entry(self.title_entry, font=font("small", "bold"))
         self.title_entry.pack(side="left", padx=(18, 8), pady=10)
@@ -156,7 +172,7 @@ class MathStudio:
         self.save_badge = status_badge(top, "Klaar", kind="neutral")
         self.save_badge.pack(side="right", padx=(0, 10), pady=17)
         self.answers_var = ctk.BooleanVar(value=False)
-        ctk.CTkCheckBox(top, text="Antw.", variable=self.answers_var,
+        ctk.CTkCheckBox(top, text=tr("math_studio.answers_short"), variable=self.answers_var,
                         font=font("small"), text_color=MUTED,
                         fg_color=PANEL_ACTIVE, hover_color=PANEL_HOVER,
                         checkmark_color=ACCENT,
@@ -166,15 +182,15 @@ class MathStudio:
             top, values=list(DOC_ACTIONS), width=118, height=32,
             fg_color=PANEL, button_color=PANEL_HOVER, text_color=TEXT,
             font=font("small"), command=self._doc_action)
-        self.doc_menu.set("Document")
+        self.doc_menu.set(tr("math_studio.doc_menu"))
         self.doc_menu.pack(side="right", padx=4, pady=11)
         self.insert_menu = ctk.CTkOptionMenu(
             top, values=list(INSERT_ACTIONS), width=104, height=32,
             fg_color=PANEL, button_color=PANEL_HOVER, text_color=TEXT,
             font=font("small"), command=self._insert_action)
-        self.insert_menu.set("Invoegen")
+        self.insert_menu.set(tr("math_studio.insert_menu"))
         self.insert_menu.pack(side="right", padx=4, pady=11)
-        primary(top, "Opslaan", self.save_now, width=86,
+        primary(top, tr("math_studio.doc_save"), self.save_now, width=86,
                 height=32).pack(side="right", padx=(4, 10), pady=11)
 
     def _rail_button(self, rail, glyph, label, command):
@@ -187,7 +203,7 @@ class MathStudio:
         return btn
 
     def _build_rail(self, body):
-        rail = ctk.CTkFrame(body, width=62, fg_color=BG_ALT, corner_radius=0)
+        rail = ctk.CTkFrame(body, width=80, fg_color=BG_ALT, corner_radius=0)
         rail.pack(side="left", fill="y")
         rail.pack_propagate(False)
         ctk.CTkFrame(rail, height=1, fg_color=BORDER,
@@ -203,7 +219,7 @@ class MathStudio:
             rail, "⇥", "Whiteboard", self.send_to_whiteboard)
         ctk.CTkFrame(rail, fg_color="transparent", height=8).pack(fill="x")
         self._rail_buttons["insert"] = self._rail_button(
-            rail, "+", "Invoegen", self._open_insert_menu)
+            rail, "+", tr("math_studio.insert_menu"), self._open_insert_menu)
 
     def _build_editor_view(self):
         view = ctk.CTkFrame(self.content, fg_color="transparent")
@@ -213,7 +229,7 @@ class MathStudio:
         head = ctk.CTkFrame(wrap, fg_color="transparent")
         head.pack(fill="x", padx=6, pady=(4, 6))
         self.subtitle_entry = ctk.CTkEntry(head,
-            placeholder_text="Ondertitel of instructie", height=32)
+            placeholder_text=tr("math_studio.subtitle_placeholder"), height=32)
         style_entry(self.subtitle_entry, font=font("small"))
         self.subtitle_entry.pack(fill="x")
         from core import text_limits
@@ -227,7 +243,12 @@ class MathStudio:
         self.props = ctk.CTkFrame(mid, width=252, fg_color=PANEL,
                                   corner_radius=14, border_width=1,
                                   border_color=BORDER)
-        # packed only when a block is selected (before= canvas_area)
+        # B6-MS9: vaste breedte — zonder propagate(False) requester de
+        # breedste child (OptionMenu e.d.) de frame en krimpt de
+        # canvas mee, waardoor élke kaartwidget hertekent wordt.
+        self.props.pack_propagate(False)
+        # packed bij de eerste _sync_properties (before= canvas_area);
+        # blijft daarna altijd gepackt zodat de canvasbreedte constant is
         self.canvas_area = ctk.CTkFrame(mid, fg_color="transparent")
         self.canvas_area.pack(side="left", fill="both", expand=True)
         self.canvas = ctk.CTkScrollableFrame(self.canvas_area,
@@ -243,12 +264,12 @@ class MathStudio:
         self.library_view = view
         head = ctk.CTkFrame(view, fg_color="transparent")
         head.pack(fill="x", padx=6, pady=(8, 6))
-        ctk.CTkLabel(head, text="Documenten", font=font("title", "bold"),
+        ctk.CTkLabel(head, text=tr("math_studio.documents"), font=font("title", "bold"),
                      text_color=TEXT).pack(side="left")
         self.library_count = ctk.CTkLabel(head, text="", font=font("small"),
                                           text_color=MUTED)
         self.library_count.pack(side="left", padx=12)
-        primary(head, "+  Nieuw werkblad", self.new_document,
+        primary(head, tr("math_studio.new_worksheet"), self.new_document,
                 kind="accent", height=32).pack(side="right")
         self.library_list = ctk.CTkScrollableFrame(view, fg_color=BG_DEEPEST,
                                                    corner_radius=14,
@@ -262,12 +283,12 @@ class MathStudio:
         self.bank_view = view
         head = ctk.CTkFrame(view, fg_color="transparent")
         head.pack(fill="x", padx=6, pady=(8, 6))
-        ctk.CTkLabel(head, text="Vragenbank", font=font("title", "bold"),
+        ctk.CTkLabel(head, text=tr("math_studio.question_bank"), font=font("title", "bold"),
                      text_color=TEXT).pack(side="left")
         self.bank_count = ctk.CTkLabel(head, text="", font=font("small"),
                                        text_color=MUTED)
         self.bank_count.pack(side="left", padx=12)
-        self.bank_search = ctk.CTkEntry(head, placeholder_text="Zoeken…",
+        self.bank_search = ctk.CTkEntry(head, placeholder_text=tr("math_studio.search_placeholder"),
                                         width=240, height=32)
         style_entry(self.bank_search, font=font("small"))
         self.bank_search.pack(side="right")
@@ -285,10 +306,10 @@ class MathStudio:
         bar.pack(fill="x", side="bottom")
         ctk.CTkFrame(bar, height=1, fg_color=BORDER,
                      corner_radius=0).pack(fill="x", side="top")
-        self.status = ctk.CTkLabel(bar, text="Gereed", font=font("small"),
+        self.status = ctk.CTkLabel(bar, text=tr("math_studio.ready"), font=font("small"),
                                    text_color=MUTED, anchor="w")
         self.status.pack(side="left", padx=14)
-        ctk.CTkLabel(bar, text="Ctrl+Z ongedaan maken · Ctrl+Y opnieuw",
+        ctk.CTkLabel(bar, text=tr("math_studio.undo_redo_hint"),
                      font=font("micro"), text_color=MUTED).pack(side="right",
                                                                  padx=14)
         self.window.bind("<Control-z>", self._on_undo_key)
@@ -315,7 +336,7 @@ class MathStudio:
         elif mode == "bank":
             self._render_bank()
         else:
-            self._render_blocks()
+            self._refresh_blocks()
         self._sync_rail()
 
     def _sync_rail(self):
@@ -404,14 +425,14 @@ class MathStudio:
             self._dirty = True
             self._set_save_state("failed")
             self.status.configure(
-                text=f"Opslaan mislukt: {error}", text_color=DANGER)
+                text=f"{tr('math_studio.save_failed')}: {error}", text_color=DANGER)
             # één terechte retry; bij aanhoudende fout blijft dirty
             if self._retry_job is None:
                 self._retry_job = self.window.after(10000, self._retry_save)
             return False
         self._dirty = False
         self._set_save_state("saved")
-        self.status.configure(text="Werkblad opgeslagen.", text_color=CYAN)
+        self.status.configure(text=tr("math_studio.worksheet_saved"), text_color=CYAN)
         self._render_document_list()
         return True
 
@@ -435,13 +456,24 @@ class MathStudio:
                 pass
         self._commit_edit()
         self._commit_title()
-        if self._dirty:
-            if not self._save_now():
-                messagebox.showwarning(
-                    "Math Studio",
-                    "Het document kon niet worden opgeslagen.\n"
-                    "Je invoer is wel vastgelegd in deze sessie.",
-                    parent=self.window)
+        while self._dirty:
+            if self._save_now():
+                break
+            # Opslaan mislukt: de gebruiker kiest expliciet —
+            # opnieuw proberen, bewust zonder opslaan sluiten of
+            # het sluiten annuleren (dan blijft alles bewaard).
+            choice = messagebox.askyesnocancel(
+                "Math Studio",
+                tr("math_studio.save_failed_prompt"),
+                parent=self.window, default="cancel")
+            if choice is None:
+                # Annuleren: venster blijft open; autosave hervatten
+                # zodat latere pogingen de dirty-state retry'en.
+                self._schedule_save()
+                return
+            if not choice:
+                break  # bewust zonder opslaan sluiten
+            # Ja → opnieuw proberen (loop)
         client = getattr(self, "_animation_preview_client", None)
         if client is not None:
             client.dispose()
@@ -472,7 +504,8 @@ class MathStudio:
         self.document = stack.pop()
         # vervang het document in de registry (zelfde id)
         for i, doc in enumerate(self.documents):
-            if doc.get("id") == self.document.get("id"):
+            if isinstance(doc, dict) and \
+                    doc.get("id") == self.document.get("id"):
                 self.documents[i] = self.document
                 break
         else:
@@ -482,8 +515,7 @@ class MathStudio:
         self._editors = None
         self._invalidate_formula()
         self._load_document_into_editor()
-        self._render_blocks()
-        self._sync_properties()
+        self._refresh_blocks()
         self._dirty = True
         self._set_save_state("dirty")
         self._schedule_save()
@@ -491,16 +523,16 @@ class MathStudio:
 
     def undo(self):
         if self._restore_history(self._undo, self._redo):
-            self.status.configure(text="Ongedaan gemaakt.", text_color=MUTED)
+            self.status.configure(text=tr("math_studio.undone"), text_color=MUTED)
         else:
-            self.status.configure(text="Niets om ongedaan te maken.",
+            self.status.configure(text=tr("math_studio.nothing_to_undo"),
                                   text_color=MUTED)
 
     def redo(self):
         if self._restore_history(self._redo, self._undo):
-            self.status.configure(text="Opnieuw uitgevoerd.", text_color=MUTED)
+            self.status.configure(text=tr("math_studio.redone"), text_color=MUTED)
         else:
-            self.status.configure(text="Niets om opnieuw uit te voeren.",
+            self.status.configure(text=tr("math_studio.nothing_to_redo"),
                                   text_color=MUTED)
 
     def _on_undo_key(self, event=None):
@@ -605,6 +637,31 @@ class MathStudio:
         update_block_segment_fields(block, changed)
         self._mark_dirty("Wijziging verwerkt.")
 
+    def _ensure_editor_session(self):
+        """Herstel ``_editors`` vanuit de card-registry (B6-MS9).
+
+        ``_commit_edit`` sluit de sessie na elk commit; de widgets
+        zelf blijven bestaan zolang de card behouden blijft. Deze
+        lazy re-arm (gebonden aan <KeyPress>) voorkomt dat typen na
+        een autosave of FocusOut buiten het document om-edit."""
+        if self._editors is not None:
+            return
+        bid = self.selected
+        refs = self._card_editors.get(bid) if bid else None
+        blk = next((b for b in self.document.get("blocks", [])
+                    if b.get("id") == bid), None)
+        if refs is None or blk is None:
+            return
+        try:
+            if all(self._widget_alive(w)
+                   for w in refs["widgets"].values()):
+                self._editors = {
+                    "block": blk,
+                    "widgets": refs["widgets"],
+                    "baseline": refs["baseline"]}
+        except Exception:
+            pass
+
     def _commit_edit_silent(self):
         """Commit zonder dirty-markering (gebruikt bij undo/redo)."""
         ed = self._editors
@@ -655,7 +712,7 @@ class MathStudio:
         self._commit_edit()
         block = self._selected_block()
         if block is None:
-            self.status.configure(text="Selecteer eerst een blok.",
+            self.status.configure(text=tr("math_studio.select_block_first"),
                                   text_color=DANGER)
             return
         target = None
@@ -664,13 +721,13 @@ class MathStudio:
             if not (isinstance(seg_index, int)
                     and 0 <= seg_index < len(segs)):
                 self.status.configure(
-                    text="Formulesegment niet meer aanwezig.",
+                    text=tr("math_studio.formula_segment_missing"),
                     text_color=DANGER)
                 return
             seg = segs[seg_index]
             if seg.get("t") != "latex":
                 self.status.configure(
-                    text="Alleen latex-segmenten zijn hier bewerkbaar.",
+                    text=tr("math_studio.only_latex_editable"),
                     text_color=DANGER)
                 return
             latex = str(seg.get("v") or "")
@@ -687,14 +744,12 @@ class MathStudio:
             got = formula_editor_url(rid, latex or "", extra=extra)
         except Exception as error:
             self.status.configure(
-                text=f"Formule-editor niet beschikbaar: {error}",
+                text=f"{tr('math_studio.formula_editor_unavailable')}: {error}",
                 text_color=DANGER)
             return
         if not got:
             self.status.configure(
-                text="Formule-editor niet beschikbaar: whiteboard-host "
-                     "kon niet starten. LaTeX kan handmatig worden "
-                     "ingetypt.", text_color=DANGER)
+                text=tr("math_studio.formula_host_unavailable"), text_color=DANGER)
             return
         url, port = got
         # Vorig verzoek wordt ongeldig — een oud resultaat mag nooit
@@ -710,12 +765,11 @@ class MathStudio:
         except Exception as error:
             self._formula_req = None
             self.status.configure(
-                text=f"Kon formule-editor niet openen: {error}",
+                text=tr("math_studio.formula_open_failed", error=error),
                 text_color=DANGER)
             return
         self.status.configure(
-            text="Formule-editor geopend — bevestig of annuleer "
-                 "in het browservenster.", text_color=CYAN)
+            text=tr("math_studio.formula_opened_browser"), text_color=CYAN)
         self._schedule_formula_poll()
 
     @staticmethod
@@ -746,8 +800,7 @@ class MathStudio:
             if self._now() - req["started"] > self.FORMULA_TIMEOUT_S:
                 self._formula_req = None
                 self.status.configure(
-                    text="Formule-editor timeout — er is niets "
-                         "gewijzigd.", text_color=DANGER)
+                    text=tr("math_studio.formula_timeout"), text_color=DANGER)
                 return
             self._schedule_formula_poll()
             return
@@ -766,22 +819,20 @@ class MathStudio:
                 or res.get("block_id") != req["block_id"]
                 or res.get("field") != req["field"]):
             self.status.configure(
-                text="Formule niet toegepast: de context is "
-                     "veranderd.", text_color=DANGER)
+                text=tr("math_studio.formula_context_changed"), text_color=DANGER)
             return
         if not res.get("ok"):
             if res.get("cancelled"):
-                self.status.configure(text="Formule geannuleerd.",
+                self.status.configure(text=tr("math_studio.formula_cancelled"),
                                       text_color=MUTED)
             else:
                 self.status.configure(
-                    text="Formule-editor fout: "
-                         f"{res.get('error') or 'onbekend'}",
+                    text=tr("math_studio.formula_error", error=res.get("error") or "unknown"),
                     text_color=DANGER)
             return
         latex = str(res.get("latex") or "").strip()
         if not latex:
-            self.status.configure(text="Lege formule genegeerd.",
+            self.status.configure(text=tr("math_studio.empty_formula_ignored"),
                                   text_color=MUTED)
             return
         mj = res.get("mathjson")
@@ -791,8 +842,7 @@ class MathStudio:
                       and b.get("id") == req["block_id"]), None)
         if block is None:
             self.status.configure(
-                text="Formule niet toegepast: het blok bestaat "
-                     "niet meer.", text_color=DANGER)
+                text=tr("math_studio.formula_block_missing"), text_color=DANGER)
             return
         self._commit_edit()
         self._push_undo()
@@ -807,8 +857,7 @@ class MathStudio:
                       and str(segs[i].get("v")) == str(target.get("v")))
             if not ctx_ok:
                 self.status.configure(
-                    text="Formule niet toegepast: het segment is "
-                         "intussen gewijzigd.", text_color=DANGER)
+                    text=tr("math_studio.formula_segment_changed"), text_color=DANGER)
                 return
             changed = set_block_segment_formula(
                 block, req["field"], i, latex, mj)
@@ -818,10 +867,9 @@ class MathStudio:
                 replace=(req["field"] == "answer"))
         if changed:
             self._mark_dirty("Formule bijgewerkt.")
-            self._render_blocks()
-            self._sync_properties()
+            self._refresh_blocks()
         else:
-            self.status.configure(text="Formule ongewijzigd.",
+            self.status.configure(text=tr("math_studio.formula_unchanged"),
                                   text_color=MUTED)
 
     # ------------------------------------------------------------------
@@ -855,8 +903,28 @@ class MathStudio:
     # Blocks
     # ------------------------------------------------------------------
 
+    def _compute_exam_nums(self):
+        """{block_id: exam-nummer} in één O(n)-doorgang (B6-MS9).
+
+        Vervangt de O(n²)-lus die _render_block_card per kaart
+        opnieuw liep."""
+        nums = {}
+        n = 0
+        for b in self.document.get("blocks", []):
+            if not isinstance(b, dict):
+                continue
+            if mcontent.block_type(b) in EXAM_TYPES:
+                n += 1
+                bid = b.get("id")
+                if bid:
+                    nums[bid] = n
+        return nums
+
     def _exam_number(self, block):
         """Volgnummer onder exam-types; None voor tekst/hint/steps."""
+        bid = block.get("id") if isinstance(block, dict) else None
+        if self._exam_nums is not None and bid in self._exam_nums:
+            return self._exam_nums[bid]
         if mcontent.block_type(block) not in EXAM_TYPES:
             return None
         n = 0
@@ -867,28 +935,206 @@ class MathStudio:
                     return n
         return None
 
+    # ------------------------------------------------------------------
+    # Incremental rendering (B6-MS9)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _widget_alive(widget):
+        try:
+            return bool(widget and widget.winfo_exists())
+        except Exception:
+            return False
+
+    def _block_fingerprint(self, block, selected):
+        """Zichtbare staat van een blokcard als hashbare tuple.
+
+        Dekt alles wat _render_block_card op het scherm zet: type,
+        exam-nummer, punten, selectie en de getoonde veldteksten
+        (display voor niet-geselecteerd, edit-tokens voor de
+        geselecteerde editor-card)."""
+        btype = mcontent.block_type(block)
+        num = self._exam_number(block)
+        pts = mcontent.block_points(block)
+        if selected:
+            try:
+                texts = tuple(field_edit_text(block, f) for f in
+                              ("prompt", "answer", "explanation"))
+            except Exception:
+                texts = ("", "", "")
+            return (btype, num, pts, True, texts)
+        return (btype, num, pts, False,
+                mdisplay.block_field_display(block, "prompt"),
+                mdisplay.block_field_display(block, "answer"))
+
+    def _destroy_card(self, bid):
+        card = self._cards.pop(bid, None)
+        self._card_fp.pop(bid, None)
+        self._card_editors.pop(bid, None)
+        ed = self._editors
+        if ed and isinstance(ed.get("block"), dict) \
+                and ed["block"].get("id") == bid:
+            self._editors = None
+        if card is not None:
+            try:
+                card.destroy()
+            except Exception:
+                pass
+
+    def _reset_block_cards(self):
+        for w in self.canvas.winfo_children():
+            try:
+                w.destroy()
+            except Exception:
+                pass
+        self._cards.clear()
+        self._card_fp.clear()
+        self._card_editors.clear()
+        self._empty_w = None
+        self._props_sig = None
+
+    def _ensure_card_order(self, desired_ids):
+        """Hergebruik bestaande cards; herpak alleen bij echte
+        volgordewijziging (verplaatsen / undo)."""
+        want = [self._cards[b] for b in desired_ids
+                if b in self._cards]
+        if len(want) != len(desired_ids):
+            return self._render_blocks()
+        try:
+            known = {id(w) for w in want}
+            slaves = [w for w in self.canvas.pack_slaves()
+                      if id(w) in known]
+        except Exception:
+            slaves = []
+        if slaves == want:
+            return
+        for i, w in enumerate(want):
+            nxt = want[i + 1] if i + 1 < len(want) else None
+            try:
+                if nxt is not None:
+                    w.pack_configure(before=nxt)
+                else:
+                    w.pack_forget()
+                    w.pack(fill="x", pady=4, padx=4)
+            except Exception:
+                return self._render_blocks()
+
+    def _refresh_blocks(self):
+        """Incremental variant van _render_blocks (B6-MS9).
+
+        Vergelijkt per blok de zichtbare fingerprint en herbouwt
+        alleen cards die echt veranderden; ongewijzigde widgets
+        blijven bestaan. Bij onherstelbare inconsistentie →
+        volledige _render_blocks() als fallback."""
+        try:
+            self._commit_edit()
+            blocks = self.document.get("blocks", [])
+            if not all(isinstance(b, dict) and b.get("id")
+                       for b in blocks):
+                return self._render_blocks()
+            self._exam_nums = self._compute_exam_nums()
+            desired = [b["id"] for b in blocks]
+            fps = {}
+            rebuild = set()
+            for block in blocks:
+                bid = block["id"]
+                fp = self._block_fingerprint(block,
+                                             bid == self.selected)
+                fps[bid] = fp
+                card = self._cards.get(bid)
+                if card is None or self._card_fp.get(bid) != fp \
+                        or not self._widget_alive(card):
+                    rebuild.add(bid)
+                    if card is not None:
+                        self._destroy_card(bid)
+            for bid in list(self._cards):
+                if bid not in fps:
+                    self._destroy_card(bid)
+            if not blocks:
+                if self._empty_w is None \
+                        or not self._widget_alive(self._empty_w):
+                    self._empty_w = empty_state(
+                        self.canvas, icon="◇", title=tr("math_studio.empty_document"),
+                        hint="Voeg tekst, vragen of grafieken toe "
+                             "via Invoegen of + in de rail.")
+                    self._empty_w.pack(fill="both", expand=True,
+                                       pady=40)
+            elif self._empty_w is not None:
+                try:
+                    self._empty_w.destroy()
+                except Exception:
+                    pass
+                self._empty_w = None
+            # omgekeerde volgorde: 'before=' verwijst dan altijd naar
+            # een reeds geplaatste successor-card
+            for i in range(len(blocks) - 1, -1, -1):
+                block = blocks[i]
+                bid = block["id"]
+                if bid not in rebuild:
+                    continue
+                nxt = desired[i + 1] if i + 1 < len(desired) else None
+                before = self._cards.get(nxt) if nxt else None
+                card = self._render_block_card(block, before=before)
+                self._cards[bid] = card
+                self._card_fp[bid] = fps[bid]
+            self._ensure_card_order(desired)
+            # De geselecteerde card is behouden → de editor-widgets
+            # bestaan nog maar _commit_edit made _editors leeg.
+            # Herstel de sessie vanuit de card-registry zodat verder
+            # typen nog committeert (anders: stille dataverlies).
+            if self.selected and self.selected not in rebuild \
+                    and self._editors is None:
+                refs = self._card_editors.get(self.selected)
+                blk = next((b for b in blocks
+                            if b.get("id") == self.selected), None)
+                if refs is not None and blk is not None:
+                    try:
+                        if all(self._widget_alive(w) for w in
+                               refs["widgets"].values()):
+                            self._editors = {
+                                "block": blk,
+                                "widgets": refs["widgets"],
+                                "baseline": refs["baseline"]}
+                    except Exception:
+                        pass
+            self._exam_nums = None
+            self._sync_properties()
+        except Exception:
+            self._render_blocks()
+
     def _render_blocks(self):
         self._commit_edit()
-        for widget in self.canvas.winfo_children():
-            widget.destroy()
+        self._reset_block_cards()
         blocks = self.document.get("blocks", [])
+        self._exam_nums = self._compute_exam_nums()
         if not blocks:
-            empty_state(self.canvas, icon="◇",
-                        title="Leeg document",
-                        hint="Voeg tekst, vragen of grafieken toe via "
-                             "Invoegen of + in de rail.").pack(
-                fill="both", expand=True, pady=40)
+            self._empty_w = empty_state(self.canvas, icon="◇",
+                                        title=tr("math_studio.empty_document"),
+                                        hint="Voeg tekst, vragen of "
+                                             "grafieken toe via "
+                                             "Invoegen of + in de "
+                                             "rail.")
+            self._empty_w.pack(fill="both", expand=True, pady=40)
         for block in blocks:
-            self._render_block_card(block)
+            card = self._render_block_card(block)
+            bid = block.get("id")
+            if bid:
+                self._cards[bid] = card
+                self._card_fp[bid] = self._block_fingerprint(
+                    block, bid == self.selected)
+        self._exam_nums = None
         self._sync_properties()
 
-    def _render_block_card(self, block):
+    def _render_block_card(self, block, before=None):
         bid = block.get("id")
         selected = bid == self.selected
         card = ctk.CTkFrame(self.canvas, fg_color=PANEL_ACTIVE if selected
                             else PANEL, corner_radius=11, border_width=1,
                             border_color=ACCENT if selected else BORDER)
-        card.pack(fill="x", pady=4, padx=4)
+        pack_opts = {"fill": "x", "pady": 4, "padx": 4}
+        if before is not None:
+            pack_opts["before"] = before
+        card.pack(**pack_opts)
 
         head = ctk.CTkFrame(card, fg_color="transparent")
         head.pack(fill="x", padx=10, pady=(8, 2))
@@ -925,7 +1171,7 @@ class MathStudio:
             lbl.pack(fill="x", pady=(2, 6))
             ans = mdisplay.block_field_display(block, "answer")
             if ans:
-                ctk.CTkLabel(body, text=f"Antwoord: {ans}",
+                ctk.CTkLabel(body, text=f"{tr('math_studio.answer_label')}: {ans}",
                              font=font("micro", mono=True),
                              text_color="#7EE2A8", anchor="w",
                              wraplength=680, justify="left").pack(
@@ -935,6 +1181,7 @@ class MathStudio:
             #selectie via de body ( bevat alleen labels; ⋯/→ blijven vrij)
             body.bind("<Button-1>",
                       lambda _e, b=block: self.select_block(b))
+        return card
 
     def _formula_button(self, parent, field, seg_index=None):
         """Klein 'ƒx'-knopje dat de formule-editor voor ``field`` opent.
@@ -1037,7 +1284,7 @@ class MathStudio:
 
         bar = ctk.CTkFrame(parent, fg_color="transparent")
         bar.pack(fill="x", pady=(4, 0))
-        ctk.CTkLabel(bar, text="INHOUD", font=font("micro", "bold", mono=True),
+        ctk.CTkLabel(bar, text=tr("math_studio.block_content"), font=font("micro", "bold", mono=True),
                      text_color=MUTED).pack(side="left")
         self._formula_button(bar, "prompt").pack(side="right")
 
@@ -1052,7 +1299,7 @@ class MathStudio:
 
         bar = ctk.CTkFrame(parent, fg_color="transparent")
         bar.pack(fill="x")
-        ctk.CTkLabel(bar, text="ANTWOORD", font=font("micro", "bold", mono=True),
+        ctk.CTkLabel(bar, text=tr("math_studio.block_answer"), font=font("micro", "bold", mono=True),
                      text_color=MUTED).pack(side="left")
         self._formula_button(bar, "answer").pack(side="right")
 
@@ -1068,7 +1315,7 @@ class MathStudio:
 
         bar = ctk.CTkFrame(parent, fg_color="transparent")
         bar.pack(fill="x")
-        ctk.CTkLabel(bar, text="UITWERKING", font=font("micro", "bold", mono=True),
+        ctk.CTkLabel(bar, text=tr("math_studio.block_solution"), font=font("micro", "bold", mono=True),
                      text_color=MUTED).pack(side="left")
         self._formula_button(bar, "explanation").pack(side="right")
 
@@ -1083,15 +1330,27 @@ class MathStudio:
 
         for w in (prompt, answer, expl):
             w.bind("<FocusOut>", lambda _e: self._commit_edit())
+            # B6-MS9: _commit_edit sluit de sessie; heropen hem
+            # lazily bij de eerstvolgende toetsaanslag zodat typen
+            # na autosave/FocusOut niet stilletjes verdwijnt.
+            w.bind("<KeyPress>",
+                   lambda _e: self._ensure_editor_session())
+        baseline = {f: field_edit_text(block, f)
+                    for f in ("prompt", "answer", "explanation")}
         self._editors = {
-            "block": block, "widgets": widgets,
-            "baseline": {f: field_edit_text(block, f)
-                         for f in ("prompt", "answer", "explanation")}}
+            "block": block, "widgets": widgets, "baseline": baseline}
+        bid = block.get("id")
+        if bid:
+            # B6-MS9: bewaar widgetreferenties per blok — als de card
+            # later behouden blijft, kan _editors daraus hersteld
+            # worden zonder de dure textboxen te herbouwen.
+            self._card_editors[bid] = {
+                "widgets": widgets, "baseline": baseline}
 
     def select_block(self, block):
         self._commit_edit()
         self.selected = block.get("id")
-        self._render_blocks()
+        self._refresh_blocks()
 
     # ------------------------------------------------------------------
     # Block context menu
@@ -1110,9 +1369,9 @@ class MathStudio:
         menu.add_command(label="Omhoog", command=lambda: self.move_block(index, -1))
         menu.add_command(label="Omlaag", command=lambda: self.move_block(index, 1))
         menu.add_separator()
-        menu.add_command(label="Naar Whiteboard",
+        menu.add_command(label=tr("math_studio.to_whiteboard"),
                          command=lambda: self.send_block_to_whiteboard(block))
-        menu.add_command(label="In vragenbank opslaan",
+        menu.add_command(label=tr("math_studio.save_to_bank"),
                          command=lambda: self.save_block_to_bank(block))
         menu.add_separator()
         menu.add_command(label="Verwijderen",
@@ -1137,8 +1396,7 @@ class MathStudio:
         self.document.setdefault("blocks", []).append(block)
         self.selected = block.get("id")
         self._mark_dirty("Blok toegevoegd.")
-        self._render_blocks()
-        self._sync_properties()
+        self._refresh_blocks()  # roept zelf _sync_properties() aan
 
     def duplicate_block(self, index):
         blocks = self.document.get("blocks", [])
@@ -1151,7 +1409,7 @@ class MathStudio:
         blocks.insert(index + 1, clone)
         self.selected = clone.get("id")
         self._mark_dirty("Blok gedupliceerd.")
-        self._render_blocks()
+        self._refresh_blocks()
 
     def delete_block(self, index):
         blocks = self.document.get("blocks", [])
@@ -1166,7 +1424,7 @@ class MathStudio:
         if req and req.get("block_id") == removed.get("id"):
             self._invalidate_formula()
         self._mark_dirty("Blok verwijderd.")
-        self._render_blocks()
+        self._refresh_blocks()
 
     def move_block(self, index, direction):
         blocks = self.document.get("blocks", [])
@@ -1177,25 +1435,63 @@ class MathStudio:
         self._push_undo()
         blocks[index], blocks[target] = blocks[target], blocks[index]
         self._mark_dirty("Blok verplaatst.")
-        self._render_blocks()
+        self._refresh_blocks()
 
     # ------------------------------------------------------------------
     # Properties panel
     # ------------------------------------------------------------------
 
+    def _props_signature(self):
+        """Hashbare sig van alles wat _sync_properties toont.
+
+        Dekt type, exam-nummer, punten, niveau, rol, tags, formule-
+        segmenten, grafiek- en figuurvelden van het geselecteerde
+        blok plus modus — zodat een rebuild alleen plaatsvindt als
+        de zichtbare inhoud echt verandert."""
+        block = self._selected_block()
+        if self.mode != "editor" or block is None:
+            return ("__none__", self.mode)
+        parts = [self.selected, mcontent.block_type(block),
+                 self._exam_number(block), mcontent.block_points(block),
+                 block.get("level"), block.get("role"),
+                 tuple(block.get("tags") or ()),
+                 block.get("slope"), block.get("intercept"),
+                 block.get("figure")]
+        for f in FORMULA_FIELDS:
+            parts.append((f, tuple(
+                (s.get("t"), str(s.get("v") or ""))
+                for s in field_segments(block, f))))
+        return tuple(parts)
+
     def _sync_properties(self):
+        sig = self._props_signature()
+        if sig == self._props_sig:
+            return
+        self._props_sig = sig
         try:
             for w in self.props.winfo_children():
                 w.destroy()
         except Exception:
             return
         block = self._selected_block()
+        # B6-MS9: het paneel blijft altijd even breed gepackt —
+        # alleen de inhoud is contextueel. pack/forget-wissels
+        # veranderden de canvasbreedte en forcing a full-canvas
+        # Configure/redraw van elke kaartwidget.
+        try:
+            if self.props.winfo_manager() != "pack":
+                self.props.pack(side="right", fill="y", padx=(0, 6),
+                                pady=6, before=self.canvas_area)
+        except Exception:
+            pass
         if self.mode != "editor" or block is None:
-            self.props.pack_forget()
+            ctk.CTkLabel(self.props,
+                         text=tr("math_studio.select_block_props"),
+                         font=font("small"), text_color=MUTED,
+                         anchor="w", justify="left").pack(
+                anchor="w", padx=14, pady=14)
             return
-        self.props.pack(side="right", fill="y", padx=(0, 6), pady=6,
-                        before=self.canvas_area)
-        ctk.CTkLabel(self.props, text="EIGENSCHAPPEN",
+        ctk.CTkLabel(self.props, text=tr("math_studio.properties"),
                      font=font("micro", "bold", mono=True),
                      text_color=CYAN).pack(anchor="w", padx=14, pady=(14, 8))
         btype = mcontent.block_type(block)
@@ -1205,7 +1501,7 @@ class MathStudio:
                           + (f" {num}" if num else ""),
                      font=font("small", "bold"), text_color=TEXT,
                      anchor="w").pack(fill="x", padx=14)
-        ctk.CTkLabel(self.props, text="PUNTEN", font=font("micro"),
+        ctk.CTkLabel(self.props, text=tr("math_studio.points"), font=font("micro"),
                      text_color=MUTED).pack(anchor="w", padx=14, pady=(12, 2))
         pts = ctk.CTkEntry(self.props, height=30)
         style_entry(pts, font=font("small", mono=True))
@@ -1214,7 +1510,7 @@ class MathStudio:
         pts.bind("<FocusOut>", lambda _e: self._panel_points(block, pts.get()))
         pts.bind("<Return>", lambda _e: self._panel_points(block, pts.get()))
 
-        ctk.CTkLabel(self.props, text="NIVEAU", font=font("micro"),
+        ctk.CTkLabel(self.props, text=tr("math_studio.level"), font=font("micro"),
                      text_color=MUTED).pack(anchor="w", padx=14, pady=(10, 2))
         lvl = ctk.CTkOptionMenu(self.props, values=list(LEVELS), height=30,
                                 fg_color=PANEL_HOVER, button_color=PANEL,
@@ -1223,7 +1519,7 @@ class MathStudio:
         lvl.pack(fill="x", padx=14)
         lvl.configure(command=lambda v, b=block: self._panel_set(b, level=v))
 
-        ctk.CTkLabel(self.props, text="ROL", font=font("micro"),
+        ctk.CTkLabel(self.props, text=tr("math_studio.role"), font=font("micro"),
                      text_color=MUTED).pack(anchor="w", padx=14, pady=(10, 2))
         role = ctk.CTkOptionMenu(self.props, values=list(ROLE_LABELS.values()),
                                  height=30, fg_color=PANEL_HOVER,
@@ -1235,7 +1531,7 @@ class MathStudio:
         role.configure(command=lambda v, b=block:
                        self._panel_set(b, role=self._role_key(v)))
 
-        ctk.CTkLabel(self.props, text="TAGS (komma)", font=font("micro"),
+        ctk.CTkLabel(self.props, text=tr("math_studio.tags_comma"), font=font("micro"),
                      text_color=MUTED).pack(anchor="w", padx=14, pady=(10, 2))
         tags = ctk.CTkEntry(self.props, height=30)
         style_entry(tags, font=font("small"))
@@ -1254,7 +1550,7 @@ class MathStudio:
                     formula_rows.append((f, i, str(s.get("v")), first))
                     first = False
         if formula_rows:
-            ctk.CTkLabel(self.props, text="FORMULE",
+            ctk.CTkLabel(self.props, text=tr("math_studio.formula"),
                          font=font("micro", "bold", mono=True),
                          text_color=CYAN).pack(anchor="w", padx=14,
                                               pady=(12, 2))
@@ -1297,7 +1593,7 @@ class MathStudio:
                     height=28).pack(fill="x", padx=14, pady=(0, 2))
         elif btype in ("geometry",) or block.get("figure"):
             fig = block.get("figure") or "—"
-            ctk.CTkLabel(self.props, text=f"Figuur: {fig}",
+            ctk.CTkLabel(self.props, text=tr("math_studio.figure_label", fig=fig),
                          font=font("small"), text_color=MUTED,
                          anchor="w").pack(anchor="w", padx=14, pady=(12, 0))
 
@@ -1335,13 +1631,13 @@ class MathStudio:
         self._push_undo()
         block.update(fields)
         self._mark_dirty("Eigenschappen bijgewerkt.")
-        self._render_blocks()
+        self._refresh_blocks()
 
     def _panel_points(self, block, raw):
         try:
             value = max(0, int(str(raw).strip()))
         except (TypeError, ValueError):
-            self.status.configure(text="Ongeldige puntenwaarde.",
+            self.status.configure(text=tr("math_studio.invalid_points"),
                                   text_color=DANGER)
             return
         if value == mcontent.block_points(block):
@@ -1349,7 +1645,7 @@ class MathStudio:
         self._push_undo()
         block["points"] = value
         self._mark_dirty()
-        self._render_blocks()
+        self._refresh_blocks()
 
     def _panel_tags(self, block, raw):
         tags = [t.strip() for t in str(raw).split(",") if t.strip()]
@@ -1358,10 +1654,10 @@ class MathStudio:
         self._push_undo()
         block["tags"] = tags
         self._mark_dirty()
-        self._render_blocks()
+        self._refresh_blocks()
 
     def _panel_graph_fields(self, parent, block):
-        ctk.CTkLabel(parent, text="GRAFIEK y = m·x + b", font=font("micro"),
+        ctk.CTkLabel(parent, text=tr("math_studio.graph_linear_header"), font=font("micro"),
                      text_color=MUTED).pack(anchor="w", padx=14, pady=(12, 2))
         row = ctk.CTkFrame(parent, fg_color="transparent")
         row.pack(fill="x", padx=14)
@@ -1382,15 +1678,15 @@ class MathStudio:
         try:
             value = float(str(raw).strip())
         except (TypeError, ValueError):
-            self.status.configure(text="Voer een getal in.",
+            self.status.configure(text=tr("math_studio.enter_number"),
                                   text_color=DANGER)
             return
         if block.get(key) == value:
             return
         self._push_undo()
         block[key] = value
-        self._mark_dirty("Grafiek bijgewerkt.")
-        self._render_blocks()
+        self._mark_dirty(tr("math_studio.graph_updated"))
+        self._refresh_blocks()
 
     # ------------------------------------------------------------------
     # Document actions (menu)
@@ -1398,50 +1694,52 @@ class MathStudio:
 
     def _doc_action(self, action):
         try:
-            self.doc_menu.set("Document")
+            self.doc_menu.set(tr("math_studio.doc_menu"))
         except Exception:
             pass
         self._commit_edit()
-        if action == "Opslaan":
+        if action == tr("math_studio.doc_save"):
             self.save_now()
-        elif action == "PDF werkblad":
+        elif action == tr("math_studio.doc_pdf_worksheet"):
             self.export_worksheet()
-        elif action == "PDF antwoordmodel":
+        elif action == tr("math_studio.doc_pdf_answers"):
             self.export_answers()
-        elif action == "PDF werkblad (formules)":
+        elif action == tr("math_studio.doc_pdf_worksheet_formulas"):
             self.export_worksheet(engine="html")
-        elif action == "PDF antwoorden (formules)":
+        elif action == tr("math_studio.doc_pdf_answers_formulas"):
             self.export_answers(engine="html")
-        elif action == "Naar Whiteboard":
+        elif action == tr("math_studio.doc_to_whiteboard"):
             self.send_to_whiteboard()
-        elif action == "Nakijken":
+        elif action == tr("math_studio.doc_grade"):
             self.start_grading_mode()
-        elif action == "Toetsweergave":
+        elif action == tr("math_studio.doc_exam"):
             self.start_exam_mode()
 
     def _insert_action(self, action):
         try:
-            self.insert_menu.set("Invoegen")
+            self.insert_menu.set(tr("math_studio.insert_menu"))
         except Exception:
             pass
         self._commit_edit()
-        if action == "Tekstblok":
-            self.add_block("text", "Nieuwe instructie…")
+        if action == tr("math_studio.block_text"):
+            self.add_block("text", tr("math_studio.new_instruction"))
             self._show_mode("editor")
-        elif action == "Vraag":
+        elif action == tr("math_studio.block_question"):
             self.add_block("question", "")
             self._show_mode("editor")
-        elif action == "Grafiek":
+        elif action == tr("math_studio.block_graph"):
             self.add_graph()
-        elif action == "Figuur":
+        elif action == tr("math_studio.block_figure"):
             self.add_figure()
+        elif action == tr("math_studio.block_visualization"):
+            self.add_visualization()
         elif action == tr("math_studio.insert_animation"):
             self.add_animation()
-        elif action == "Sjabloon":
+        elif action == tr("math_studio.block_template"):
             self.apply_template()
-        elif action == "Opgavengenerator":
+        elif action == tr("math_studio.block_generator"):
             self._show_generator()
-        elif action == "Vragenbank":
+        elif action == tr("math_studio.block_bank"):
             self._show_mode("bank")
 
     # ------------------------------------------------------------------
@@ -1455,7 +1753,7 @@ class MathStudio:
         self.library_count.configure(text=f"{len(docs)} document(en)")
         if not docs:
             empty_state(self.library_list, icon="▤",
-                        title="Nog geen werkbladen",
+                        title=tr("math_studio.no_worksheets"),
                         hint="Maak een nieuw werkblad of open een "
                              "bestaand document.").pack(fill="both",
                                                        expand=True,
@@ -1487,7 +1785,7 @@ class MathStudio:
     def _delete_document(self, doc):
         if not messagebox.askyesno(
                 "Math Studio",
-                f"Document '{doc.get('title', 'Naamloos')}' verwijderen?",
+                tr("math_studio.delete_doc_confirm", title=doc.get("title", tr("math_studio.untitled_worksheet"))),
                 parent=self.window):
             return
         was_current = self.document is doc
@@ -1505,7 +1803,7 @@ class MathStudio:
             self._set_save_state("empty")
             self._show_mode("editor")
         self._render_document_list()
-        self.status.configure(text="Document verwijderd.", text_color=MUTED)
+        self.status.configure(text=tr("math_studio.document_deleted"), text_color=MUTED)
 
     def _bank_items(self):
         try:
@@ -1531,12 +1829,12 @@ class MathStudio:
         if not items:
             if query:
                 empty_state(self.bank_list, icon="⌕",
-                            title=f"Geen resultaten voor '{query}'",
-                            hint="Probeer een andere zoekterm.").pack(
+                            title=tr("math_studio.no_results", query=query),
+                            hint=tr("math_studio.no_results_hint")).pack(
                     fill="both", expand=True, pady=40)
             else:
                 empty_state(self.bank_list, icon="≡",
-                            title="Vragenbank is leeg",
+                            title=tr("math_studio.question_bank_empty"),
                             hint="Sla vragen op vanuit een blok via het "
                                  "⋯-menu.").pack(fill="both", expand=True,
                                                 pady=40)
@@ -1574,102 +1872,531 @@ class MathStudio:
         clone["id"] = new_block("question", "")["id"]
         self.document.setdefault("blocks", []).append(clone)
         self.selected = clone.get("id")
-        self._mark_dirty("Vraag uit bank toegevoegd.")
+        self._mark_dirty(tr("math_studio.question_added"))
         self._show_mode("editor")
 
     # ------------------------------------------------------------------
     # Generator / graph / figure / template (bestaande functionaliteit)
     # ------------------------------------------------------------------
 
+    # ------------------------------------------------------------------
+    # Opgavengenerator 2.0 (core.math_generator)
+    # ------------------------------------------------------------------
+
+    _GEN_PREFS_PATH = None  # lazy: data-dir dependent
+
+    def _gen_prefs_path(self):
+        if MathStudio._GEN_PREFS_PATH is None:
+            from core.config import APP_DATA_DIR
+            MathStudio._GEN_PREFS_PATH = APP_DATA_DIR / "math_generator_last.json"
+        return MathStudio._GEN_PREFS_PATH
+
+    def _gen_load_prefs(self):
+        try:
+            import json as _json
+            from core.storage import read_json
+            data = read_json(self._gen_prefs_path(), {})
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+    def _gen_save_prefs(self, spec):
+        try:
+            from core.storage import write_json
+            write_json(self._gen_prefs_path(), spec)
+        except Exception:
+            pass
+
     def _show_generator(self):
+        """Uitgebreide opgavengenerator: instellingen → preview → bevestig.
+
+        Preview toont de gegenereerde opgaven; elke opgave kan worden
+        verwijderd of hergenereerd (variant). Pas na bevestiging worden
+        de blokken aan het document toegevoegd.
+        """
+        from core import math_generator as gen
+        from core import math_gen_engine as eng
+        from core import math_gen_ai as ai_gen
         self._show_mode("editor")
+        prefs = self._gen_load_prefs()
         dialog = ctk.CTkToplevel(self.window)
         dialog.title("Opgavengenerator")
-        dialog.geometry("390x320")
+        # Schermrelatieve afmeting: past op het echte scherm minus
+        # marge, met eenvaltbare ondergrens voor kleine schermen.
+        try:
+            sw, sh = self.window.winfo_screenwidth(), \
+                self.window.winfo_screenheight()
+        except Exception:
+            sw, sh = 1920, 1080
+        w = max(520, min(780, sw - 80))
+        h = max(480, min(720, sh - 120))
+        dialog.geometry(f"{w}x{h}")
+        try:
+            dialog.wm_maxsize(min(int(sw), 2400), min(int(sh), 1600))
+        except Exception:
+            pass
+        dialog.minsize(480, 420)
         dialog.configure(fg_color=BG)
         dialog.transient(self.window)
         from ui.motion import animate_popup
         animate_popup(dialog)
-        ctk.CTkLabel(dialog, text="OPGAVENGENERATOR",
-                     font=font("title", "bold"),
-                     text_color=TEXT).pack(pady=(22, 12))
-        topic = ctk.CTkOptionMenu(dialog, values=list(TOPICS), height=36,
-                                  fg_color=PANEL, button_color=PANEL_HOVER,
-                                  text_color=TEXT, font=font("small"))
-        topic.pack(fill="x", padx=24, pady=5)
-        level = ctk.CTkOptionMenu(dialog, values=list(LEVELS), height=36,
-                                  fg_color=PANEL, button_color=PANEL_HOVER,
-                                  text_color=TEXT, font=font("small"))
-        level.pack(fill="x", padx=24, pady=5)
-        count = ctk.CTkEntry(dialog, placeholder_text="Aantal opgaven (1-30)",
-                             height=36)
-        style_entry(count, font=font("small", mono=True))
-        count.insert(0, "5")
-        count.pack(fill="x", padx=24, pady=5)
 
-        def generate():
+        # Vaste knoppenbalk onderaan; alle inhoud scrollt in `body`.
+        btns = ctk.CTkFrame(dialog, fg_color="transparent")
+        btns.pack(side="bottom", fill="x", padx=24, pady=(8, 14))
+        body = ctk.CTkScrollableFrame(dialog, fg_color="transparent")
+        body.pack(fill="both", expand=True, padx=6, pady=(10, 0))
+
+        ctk.CTkLabel(body, text=tr("math_studio.gen_header"),
+                     font=font("title", "bold"),
+                     text_color=TEXT).pack(pady=(10, 10))
+
+        form = ctk.CTkFrame(body, fg_color="transparent")
+        form.pack(fill="x", padx=18)
+
+        def _menu_row(label, values, default):
+            ctk.CTkLabel(form, text=label, font=font("small"),
+                         text_color=MUTED, anchor="w").pack(
+                fill="x", pady=(6, 0))
+            m = ctk.CTkOptionMenu(
+                form, values=list(values), height=34,
+                fg_color=PANEL, button_color=PANEL_HOVER,
+                text_color=TEXT, font=font("small"))
+            m.set(str(default))
+            m.pack(fill="x", pady=2)
+            return m
+
+        topic = _menu_row("Onderwerp", eng.TOPICS_V3,
+                          prefs.get("topic", "Rekenvaardigheden"))
+        edu = _menu_row("Onderwijsniveau",
+                        [lbl for _k, lbl in eng.EDU_LEVELS],
+                        prefs.get("edu_label", "Havo"))
+        edu_keys = [k for k, _l in eng.EDU_LEVELS]
+        edu_labels = [l for _k, l in eng.EDU_LEVELS]
+
+        LEERJAAR_LABELS = (tr("math_studio.all_grades"), tr("math_studio.grade1"),
+                           tr("math_studio.grade2"), tr("math_studio.grade3"))
+        LEERJAAR_KEYS = (None, "1", "2", "3")
+        leerjaar = _menu_row(
+            tr("math_studio.grade_label"), LEERJAAR_LABELS,
+            prefs.get("leerjaar", tr("math_studio.all_grades")))
+
+        def _lj_key():
+            lbl = leerjaar.get()
+            return LEERJAAR_KEYS[LEERJAAR_LABELS.index(lbl)] \
+                if lbl in LEERJAAR_LABELS else None
+
+        def _sync_leerjaar_options(_v=None):
+            """Leerjaar 3 is alleen havo/vwo (verlengde onderbouw);
+            voor vmbo wordt de optie niet aangeboden."""
+            is_vmbo = edu.get().lower().startswith("vmbo")
+            vals = [l for l in LEERJAAR_LABELS
+                    if not (is_vmbo and "3" in l)]
+            leerjaar.configure(values=vals)
+            if leerjaar.get() not in vals:
+                leerjaar.set(vals[0])
+        edu.configure(command=lambda _v: (_sync_leerjaar_options(_v),
+                                          _refresh_subtopics(_v)))
+        _sync_leerjaar_options()
+
+        sub_row = ctk.CTkFrame(form, fg_color="transparent")
+        sub_row.pack(fill="x")
+        ctk.CTkLabel(sub_row, text=tr("math_studio.gen_subtopic"), font=font("small"),
+                     text_color=MUTED).pack(side="left")
+        subtopic = ctk.CTkOptionMenu(
+            sub_row, values=["Alle"], height=30,
+            fg_color=PANEL, button_color=PANEL_HOVER,
+            text_color=TEXT, font=font("small"))
+        subtopic.set("Alle")
+        subtopic.pack(side="left", padx=8)
+
+        def _refresh_subtopics(_v=None):
+            t = topic.get()
+            lj = _lj_key()
+            if lj:
+                subs = tuple(eng.subtopics_for(t, lj).keys())
+            else:
+                subs = eng.all_subtopics(t)
+            vals = (["Alle"] + list(subs)) if subs else ["—"]
+            subtopic.configure(values=vals)
+            subtopic.set("Alle" if subs else "—")
+        topic.configure(command=_refresh_subtopics)
+        leerjaar.configure(command=_refresh_subtopics)
+        _refresh_subtopics()
+
+        qtype = _menu_row("Vraagtype",
+                          ("Automatisch",) + gen.QUESTION_TYPES,
+                          prefs.get("question_type", "Automatisch"))
+        mode = _menu_row("Verdeling", ("Eén niveau", "Gedifferentieerd"),
+                         prefs.get("mode", "Eén niveau"))
+
+        level_row = ctk.CTkFrame(form, fg_color="transparent")
+        level_row.pack(fill="x")
+        ctk.CTkLabel(level_row, text=tr("math_studio.gen_level"), font=font("small"),
+                     text_color=MUTED).pack(side="left")
+        level = ctk.CTkOptionMenu(
+            level_row, values=list(gen.LEVELS), height=30,
+            fg_color=PANEL, button_color=PANEL_HOVER,
+            text_color=TEXT, font=font("small"))
+        level.set(str(prefs.get("level", "gemiddeld")))
+        level.pack(side="left", padx=8)
+        count = ctk.CTkEntry(level_row, width=60, height=30,
+                             placeholder_text=tr("math_studio.gen_count_placeholder"))
+        style_entry(count, font=font("small", mono=True))
+        count.insert(0, str(prefs.get("amount", 5)))
+        count.pack(side="left")
+
+        diff_row = ctk.CTkFrame(form, fg_color="transparent")
+        counts = {}
+        for i, lv in enumerate(("basis", "gemiddeld", "uitdagend")):
+            ctk.CTkLabel(diff_row, text=lv.capitalize(),
+                         font=font("small"), text_color=MUTED,
+                         width=80, anchor="w").grid(
+                row=0, column=i * 2, padx=(0, 4), pady=4)
+            e = ctk.CTkEntry(diff_row, width=50, height=30,
+                             placeholder_text="0")
+            style_entry(e, font=font("small", mono=True))
+            saved = (prefs.get("levels") or {}).get(lv, "")
+            e.insert(0, str(saved))
+            e.grid(row=0, column=i * 2 + 1, padx=(0, 14), pady=4)
+            counts[lv] = e
+
+        def _toggle_mode(_v=None):
+            diff = mode.get() == "Gedifferentieerd"
+            level_row.pack_forget() if diff else level_row.pack(
+                fill="x", pady=2)
+            if diff:
+                if not diff_row.winfo_ismapped():
+                    diff_row.pack(fill="x", pady=2)
+            else:
+                diff_row.pack_forget()
+        mode.configure(command=_toggle_mode)
+        _toggle_mode()
+
+        adv = ctk.CTkFrame(body, fg_color="transparent")
+        adv.pack(fill="x", padx=18, pady=(8, 0))
+        seed_entry = ctk.CTkEntry(adv, height=30, width=140,
+                                  placeholder_text=tr("math_studio.gen_seed_placeholder"))
+        style_entry(seed_entry, font=font("small", mono=True))
+        seed_entry.pack(side="left")
+        ans_var = ctk.BooleanVar(value=bool(prefs.get("include_answers",
+                                                      True)))
+        ctk.CTkCheckBox(
+            adv, text=tr("math_studio.gen_include_answers"),
+            variable=ans_var, font=font("small"),
+            text_color=TEXT).pack(side="left", padx=14)
+
+        preview = ctk.CTkFrame(body, fg_color="transparent")
+        preview.pack(fill="x", padx=18, pady=8)
+        items = []  # huidige preview-blokken
+
+        def _spec_from_ui():
+            qt = qtype.get()
+            edu_key = edu_keys[edu_labels.index(edu.get())] \
+                if edu.get() in edu_labels else "havo"
+            spec = {"topic": topic.get(),
+                    "edu": edu_key,
+                    "subtopic": None if subtopic.get() in
+                    ("Alle", "—") else subtopic.get(),
+                    "question_type": None if qt == "Automatisch" else qt,
+                    "leerjaar": _lj_key(),
+                    "seed": None, "include_answers": ans_var.get()}
             try:
-                items = generate_questions(topic.get(), level.get(),
-                                           int(count.get()))
+                s = int(seed_entry.get().strip())
+                if s:
+                    spec["seed"] = s
             except ValueError:
+                pass
+            if mode.get() == "Gedifferentieerd":
+                levels = {}
+                for lv, e in counts.items():
+                    try:
+                        n = int(e.get().strip() or 0)
+                    except ValueError:
+                        n = 0
+                    if n > 0:
+                        levels[lv] = n
+                spec["levels"] = levels or {"gemiddeld": 5}
+            else:
+                spec["level"] = level.get()
+                try:
+                    spec["amount"] = int(count.get().strip() or 5)
+                except ValueError:
+                    spec["amount"] = 5
+            return spec
+
+        def _render_preview():
+            for w in preview.winfo_children():
+                w.destroy()
+            if not items:
+                empty_state(preview, icon="◇",
+                            title=tr("math_studio.gen_empty"),
+                            hint=tr("math_studio.gen_empty_hint")).pack(
+                    fill="both", expand=True, pady=30)
+                return
+            for i, b in enumerate(items):
+                row = ctk.CTkFrame(preview, fg_color=PANEL,
+                                   corner_radius=8, border_width=1,
+                                   border_color=BORDER)
+                row.pack(fill="x", pady=2)
+                try:
+                    from core import math_content as mcontent
+                    ptxt = mcontent.block_prompt_text(b) or "(leeg)"
+                    atxt = mcontent.block_answer_text(b)
+                except Exception:
+                    ptxt, atxt = "?", ""
+                prov = (b.get("provenance") or {})
+                tag = f"{prov.get('question_type', '?')} · " \
+                      f"{prov.get('difficulty', '?')}"
+                ver = prov.get("verification")
+                if ver:
+                    tag += f" · {ver}"
+                meth = prov.get("method")
+                if meth and meth != "template":
+                    tag += f" · {meth}"
+                # Visuele indicatoren voor gen_spec en visual_options
+                viz_hint = []
+                if b.get("gen_spec"):
+                    viz_hint.append("figuur")
+                if b.get("visual_options"):
+                    viz_hint.append("visuele opties")
+                if viz_hint:
+                    tag += f" · {', '.join(viz_hint)}"
+                body = ctk.CTkFrame(row, fg_color="transparent")
+                body.pack(side="left", fill="x", expand=True,
+                          padx=10, pady=6)
+                ctk.CTkLabel(body, text=f"{i + 1}. {ptxt}",
+                             font=font("small"), text_color=TEXT,
+                             anchor="w", justify="left",
+                             wraplength=380).pack(anchor="w")
+                ctk.CTkLabel(body,
+                             text=f"{tag} — antw: {atxt or '—'}",
+                             font=font("micro"), text_color=MUTED,
+                             anchor="w").pack(anchor="w")
+
+                def _remove(_e, idx=i):
+                    items.pop(idx)
+                    _render_preview()
+                def _regen(_e, idx=i):
+                    try:
+                        items[idx] = eng.regenerate_variant_v3(items[idx])
+                        _render_preview()
+                    except Exception:
+                        self.status.configure(
+                            text=tr("math_studio.gen_regen_failed"),
+                            text_color=DANGER)
+                ctk.CTkButton(row, text="↻", width=30, height=26,
+                              fg_color=PANEL_HOVER, text_color=TEXT,
+                              font=font("small"),
+                              command=lambda i=i: _regen(None, i)
+                              ).pack(side="right", padx=(0, 4),
+                                     pady=6)
+                ctk.CTkButton(row, text="✕", width=30, height=26,
+                              fg_color=PANEL_HOVER, text_color=DANGER,
+                              font=font("small"),
+                              command=lambda i=i: _remove(None, i)
+                              ).pack(side="right", padx=4, pady=6)
+
+        method_lbl = ctk.CTkLabel(body, text="", font=font("micro"),
+                                 text_color=MUTED, anchor="w")
+        method_lbl.pack(fill="x", padx=18)
+
+        def _generate(_fresh=True):
+            """Genereer in een worker-thread: Cloud → Ollama → Templates.
+
+            De UI blokkeert niet; Differentie-modus gebruikt altijd de
+            deterministische template-engine (betrouwbaar + gedifferentieerd).
+            """
+            import queue as _queue
+            spec = _spec_from_ui()
+            diff_mode = "levels" in spec
+            gen_btn.configure(state="disabled")
+            method_lbl.configure(
+                text=tr("math_studio.gen_running"),
+                text_color=MUTED)
+            q = _queue.Queue()
+
+            def _work():
+                try:
+                    if diff_mode:
+                        blocks, meta = eng.generate_set_v3(
+                            {**spec, "method": "template"})
+                    else:
+                        blocks, meta = ai_gen.generate_set_ai(spec)
+                    q.put(("ok", blocks, meta))
+                except Exception as exc:
+                    q.put(("err", str(exc)))
+
+            threading.Thread(target=_work, daemon=True).start()
+
+            def _poll():
+                try:
+                    kind, *rest = q.get_nowait()
+                except _queue.Empty:
+                    try:
+                        dialog.after(90, _poll)
+                    except Exception:
+                        pass
+                    return
+                gen_btn.configure(state="normal")
+                if kind == "err":
+                    method_lbl.configure(
+                        text=f"Genereren mislukt: {rest[0]}",
+                        text_color=DANGER)
+                    self.status.configure(
+                        text=f"Genereren mislukt: {rest[0]}",
+                        text_color=DANGER)
+                    return
+                blocks, meta = rest
+                method = meta.get("method") or "template"
+                label = ai_gen.method_label(method)
+                if meta.get("ai_fallback_reason"):
+                    label += tr("math_studio.ai_fallback_suffix")
+                method_lbl.configure(text=f"Methode: {label}",
+                                     text_color=CYAN)
+                if _fresh:
+                    items[:] = blocks
+                else:
+                    items.extend(blocks)
+                self._gen_save_prefs({
+                    "topic": spec.get("topic"),
+                    "edu_label": edu.get(),
+                    "subtopic": spec.get("subtopic"),
+                    "question_type": qtype.get(),
+                    "mode": mode.get(),
+                    "level": spec.get("level"),
+                    "amount": spec.get("amount"),
+                    "levels": spec.get("levels"),
+                    "include_answers": spec.get("include_answers"),
+                    "leerjaar": leerjaar.get()})
+                _render_preview()
+
+            try:
+                dialog.after(90, _poll)
+            except Exception:
+                pass
+
+        def _confirm():
+            if not items:
                 self.status.configure(
-                    text="Voer een aantal van 1 t/m 30 in.",
+                    text=tr("math_studio.gen_none_generated"),
                     text_color=DANGER)
                 return
             self._commit_edit()
             self._push_undo()
-            self.document.setdefault("blocks", []).extend(items)
-            self.document["level"] = level.get()
+            self.document.setdefault("blocks", []).extend(
+                json.loads(json.dumps(items, ensure_ascii=False)))
+            self.document["level"] = topic.get()
             self._mark_dirty(f"{len(items)} opgaven toegevoegd.")
-            self._render_blocks()
+            self._refresh_blocks()
             dialog.destroy()
 
-        primary(dialog, "Opgaven genereren", generate).pack(
-            fill="x", padx=24, pady=14)
+        gen_btn = ctk.CTkButton(btns, text=tr("math_studio.gen_btn_generate"), height=34,
+                                fg_color=PANEL_HOVER, text_color=TEXT,
+                                font=font("small"),
+                                command=lambda: _generate(True))
+        gen_btn.pack(side="left", padx=(0, 6))
+        ctk.CTkButton(btns, text=tr("math_studio.gen_btn_add"), height=34,
+                      fg_color=PANEL_HOVER, text_color=TEXT,
+                      font=font("small"),
+                      command=lambda: _generate(False)
+                      ).pack(side="left", padx=6)
+        primary(btns, "Bevestig", _confirm).pack(side="right")
+        ctk.CTkButton(btns, text=tr("math_studio.gen_btn_close"), height=34,
+                      fg_color=PANEL_HOVER, text_color=MUTED,
+                      font=font("small"),
+                      command=dialog.destroy).pack(side="right",
+                                                  padx=8)
+        _render_preview()
+        # Inhoudspropagatie kan de vensterafmeting na geometry()
+        # hebben vergroot; zet de beoogde afmeting nogmaals vast
+        # (binnen het maxsize-plafond).
+        try:
+            dialog.update_idletasks()
+            dialog.geometry(f"{w}x{h}")
+        except Exception:
+            pass
 
     def add_graph(self):
         self._commit_edit()
         dialog = ctk.CTkInputDialog(
-            text="Voer helling en startwaarde in als m,b (bijv. 2,-3).",
-            title="Lineaire grafiek")
+            text=tr("math_studio.graph_linear_prompt"),
+            title=tr("math_studio.graph_linear_title"))
         from core import text_limits
         text_limits.guard_paste(dialog.entry, "formula")
         value = dialog.get_input()
         try:
             slope, intercept = (float(x.strip()) for x in value.split(","))
         except (AttributeError, ValueError):
-            self.status.configure(text="Grafiek niet toegevoegd: gebruik m,b.",
+            self.status.configure(text=tr("math_studio.graph_linear_invalid"),
                                   text_color=DANGER)
             return
-        prompt = (f"Teken de grafiek y = {slope:g}x "
+        prompt = (tr("math_studio.graph_prompt_prefix") + f"y = {slope:g}x "
                   f"{'+' if intercept >= 0 else '−'} {abs(intercept):g}.")
         self._push_undo()
         self.document.setdefault("blocks", []).append(
             new_block("graph", prompt,
                       f"y = {slope:g}x {'+' if intercept >= 0 else '−'} "
                       f"{abs(intercept):g}", slope=slope, intercept=intercept))
-        self._mark_dirty("Lineaire grafiek toegevoegd.")
-        self._render_blocks()
+        self._mark_dirty(tr("math_studio.linear_graph_added"))
+        self._refresh_blocks()
 
     def add_figure(self):
         self._commit_edit()
         dialog = ctk.CTkInputDialog(
-            text="Kies: rectangle, triangle, circle of cuboid.",
-            title="Meetkundige figuur")
+            text=tr("math_studio.geom_prompt"),
+            title=tr("math_studio.geom_title"))
         from core import text_limits
         text_limits.guard_paste(dialog.entry, "title")
         figure = (dialog.get_input() or "").strip().lower()
         if figure not in {"rectangle", "triangle", "circle", "cuboid"}:
-            self.status.configure(text="Geen geldige figuur gekozen.",
+            self.status.configure(text=tr("math_studio.geom_invalid"),
                                   text_color=DANGER)
             return
         self._push_undo()
         self.document.setdefault("blocks", []).append(
             new_block("question",
-                      f"Bestudeer de {figure}-figuur en noteer de relevante "
-                      "afmetingen.", "", "", figure=figure))
-        self._mark_dirty("Meetkundige figuur toegevoegd.")
-        self._render_blocks()
+                      tr("math_studio.study_figure", figure=figure),
+                      "", "", figure=figure))
+        self._mark_dirty(tr("math_studio.figure_added"))
+        self._refresh_blocks()
+
+    def add_visualization(self):
+        """Voeg een functiegraph-blok toe via gen_spec (Fase 2.6C).
+
+        De expressies worden deterministisch geregenereerd door
+        ``math_visualizer`` bij export/render — identiek aan het
+        les-whiteboard-pad. Bij een ongeldige expressie wordt er
+        niets toegevoegd.
+        """
+        self._commit_edit()
+        dialog = ctk.CTkInputDialog(
+            text=tr("math_studio.func_vis_prompt"),
+            title=tr("math_studio.func_vis_title"))
+        from core import text_limits
+        text_limits.guard_paste(dialog.entry, "formula")
+        value = dialog.get_input()
+        exprs = [e.strip() for e in (value or "").split(",")
+                 if e.strip()][:3]
+        if not exprs:
+            self.status.configure(
+                text=tr("math_studio.func_vis_invalid"), text_color=DANGER)
+            return
+        try:
+            from core import math_visualizer as mv
+            mv.gen_function_graph(exprs)  # valideer vóór toevoegen
+        except Exception:
+            self.status.configure(
+                text=tr("math_studio.func_vis_expr_err"), text_color=DANGER)
+            return
+        self._push_undo()
+        self.document.setdefault("blocks", []).append(
+            new_block("graph",
+                      tr("math_studio.graph_of", exprs=", ".join(exprs)), "",
+                      gen_spec={"gen": "function_graph",
+                                "expressions": exprs}))
+        self._mark_dirty("Functievisualisatie toegevoegd.")
+        self._refresh_blocks()
 
     def add_animation(self):
         """Create a validated animation block within the ordinary document flow."""
@@ -1679,7 +2406,7 @@ class MathStudio:
         self.document.setdefault("blocks", []).append(block)
         self.selected = block["id"]
         self._mark_dirty(tr("math_studio.animation_added"))
-        self._render_blocks()
+        self._refresh_blocks()
         self.edit_animation(block)
 
     def open_animation_preview(self, block):
@@ -1907,7 +2634,7 @@ class MathStudio:
                 feedback.configure(text=tr("math_studio.animation_invalid", error=str(error)))
                 return
             self._mark_dirty(tr("math_studio.animation_updated"))
-            self._render_blocks()
+            self._refresh_blocks()
             preview_update()
             dialog.destroy()
 
@@ -1927,16 +2654,17 @@ class MathStudio:
         # behoud het document-id zodat registry en undo consistent blijven
         self.document["id"] = old_id
         self.document.update({
-            "title": "Wiskundewerkblad",
+            "title": tr("math_studio.worksheet_title"),
             "subtitle": "Naam: ____________________   Klas: ______   "
                         "Datum: __________"})
         self.document["blocks"] = [
             new_block("text",
-                      "Lees elke vraag zorgvuldig. Laat je berekeningen zien."),
-            new_block("question", "Voorbeeldvraag: bereken 3 × 7.", "21",
-                      "3 × 7 = 21.")]
+                      tr("math_studio.exam_instruction")),
+            new_block("question", tr("math_studio.exam_sample_q"), tr("math_studio.exam_sample_a"),
+                      tr("math_studio.exam_sample_work"))]
         for i, doc in enumerate(self.documents):
-            if doc.get("id") == self.document.get("id"):
+            if isinstance(doc, dict) and \
+                    doc.get("id") == self.document.get("id"):
                 self.documents[i] = self.document
                 break
         self.selected = None
@@ -1958,7 +2686,7 @@ class MathStudio:
         self._load_document_into_editor()
         self._render_blocks()
         self._set_save_state("empty")
-        self.status.configure(text="Nieuw werkblad.", text_color=MUTED)
+        self.status.configure(text=tr("math_studio.new_worksheet"), text_color=MUTED)
         self._show_mode("editor")
 
     def open_document(self, document):
@@ -1973,14 +2701,22 @@ class MathStudio:
         self._editors = None
         self._load_document_into_editor()
         self._render_blocks()
-        self.status.configure(text="Werkblad geopend.", text_color=CYAN)
+        self.status.configure(text=tr("math_studio.worksheet_opened"), text_color=CYAN)
         self._show_mode("editor")
 
     def _ensure_registered(self):
         """Zorg dat het huidige document in self.documents staat."""
         did = self.document.get("id")
-        if any(d.get("id") == did for d in self.documents):
-            return
+        for i, doc in enumerate(self.documents):
+            if isinstance(doc, dict) and doc.get("id") == did:
+                # B6-MS10: zelfde id maar een ánder object (bv. een
+                # document= dat een bestaand id droeg) — de editor is
+                # leidend; vervang de registry-verwijzing zodat ops-
+                # laan de echte bewerkingen schrijft i.p.v. een
+                # stille divergentie.
+                if doc is not self.document:
+                    self.documents[i] = self.document
+                return
         self.documents.append(self.document)
 
     # ------------------------------------------------------------------
@@ -2033,7 +2769,7 @@ class MathStudio:
         blocks = self._exam_blocks()
         if not blocks:
             self.status.configure(
-                text="Geen vragen in dit document voor de toetsmodus.",
+                text=tr("math_studio.exam_no_questions"),
                 text_color=DANGER)
             return
         screen = ctk.CTkToplevel(self.window)
@@ -2049,7 +2785,7 @@ class MathStudio:
                      text=(self.document.get("title") or "TOETS").upper(),
                      font=("Segoe UI", 22, "bold"),
                      text_color="#EAF8FF").pack(side="left", padx=24, pady=14)
-        ctk.CTkLabel(header, text="Druk op Escape om af te sluiten",
+        ctk.CTkLabel(header, text=tr("math_studio.exam_esc_hint"),
                      text_color="#91AABD").pack(side="right", padx=24)
         body = ctk.CTkScrollableFrame(screen, fg_color="transparent")
         body.pack(fill="both", expand=True, padx=40, pady=24)
@@ -2065,13 +2801,13 @@ class MathStudio:
                          wraplength=1100).pack(anchor="w", padx=20,
                                                pady=(14, 4))
             if mcontent.block_type(block) == "graph":
-                ctk.CTkLabel(card, text="Teken hier je grafiek.",
+                ctk.CTkLabel(card, text=tr("math_studio.exam_draw_graph"),
                              font=("Segoe UI", 13, "italic"),
                              text_color="#666666", anchor="w").pack(
                     anchor="w", padx=20, pady=(0, 12))
             else:
                 ctk.CTkLabel(card,
-                             text="Antwoord: ______________________________",
+                             text=tr("math_studio.exam_answer_line"),
                              font=("Segoe UI", 15), text_color="#245E86",
                              anchor="w").pack(anchor="w", padx=20,
                                               pady=(0, 14))
@@ -2081,17 +2817,17 @@ class MathStudio:
         self._commit_edit()
         blocks = self._exam_blocks()
         if not blocks:
-            self.status.configure(text="Geen vragen om na te kijken.",
+            self.status.configure(text=tr("math_studio.grade_no_questions"),
                                   text_color=DANGER)
             return
         dialog = ctk.CTkToplevel(self.window)
         dialog.title("Nakijken — " + (self.document.get("title") or "Werkblad"))
-        dialog.geometry("760x640")
+        dialog.geometry(clamp_geometry_to_work_area(dialog, "760x640"))
         dialog.configure(fg_color=BG)
         dialog.transient(self.window)
         from ui.motion import animate_popup
         animate_popup(dialog)
-        ctk.CTkLabel(dialog, text="ANTWOORDEN VAN DE LEERLING",
+        ctk.CTkLabel(dialog, text=tr("math_studio.grade_student_answers"),
                      font=font("title", "bold"),
                      text_color=TEXT).pack(anchor="w", padx=20, pady=(16, 6))
         frame = ctk.CTkScrollableFrame(dialog, fg_color="transparent")
@@ -2113,7 +2849,7 @@ class MathStudio:
                               f"{mcontent.block_points(block)} pt",
                          font=font("small", mono=True), text_color=MUTED,
                          anchor="w").pack(anchor="w", padx=12)
-            entry = ctk.CTkEntry(card, placeholder_text="Antwoord leerling",
+            entry = ctk.CTkEntry(card, placeholder_text=tr("math_studio.grade_answer_placeholder"),
                                  height=36)
             style_entry(entry, font=font("small", mono=True))
             entry.pack(fill="x", padx=12, pady=(4, 2))
@@ -2137,12 +2873,12 @@ class MathStudio:
                 if self._answers_match(mcontent.block_answer_text(block),
                                        entry.get()):
                     earned += points
-                    verdict.configure(text="✓ Juist", text_color="#7EE2A8")
+                    verdict.configure(text=tr("math_studio.grade_correct"), text_color="#7EE2A8")
                 else:
-                    verdict.configure(text="✗ Fout", text_color=DANGER)
+                    verdict.configure(text=tr("math_studio.grade_wrong"), text_color=DANGER)
             score_label.configure(text=f"Score: {earned}/{total} punten")
 
-        primary(dialog, "CONTROLEER ALLES", grade).pack(
+        primary(dialog, tr("math_studio.grade_all"), grade).pack(
             fill="x", padx=20, pady=(4, 16))
 
     def send_to_whiteboard(self, block=None):
@@ -2154,25 +2890,23 @@ class MathStudio:
         else:
             if not self.document.get("blocks"):
                 self.status.configure(
-                    text="Voeg eerst blokken toe voordat je naar het "
-                         "whiteboard stuurt.", text_color=DANGER)
+                    text=tr("math_studio.wb_add_blocks_first"), text_color=DANGER)
                 return
             document = self.document
         try:
             from core.whiteboard_bridge import document_to_items
-            from apps.whiteboard import open_whiteboard
             items = document_to_items(document,
                                       include_answers=include_answers)
             if not items:
                 self.status.configure(
-                    text="Niets om naar het whiteboard te sturen.",
+                    text=tr("math_studio.wb_nothing_to_send"),
                     text_color=DANGER)
                 return
-            open_whiteboard(self.app, objects=items)
-            scope = "blok" if block is not None else "werkblad"
-            self.status.configure(
-                text=f"{scope.capitalize()} naar Whiteboard gestuurd "
-                     f"({len(items)} items).", text_color=CYAN)
+            scope = "Heel werkblad" if block is None else "Blok"
+            self._wb_preview_send(items, scope=scope,
+                                  title=str(document.get("title")
+                                            or "Werkblad"),
+                                  include_answers=include_answers)
         except Exception as error:
             messagebox.showerror("Math Studio",
                                  f"Kon niet naar Whiteboard sturen.\n{error}",
@@ -2186,14 +2920,14 @@ class MathStudio:
         raw = mcontent.block_prompt_text(block) if block else ""
         if not raw:
             self.status.configure(
-                text="Selecteer een blok met een vergelijking.",
+                text=tr("math_studio.algebra_select_eq"),
                 text_color=DANGER)
             return
         has_relation = "=" in raw or any(
             op in raw for op in ("<=", ">=", "<", ">", "≤", "≥"))
         if not has_relation:
             self.status.configure(
-                text="Geen vergelijking of ongelijkheid herkend in de tekst.",
+                text=tr("math_studio.algebra_no_eq"),
                 text_color=DANGER)
             return
         try:
@@ -2205,26 +2939,134 @@ class MathStudio:
             else:
                 res = AlgebraEngine.solve_equation(raw)
             if res.error:
-                self.status.configure(text=f"Kon niet oplossen: {res.error}",
+                self.status.configure(text=tr("math_studio.solve_failed", error=res.error),
                                       text_color=DANGER)
                 return
             items = algebra_result_to_items(res)
-            open_whiteboard(self.app, objects=items)
-            self.status.configure(
-                text="Algebra-oplossing met stappen naar Whiteboard "
-                     "gestuurd.", text_color=CYAN)
+            self._wb_preview_send(items, scope="Algebra-oplossing",
+                                  title=tr("math_studio.algebra_title"),
+                                  include_answers=False)
         except Exception as error:
             messagebox.showerror(
                 "Math Studio",
                 f"Kon algebra niet naar Whiteboard sturen.\n{error}",
                 parent=self.window)
 
+    # ------------------------------------------------------------------
+    # Whiteboard-overdracht (Increment 3.5): preview → bevestiging →
+    # deliver via het bestaande /__wb_lesson-contract (insertLesson
+    # maakt een NIEUW document; bestaand whiteboard blijft behouden).
+    # ------------------------------------------------------------------
+
+    def _wb_preview_send(self, items, scope, title, include_answers):
+        from core import math_whiteboard_transfer as mwt
+        try:
+            spec = mwt.build_lesson_payload(title, items,
+                                            page_name=title[:80])
+        except ValueError as error:
+            self.status.configure(text=str(error), text_color=DANGER)
+            return
+        summary = mwt.preview_summary(spec, scope, include_answers)
+
+        dlg = ctk.CTkToplevel(self.window)
+        dlg.title(tr("math_studio.doc_to_whiteboard"))
+        dlg.transient(self.window)
+        dlg.resizable(False, False)
+        dlg.configure(fg_color=BG)
+        dlg.grab_set()
+
+        ctk.CTkLabel(dlg, text=tr("math_studio.wb_transfer_title"),
+                     font=font("heading", "bold"),
+                     text_color=TEXT).pack(anchor="w", padx=18, pady=(16, 4))
+        ctk.CTkLabel(
+            dlg,
+            text=(f"{summary['scope']} · {summary['title']}\n"
+                  f"{summary['item_count']} items over "
+                  f"{summary['page_count']} pagina('s)\n"
+                  f"Inhoud: {', '.join(summary['kinds_nl']) or '—'}"),
+            font=font("small"), text_color=MUTED, justify="left",
+            anchor="w").pack(anchor="w", padx=18, pady=(0, 8))
+
+        if summary["include_answers"]:
+            ctk.CTkLabel(
+                dlg, text=tr("math_studio.wb_include_answers"),
+                font=font("small"), text_color=DANGER,
+                justify="left", anchor="w").pack(
+                    anchor="w", padx=18, pady=(0, 4))
+        ctk.CTkLabel(
+            dlg, text=tr("math_studio.wb_new_doc_note"),
+            font=font("micro"), text_color=MUTED, justify="left",
+            anchor="w").pack(anchor="w", padx=18, pady=(0, 10))
+
+        row = ctk.CTkFrame(dlg, fg_color="transparent")
+        row.pack(fill="x", padx=18, pady=(0, 16))
+
+        def _cancel():
+            try:
+                dlg.grab_release()
+                dlg.destroy()
+            except Exception:
+                pass
+
+        def _confirm():
+            _cancel()
+            self._wb_deliver_async(spec, scope)
+
+        primary(row, "VERSTUUR", _confirm, height=32
+                ).pack(side="left", fill="x", expand=True, padx=(0, 6))
+        ctk.CTkButton(row, text=tr("math_studio.cancel_upper"), command=_cancel, height=32,
+                      corner_radius=8, fg_color=PANEL,
+                      hover_color=PANEL_HOVER, text_color=TEXT,
+                      font=font("small", "bold")).pack(
+            side="left", fill="x", expand=True, padx=(6, 0))
+
+    def _wb_deliver_async(self, spec, scope):
+        from core import math_whiteboard_transfer as mwt
+        rid = mwt.new_request_id()
+
+        def _work():
+            res = mwt.deliver(spec, request_id=rid, timeout=30.0)
+            try:
+                self.window.after(0, lambda: self._wb_deliver_done(res))
+            except Exception:
+                pass
+
+        threading.Thread(target=_work, daemon=True).start()
+        self.status.configure(
+            text=f"{scope}: overdracht naar Whiteboard…",
+            text_color=MUTED)
+
+    def _wb_deliver_done(self, res):
+        try:
+            if isinstance(res, dict) and res.get("ok"):
+                name = res.get("document_name") or "document"
+                count = res.get("object_count", 0)
+                self.status.configure(
+                    text=f"Whiteboard: '{name}' — {count} objecten "
+                         "toegevoegd.", text_color=CYAN)
+                return
+            err = (res or {}).get("error", "onbekend") \
+                if isinstance(res, dict) else "onbekend"
+            mapping = {
+                "whiteboard_host_onbereikbaar":
+                    tr("math_studio.wb_unavailable"),
+                "timeout_wachten_op_resultaat":
+                    tr("math_studio.wb_timeout"),
+                "lespayload_geweigerd":
+                    tr("math_studio.wb_rejected"),
+            }
+            self.status.configure(
+                text=mapping.get(err, f"Overdracht mislukt: {err}"),
+                text_color=DANGER)
+        except Exception:
+            pass
+
     def save_block_to_bank(self, block):
         try:
             bank = load_question_bank()
             bank.append(json.loads(json.dumps(block, ensure_ascii=False)))
             save_question_bank(bank)
-            self.status.configure(text="Vraag in vragenbank opgeslagen.",
+            self.status.configure(text=tr("math_studio.question_saved_to_bank"),
                                   text_color=CYAN)
         except Exception as error:
             messagebox.showerror("Math Studio",
@@ -2257,7 +3099,7 @@ class MathStudio:
                     draw_document_pdf_html(self.document, path,
                                            answers=answers)
                     self.status.configure(
-                        text=f"PDF (formules) opgeslagen: {path}",
+                        text=tr("math_studio.pdf_saved_formulas", path=path),
                         text_color=CYAN)
                     return
                 except Exception as html_error:
@@ -2266,14 +3108,13 @@ class MathStudio:
                     draw_document_pdf(self.document, path,
                                       answers=answers)
                     self.status.configure(
-                        text="Formule-PDF niet beschikbaar "
-                             f"({html_error}); Pillow-export gebruikt.",
+                        text=tr("math_studio.formula_pdf_unavailable", error=html_error),
                         text_color=MUTED)
                     return
             draw_document_pdf(self.document, path, answers=answers)
-            self.status.configure(text=f"PDF opgeslagen: {path}",
+            self.status.configure(text=tr("math_studio.pdf_saved", path=path),
                                   text_color=CYAN)
-        except OSError as error:
+        except Exception as error:
             messagebox.showerror("Math Studio",
                                  f"PDF kon niet worden opgeslagen.\n{error}",
                                  parent=self.window)
@@ -2285,5 +3126,5 @@ class MathStudio:
         self._export(True, engine=engine)
 
 
-def open_math_studio(app, document_id=None):
-    return MathStudio(app, document_id=document_id)
+def open_math_studio(app, document_id=None, document=None):
+    return MathStudio(app, document_id=document_id, document=document)

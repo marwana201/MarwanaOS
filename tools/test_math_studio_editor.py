@@ -28,14 +28,8 @@ from apps.math_studio import MathStudio  # noqa: E402
 
 
 @pytest.fixture(scope="module")
-def root():
-    r = ctk.CTk()
-    r.withdraw()
-    yield r
-    try:
-        r.destroy()
-    except Exception:
-        pass
+def root(tk_root):
+    yield tk_root
 
 
 @pytest.fixture()
@@ -61,6 +55,20 @@ def _flush(root):
 def _type(widget, text):
     widget.delete("1.0", "end")
     widget.insert("1.0", text)
+
+
+@pytest.fixture(autouse=True)
+def _autosave_guard(request, monkeypatch):
+    """Autosave-debounce (1.5s) mag tests niet mid-assert afschieten:
+    onder dozenlont kan update() >1.5s duren, waarna _autosave →
+    _save_now dirty wischt en _commit_edit de editorsessie sluit.
+    Uitzondering: TestAutosave test de debounce zelf."""
+    if getattr(request.node, "cls", None) is TestAutosave:
+        yield
+        return
+    import apps.math_studio as ms_app
+    monkeypatch.setattr(ms_app, "AUTOSAVE_MS", 3_600_000)
+    yield
 
 
 class TestEditorBasics:
@@ -196,6 +204,10 @@ class TestAutosave:
                    for d in docs for b in d.get("blocks", []))
 
     def test_failed_save_keeps_dirty(self, studio, root, monkeypatch):
+        # Net als in stress: autosave-timer mag niet tijdens _flush
+        # afgaan, anders is dirty al False voor de gefaalde save.
+        import apps.math_studio as ms_app
+        monkeypatch.setattr(ms_app, "AUTOSAVE_MS", 60000)
         studio.add_block("question", "Fail test")
         _flush(root)
         import core.math_studio as mst
@@ -211,6 +223,11 @@ class TestAutosave:
         assert studio._dirty is True
         assert "mislukt" in studio.save_badge.cget("text").lower() \
             or studio._dirty
+        # Fixture-teardown (_on_close) toont askyesnocancel zolang
+        # dirty=True — dat blokkeert headless. Herstel de save zodat
+        # het document netjes opgeslagen en dirty=False is.
+        monkeypatch.undo()
+        assert studio._save_now() is True
 
     def test_undo_after_autosave(self, studio, root):
         studio.add_block("question", "Persist")
@@ -543,11 +560,357 @@ class TestFormulaWorkflow:
         assert b"\xe2\x9f\xa6" not in raw  # '⟦' UTF-8
 
 
+class TestDocumentStorage:
+    """B6-MS1 — corrupt-load en dataveiligheid van documentopslag.
+
+    Elke test monkeypatch't ``core.math_studio.DOCUMENT_FILE`` naar een
+    unieke bestandsnaam zodat de gedeelde data-dir niet vervuild raakt.
+    """
+
+    @pytest.fixture()
+    def docfile(self, monkeypatch):
+        import core.math_studio as ms_core
+        from uuid import uuid4
+        name = f"ms_test_{uuid4().hex}.json"
+        monkeypatch.setattr(ms_core, "DOCUMENT_FILE", name)
+        return ms_core, name
+
+    def _path(self, name):
+        from core.data_store import data_dir
+        return data_dir("data") / name
+
+    def _write_raw(self, name, content: bytes):
+        p = self._path(name)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(content)
+        return p
+
+    # --- 6.1 geldig document -------------------------------------------
+    def test_valid_document_roundtrip(self, docfile):
+        ms_core, name = docfile
+        from core.math_studio import blank_document, new_block
+        doc = blank_document()
+        doc["title"] = "Ronde test"
+        doc["blocks"] = [new_block("question", "2+2?", "4", "", 3),
+                         new_block("text", "Alinea.")]
+        ms_core.save_documents([doc])
+        loaded = ms_core.load_documents()
+        assert len(loaded) == 1
+        assert loaded[0]["id"] == doc["id"]
+        assert loaded[0]["title"] == "Ronde test"
+        # blokvolgorde + content behouden
+        assert [b["type"] for b in loaded[0]["blocks"]] == \
+            ["question", "text"]
+        assert loaded[0]["blocks"][0]["points"] == 3
+
+    # --- 6.2 beschadigde JSON ------------------------------------------
+    @pytest.mark.parametrize("payload", [
+        b'{"blocks": [',                 # onvolledig
+        b'{{{ niet-json',                # ongeldige syntax
+        b'"unterminated',                # string zonder sluiting
+        b'\xff\xfe binary garbage',      # geen utf-8/json
+    ])
+    def test_corrupt_json_returns_empty_and_backs_up(self, docfile,
+                                                     payload):
+        ms_core, name = docfile
+        self._write_raw(name, payload)
+        docs = ms_core.load_documents()
+        assert docs == []
+        # corrupt origineel is bewaard als .v1.bak — geen stil verlies
+        backup = self._path(name + ms_core.BACKUP_SUFFIX)
+        assert backup.exists()
+        assert backup.read_bytes() == payload
+        # origineel bestand is onaangeroerd (load schrijft nooit)
+        assert self._path(name).read_bytes() == payload
+
+    def test_empty_file_is_safe(self, docfile):
+        ms_core, name = docfile
+        self._write_raw(name, b"")
+        assert ms_core.load_documents() == []
+
+    @pytest.mark.parametrize("payload", [
+        b"{}", b"123", b'"tekst"', b"null", b"true",
+    ])
+    def test_non_list_top_level_backs_up_and_returns_empty(
+            self, docfile, payload):
+        """6.4 — onjuist schema → backup + lege lijst, geen overschrijven."""
+        ms_core, name = docfile
+        self._write_raw(name, payload)
+        assert ms_core.load_documents() == []
+        backup = self._path(name + ms_core.BACKUP_SUFFIX)
+        assert backup.exists()
+        assert backup.read_bytes() == payload
+
+    def test_corrupt_sibling_does_not_affect_valid_docs(self, docfile):
+        """6.4 — één corrupt document mag geldige blokken niet détruiren."""
+        ms_core, name = docfile
+        from core.math_studio import blank_document, new_block
+        good = blank_document()
+        good["blocks"] = [new_block("question", "OK?", "1")]
+        raw = b'[{"id": "ok", "bogus": true}, {"id": "broken", '
+        # handmatig: geldige dict + corrette dict in één bestand
+        import json as _json
+        docs_raw = [_json.loads(_json.dumps(good)), 42, "rommel"]
+        self._write_raw(name, _json.dumps(docs_raw).encode())
+        loaded = ms_core.load_documents()
+        # dict-documenten overleven; non-dict items worden doorgegeven
+        # (bestaand contract — test_non_dict_items_passthrough)
+        assert any(isinstance(d, dict) and d.get("id") == good["id"]
+                   for d in loaded)
+
+    def test_non_dict_items_passthrough_documented(self, docfile):
+        """Bestaand contract: non-dict items in de lijst blijven behouden.
+
+        Bekende beperking — geen dataverlies (items blijven in bestand),
+        maar de UI moet ermee om kunnen gaan. Als dit faalt, is dat een
+        apart teardown-item, geen stil dataverlies.
+        """
+        ms_core, name = docfile
+        self._write_raw(name, b'[42, "x", null]')
+        loaded = ms_core.load_documents()
+        assert loaded == [42, "x", None]
+
+    def test_save_after_corrupt_load_preserves_backup(self, docfile):
+        """6.4 — autosave na corruptie overschrijft niet zonder backup."""
+        ms_core, name = docfile
+        payload = b'{"blocks": [TRUNCATED'
+        self._write_raw(name, payload)
+        docs = ms_core.load_documents()          # → [] + backup
+        ms_core.save_documents(docs)             # lege lijst opslaan
+        # bestand is nu geldig/leeg...
+        assert ms_core.read_json(name, "MISS") == []
+        # ...maar corrupt origineel is nog steeds herstambar
+        backup = self._path(name + ms_core.BACKUP_SUFFIX)
+        assert backup.read_bytes() == payload
+
+    def test_question_bank_corrupt_backed_up(self, monkeypatch):
+        import core.math_studio as ms_core
+        from uuid import uuid4
+        name = f"ms_q_{uuid4().hex}.json"
+        monkeypatch.setattr(ms_core, "QUESTION_FILE", name)
+        from core.data_store import data_dir
+        path = data_dir("data") / name
+        path.write_bytes(b'{"oops":')
+        assert ms_core.load_question_bank() == []
+        assert (data_dir("data") /
+                (name + ms_core.BACKUP_SUFFIX)).exists()
+
+
+class TestAutosaveAndRetry:
+    """B6-MS1 stap 5 — opslagfouten mogen dirty-state en data niet verliezen."""
+
+    def test_failed_save_keeps_dirty_and_retry_succeeds(
+            self, studio, root, monkeypatch, tmp_path):
+        import core.math_studio as ms_core
+        from uuid import uuid4
+        # isoleer opslagbestand
+        name = f"ms_auto_{uuid4().hex}.json"
+        monkeypatch.setattr(ms_core, "DOCUMENT_FILE", name)
+        # apps.math_studio gebruikt de naar core gemimporteerde
+        # save_documents — patch op module-niveau van apps
+        import apps.math_studio as ms_app
+
+        studio.add_block("question", "2+2?")
+        _flush(root)
+        assert studio._dirty is True
+
+        real_save = ms_app.save_documents
+        calls = {"n": 0}
+
+        def flaky(documents):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return False          # eerste save "mislukt"
+            return real_save(documents)
+
+        monkeypatch.setattr(ms_app, "save_documents", flaky)
+        assert studio._save_now() is False
+        assert studio._dirty is True           # dirty behouden
+        assert "mislukt" in studio.status.cget("text")
+
+        # retry (de _retry_job-timer omzeild door direct aanroepen)
+        monkeypatch.setattr(ms_app, "save_documents", real_save)
+        studio._retry_job = None
+        studio._retry_save()
+        assert studio._dirty is False
+        # self.documents kan ook older gedeelde docs bevatten → selecteer
+        # ons document op id
+        ours = [d for d in ms_core.load_documents()
+                if d.get("id") == studio.document["id"]]
+        assert ours and ours[0]["blocks"]
+
+    def test_failed_write_preserves_previous_file(
+            self, studio, root, monkeypatch):
+        """Een mislukte write overschrijft het laatste goede bestand niet."""
+        import core.math_studio as ms_core
+        import apps.math_studio as ms_app
+        from uuid import uuid4
+        name = f"ms_prev_{uuid4().hex}.json"
+        monkeypatch.setattr(ms_core, "DOCUMENT_FILE", name)
+
+        studio.add_block("question", "Eerste versie?")
+        _flush(root)
+        assert studio._save_now() is True
+        doc_id = studio.document["id"]
+
+        def _ours():
+            return [d for d in ms_core.load_documents()
+                    if d.get("id") == doc_id]
+
+        first = _ours()
+        assert first and first[0]["blocks"]
+
+        # nieuw blok toevoegen + opslaan terwijl write faalt
+        studio.add_block("text", "Extra alinea.")
+        _flush(root)
+        real_write = ms_core.write_json
+        monkeypatch.setattr(ms_core, "write_json",
+                            lambda *a, **k: False)
+        assert studio._save_now() is False
+        monkeypatch.setattr(ms_core, "write_json", real_write)
+
+        # bestand bevat nog steeds de vorige versie
+        still = _ours()
+        assert len(still[0]["blocks"]) == 1  # alleen de vraag
+        # retry met werkende write → nieuwe versie wint
+        assert studio._save_now() is True
+        now = _ours()
+        assert len(now[0]["blocks"]) == 2
+
+    def test_no_tmp_files_left_after_save(self, studio, root,
+                                          monkeypatch):
+        """Atomic write laat geen .tmp-bestanden achter."""
+        import core.math_studio as ms_core
+        from uuid import uuid4
+        from core.data_store import data_dir
+        name = f"ms_tmp_{uuid4().hex}.json"
+        monkeypatch.setattr(ms_core, "DOCUMENT_FILE", name)
+        studio.add_block("question", "Check?")
+        _flush(root)
+        assert studio._save_now() is True
+        leftovers = [p.name for p in data_dir("data").glob("*.tmp")
+                     if name.split(".")[0] in p.name]
+        assert leftovers == []
+
+
 def _flush_current(studio):
     try:
         studio.window.update()
     except Exception:
         pass
+
+
+class TestCloseSaveFailure:
+    """B6-MS6 — _on_close mag bij een mislukte save géén data laten
+    verloren gaan: annuleren houdt het venster open, 'sluiten zonder
+    opslaan' is een expliciete keuze, retry kan nog slagen."""
+
+    def _make_dirty(self, studio, root):
+        studio.add_block("question", "2+2?")
+        _flush(root)
+        assert studio._dirty is True
+
+    def _patch_save_fail(self, monkeypatch):
+        import apps.math_studio as ms_app
+        monkeypatch.setattr(ms_app, "save_documents",
+                            lambda docs: False)
+
+    def _patch_dialog(self, monkeypatch, choice):
+        import tkinter.messagebox as tk_mb
+        seen = []
+        monkeypatch.setattr(
+            tk_mb, "askyesnocancel",
+            lambda *a, **k: seen.append((a, k)) or choice)
+        return seen
+
+    def _spy_destroy(self, studio, monkeypatch):
+        calls = []
+        monkeypatch.setattr(studio.window, "destroy",
+                            lambda *a, **k: calls.append(1))
+        return calls
+
+    def test_cancel_close_keeps_window_and_dirty(
+            self, studio, root, monkeypatch):
+        self._make_dirty(studio, root)
+        self._patch_save_fail(monkeypatch)
+        seen = self._patch_dialog(monkeypatch, None)  # Annuleren
+        destroyed = self._spy_destroy(studio, monkeypatch)
+        studio._on_close()
+        assert seen, "keuze-dialoog had getoond moeten worden"
+        assert destroyed == []
+        assert studio._dirty is True
+        # autosave is hervat — dirty-state blijft retrybaar
+        assert studio._save_job is not None
+
+    def test_retry_then_success_closes(self, studio, root, monkeypatch):
+        import apps.math_studio as ms_app
+        import core.math_studio as ms_core
+        self._make_dirty(studio, root)
+        real_save = ms_app.save_documents
+        calls = {"n": 0}
+
+        def flaky(documents):
+            calls["n"] += 1
+            return False if calls["n"] == 1 else real_save(documents)
+
+        monkeypatch.setattr(ms_app, "save_documents", flaky)
+        seen = self._patch_dialog(monkeypatch, True)  # Ja=retry
+        destroyed = self._spy_destroy(studio, monkeypatch)
+        studio._on_close()
+        assert len(seen) == 1
+        assert destroyed == [1]
+        assert studio._dirty is False
+        ours = [d for d in ms_core.load_documents()
+                if d.get("id") == studio.document["id"]]
+        assert ours and ours[0]["blocks"]
+
+    def test_explicit_discard_closes_without_save(
+            self, studio, root, monkeypatch):
+        import apps.math_studio as ms_app
+        import core.math_studio as ms_core
+        self._make_dirty(studio, root)
+        self._patch_save_fail(monkeypatch)
+        seen = self._patch_dialog(monkeypatch, False)  # Nee=verwerpen
+        destroyed = self._spy_destroy(studio, monkeypatch)
+        studio._on_close()
+        assert len(seen) == 1
+        assert destroyed == [1]          # expliciet gesloten
+        # document is NIET weggeschreven
+        ours = [d for d in ms_core.load_documents()
+                if d.get("id") == studio.document["id"]
+                and d.get("blocks")]
+        assert ours == []
+
+    def test_clean_document_closes_without_dialog(
+            self, studio, root, monkeypatch):
+        # niet dirty → geen dialoog, gewoon destroy
+        studio.document["blocks"] = []
+        _flush(root)
+        studio._dirty = False
+        self._patch_save_fail(monkeypatch)
+        seen = self._patch_dialog(monkeypatch, None)
+        destroyed = self._spy_destroy(studio, monkeypatch)
+        studio._on_close()
+        assert seen == []
+        assert destroyed == [1]
+
+    def test_persistent_failure_user_can_still_cancel(
+            self, studio, root, monkeypatch):
+        """Zelfs na herhaald 'Ja' blijft annuleren altijd mogelijk —
+        de loop is eindig per gebruikerskeuze, niet oneindig."""
+        self._make_dirty(studio, root)
+        self._patch_save_fail(monkeypatch)
+        choices = iter([True, True, None])  # Ja, Ja, Annuleren
+        import tkinter.messagebox as tk_mb
+        seen = []
+        monkeypatch.setattr(
+            tk_mb, "askyesnocancel",
+            lambda *a, **k: seen.append(1) or next(choices))
+        destroyed = self._spy_destroy(studio, monkeypatch)
+        studio._on_close()
+        assert len(seen) == 3          # twee retries + annuleren
+        assert destroyed == []
+        assert studio._dirty is True
 
 
 if __name__ == "__main__":

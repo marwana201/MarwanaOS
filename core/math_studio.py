@@ -1,6 +1,8 @@
 """Persistent worksheet model, correct question generation and PDF output."""
 from __future__ import annotations
 
+import json
+import os
 from fractions import Fraction
 from pathlib import Path
 from random import randint
@@ -42,6 +44,24 @@ def _backup_once(filename):
         pass
 
 
+def _backup_if_corrupt(filename):
+    """Niet-lege file die geen geldige JSON is → bewaar origineel.
+
+    ``read_json`` valt terug op het default bij decode-fouten; zonder
+    deze backup zou een volgende ``save_*`` het corrupte origineel
+    stilzwijgend overschrijven.
+    """
+    try:
+        path = data_dir("data") / filename
+        if not path.is_file():
+            return
+        raw = path.read_bytes()
+        if raw.strip():
+            json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError):
+        _backup_once(filename)
+
+
 def _migrate_items(raw, item_migrator, is_v2_check):
     """Migreer een lijst items; return (items, any_changed)."""
     if not isinstance(raw, list):
@@ -68,8 +88,10 @@ def blank_document():
 
 
 def load_documents():
+    _backup_if_corrupt(DOCUMENT_FILE)
     raw = read_json(DOCUMENT_FILE, [])
-    if raw and not isinstance(raw, list):
+    if not isinstance(raw, list):
+        _backup_once(DOCUMENT_FILE)
         try:
             from core.logger import get_logger
             get_logger("MathStudio").warning(
@@ -112,8 +134,10 @@ def save_documents(documents):
 
 
 def load_question_bank():
+    _backup_if_corrupt(QUESTION_FILE)
     raw = read_json(QUESTION_FILE, [])
-    if raw and not isinstance(raw, list):
+    if not isinstance(raw, list):
+        _backup_once(QUESTION_FILE)
         try:
             from core.logger import get_logger
             get_logger("MathStudio").warning(
@@ -724,6 +748,17 @@ def draw_document_pdf(document, path, answers=False):
         else:
             y += line * 2
     pages.append(image)
+    path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    pages[0].save(path, "PDF", resolution=150, save_all=True, append_images=pages[1:])
+    # Atomic outlets: mislukte save mag geen half PDF achterlaten.
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        pages[0].save(tmp, "PDF", resolution=150, save_all=True,
+                      append_images=pages[1:])
+        os.replace(tmp, path)
+    finally:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
     return path

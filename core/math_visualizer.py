@@ -805,6 +805,289 @@ _W, _H = 640, 420
 _ML, _MR, _MT, _MB = 56, 20, 24, 44
 
 
+# ---------------------------------------------------------------------
+# MS19: meetkundige figuurtypen (onderbouw)
+# ---------------------------------------------------------------------
+
+# Bekende geldige kubus-uitslagen (celcoördinaten op een raster).
+#_variant 0_: band van 4 + flap boven 2e + flap onder 3e.
+#_variant 1_: Grieks kruis (plus).
+#_variant 2_: T-vorm (rij van 3, 3 flappen op midden).
+_NETS_VALID = (
+    ((0, 0), (1, 0), (2, 0), (3, 0), (1, -1), (2, 1)),
+    ((1, -1), (1, 0), (1, 1), (1, 2), (0, 1), (2, 1)),
+    ((0, 0), (1, 0), (2, 0), (1, -1), (1, 1), (1, 2)),
+)
+# Bekend ongeldige uitslagen (voor "herken de onjuiste"-vragen).
+_NETS_INVALID = (
+    ((0, 0), (1, 0), (2, 0), (0, 1), (1, 1), (2, 1)),  # 2×3 rechthoek
+    ((0, 0), (1, 0), (4, 0), (5, 0), (6, 0), (7, 0)),  # niet-aaneengesloten
+    ((0, 0), (0, 1), (0, 2), (1, 2), (2, 2), (2, 3)),  # onmogelijke vouw
+)
+
+
+def _net_connected(cells) -> bool:
+    """Zes cellen rand-aaneengesloten?"""
+    s = set(cells)
+    if len(s) != 6:
+        return False
+    seen = {next(iter(s))}
+    stack = list(seen)
+    while stack:
+        cx, cy = stack.pop()
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            n = (cx + dx, cy + dy)
+            if n in s and n not in seen:
+                seen.add(n)
+                stack.append(n)
+    return len(seen) == 6
+
+
+def gen_cube_net(variant: int = 0, invalid: bool = False
+                 ) -> MathVisualization:
+    """Kubusuitslag als raster van zes vierkante vlakken.
+
+    ``variant`` kiest een deterministische-layout; ``invalid=True``
+    levert een bekende ongeldige uitslag (voor herken-vragen).
+
+    Validatie: gecureerde lijsten + connectiviteitscheck. Geen
+    volledige vouwsimulator met vlakoriëntaties — eerlijke beperking.
+    """
+    if invalid:
+        cells = _NETS_INVALID[variant % len(_NETS_INVALID)]
+        title = "Uitslag (onjuist)"
+        vclass = "gecureerd_ongeldig"
+    else:
+        cells = _NETS_VALID[variant % len(_NETS_VALID)]
+        title = "Kubusuitslag"
+        vclass = "gecureerd_geldig"
+    cells = tuple(sorted(tuple(c) for c in cells))
+    return MathVisualization(
+        visualization_type="cube_net",
+        title=title,
+        description="Zes gelijke vierkanten — vouwtot een kubus"
+                    if not invalid else
+                    "Deze uitslag kan NIET tot een kubus worden gevouwen",
+        parameters={"variant": variant % (len(_NETS_INVALID)
+                                           if invalid
+                                           else len(_NETS_VALID)),
+                    "valid_net": not invalid,
+                    "validation_class": vclass},
+        objects=({"kind": "net_cells", "cells": cells,
+                  "cell": 1.0},),
+        validation=_base_validation(
+            checks=["zes_vlakken", "rand_connected" if
+                    _net_connected(cells) else "niet_verbonden"],
+            # 'is_valid_net' = vouwwaarheid (bekende nets), niet
+            # alleen rand-connectiviteit.
+            is_valid_net=(not invalid) and _net_connected(cells),
+            validation_class=vclass))
+
+
+def gen_axes(points=None, segments=None, vectors=None, *,
+             bounds=None, title="Assenstelsel") -> MathVisualization:
+    """Assenstelsel met optionele punten, lijnstukken en vectoren.
+
+    ``points``: [(x, y, "label"), ...]; ``segments``: [((x,y),(x,y))];
+    ``vectors``: [((x,y),(x,y),"label")]. Alle coördinaten moeten
+    reëel zijn; ``bounds`` = (xmin, xmax, ymin, ymax).
+    """
+    pts, segs, vecs = [], [], []
+    for p in (points or [])[:12]:
+        try:
+            x, y = float(p[0]), float(p[1])
+            lab = str(p[2]) if len(p) > 2 else ""
+        except (TypeError, ValueError, IndexError):
+            continue
+        if math.isfinite(x) and math.isfinite(y) and abs(x) <= 100 \
+                and abs(y) <= 100:
+            pts.append((x, y, lab))
+    for sg in (segments or [])[:12]:
+        try:
+            a, b = sg[0], sg[1]
+            segs.append(((float(a[0]), float(a[1])),
+                         (float(b[0]), float(b[1]))))
+        except (TypeError, ValueError, IndexError):
+            continue
+    for vv in (vectors or [])[:8]:
+        try:
+            a, b = vv[0], vv[1]
+            lab = str(vv[2]) if len(vv) > 2 else ""
+            vecs.append(((float(a[0]), float(a[1])),
+                         (float(b[0]), float(b[1])), lab))
+        except (TypeError, ValueError, IndexError):
+            continue
+    if bounds is not None:
+        xmin, xmax, ymin, ymax = (float(v) for v in bounds)
+        if not all(map(math.isfinite, (xmin, xmax, ymin, ymax))) \
+                or xmax <= xmin or ymax <= ymin:
+            bounds = None
+    if bounds is None:
+        xs = [p[0] for p in pts] + [q[0] for s in segs for q in s] \
+            + [q[0] for v2 in vecs for q in v2[:2]]
+        ys = [p[1] for p in pts] + [q[1] for s in segs for q in s] \
+            + [q[1] for v2 in vecs for q in v2[:2]]
+        xs = xs or [0]
+        ys = ys or [0]
+        xmin, xmax = min(xs) - 2, max(xs) + 2
+        ymin, ymax = min(ys) - 2, max(ys) + 2
+        if xmax - xmin < 8:
+            c = (xmin + xmax) / 2
+            xmin, xmax = c - 4, c + 4
+        if ymax - ymin < 8:
+            c = (ymin + ymax) / 2
+            ymin, ymax = c - 4, c + 4
+    return MathVisualization(
+        visualization_type="axes",
+        title=title,
+        description="Assenstelsel met punten en vectoren",
+        parameters={"points": len(pts), "segments": len(segs),
+                    "vectors": len(vecs)},
+        objects=({"kind": "axes_frame",
+                  "xmin": xmin, "xmax": xmax,
+                  "ymin": ymin, "ymax": ymax},
+                 {"kind": "points", "items": tuple(pts)},
+                 {"kind": "segments", "items": tuple(segs)},
+                 {"kind": "vectors", "items": tuple(vecs)}),
+        axes={"x": {"min": xmin, "max": xmax},
+              "y": {"min": ymin, "max": ymax},
+              "x_ticks": _nice_ticks(xmin, xmax, 6),
+              "y_ticks": _nice_ticks(ymin, ymax, 6)},
+        validation=_base_validation(
+            checks=["coordinaten_eindig", "bounds_valide"],
+            points=len(pts)))
+
+
+def gen_cuboid(length: float, width: float, height: float,
+               unit: str = "dm") -> MathVisualization:
+    """Schematische balk met afmetingen (géén exacte projectie)."""
+    try:
+        l, w, h = (float(length), float(width), float(height))
+    except (TypeError, ValueError):
+        raise ExprError("ongeldige afmetingen")
+    if not all(math.isfinite(v) and v > 0 for v in (l, w, h)):
+        raise ExprError("afmetingen moeten positief en eindig zijn")
+    if max(l, w, h) > 1e4:
+        raise ExprError("afmetingen te groot")
+    return MathVisualization(
+        visualization_type="cuboid",
+        title="Balk (schematisch)",
+        description=f"Balk {l:g} × {w:g} × {h:g} {unit} — "
+                    "schematische weergave, geen exacte projectie",
+        mathematical_expression=f"{l:g} × {w:g} × {h:g}",
+        parameters={"l": l, "w": w, "h": h, "unit": unit},
+        objects=({"kind": "cuboid_dims", "l": l, "w": w, "h": h,
+                  "unit": unit},),
+        validation=_base_validation(
+            checks=["afmetingen_positief", "eindig"],
+            dims=(l, w, h)))
+
+
+def gen_clock(hour: int, minute: int = 0) -> MathVisualization:
+    """Klok met uur- en minuutwijzer."""
+    try:
+        h, m = int(hour) % 12, int(minute) % 60
+    except (TypeError, ValueError):
+        raise ExprError("ongeldig tijdstip")
+    return MathVisualization(
+        visualization_type="clock",
+        title="Klok",
+        description=f"Wijzerstand {h}:{m:02d}",
+        mathematical_expression=f"{h}:{m:02d}",
+        parameters={"hour": h, "minute": m},
+        objects=({"kind": "clock_hands", "hour": h, "minute": m},),
+        validation=_base_validation(checks=["tijd_valide"]))
+
+
+def _transform_points(kind, points, params):
+    """Exacte geometrische transformatie (MS20).
+
+    ``points``: [(x, y), ...] ENTEROS. Retourneert (image_points,
+    axis_info) of None bij ongeldige invoer. Alle operaties zijn
+    exact (alleen 90/180/270°, entirely assen-parallelle spiegels
+    en translaties — geen irrationele coordinaten).
+    """
+    pts = []
+    for p in points:
+        try:
+            x, y = int(round(float(p[0]))), int(round(float(p[1])))
+        except (TypeError, ValueError, IndexError):
+            return None
+        if abs(x) > 1000 or abs(y) > 1000:
+            return None
+        pts.append((x, y))
+    if not pts or len(pts) > 12:
+        return None
+    axis = None
+    if kind == "mirror_x":
+        img = [(x, -y) for x, y in pts]
+        axis = ("hline", 0.0)
+    elif kind == "mirror_y":
+        img = [(-x, y) for x, y in pts]
+        axis = ("vline", 0.0)
+    elif kind == "mirror_v":
+        c = float(params.get("c", 0))
+        img = [(int(round(2 * c - x)), y) for x, y in pts]
+        axis = ("vline", c)
+    elif kind == "mirror_h":
+        c = float(params.get("c", 0))
+        img = [(x, int(round(2 * c - y))) for x, y in pts]
+        axis = ("hline", c)
+    elif kind == "rotate":
+        deg = int(params.get("deg", 90))
+        cx, cy = (float(params.get("cx", 0)),
+                  float(params.get("cy", 0)))
+        if deg not in (90, 180, 270, -90, -180, -270):
+            return None
+        # (x,y) -> (-y,x) is +90° tegen de klok in (wiskundige
+        # oriëntatie); de prompt bepaalt de conventie.
+        img = []
+        for x, y in pts:
+            dx, dy = x - cx, y - cy
+            if deg in (90, -270):
+                nx, ny = -dy, dx
+            elif deg in (180, -180):
+                nx, ny = -dx, -dy
+            else:  # 270 / -90
+                nx, ny = dy, -dx
+            img.append((int(round(cx + nx)), int(round(cy + ny))))
+        axis = ("center", (cx, cy), deg)
+    elif kind == "translate":
+        dx, dy = int(params.get("dx", 0)), int(params.get("dy", 0))
+        if dx == 0 and dy == 0:
+            return None
+        img = [(x + dx, y + dy) for x, y in pts]
+        axis = ("vector", (dx, dy))
+    else:
+        return None
+    return pts, img, axis
+
+
+def gen_transform(kind: str, points, params: dict | None = None,
+                  title: str = "Transformatie") -> MathVisualization:
+    """Figuur + beeld onder een exacte transformatie (MS20)."""
+    res = _transform_points(kind, points, params or {})
+    if res is None:
+        raise ExprError(f"ongeldige transformatie: {kind}")
+    orig, img, axis = res
+    allx = [p[0] for p in orig + img]
+    ally = [p[1] for p in orig + img]
+    return MathVisualization(
+        visualization_type="transform",
+        title=title,
+        description=f"{kind}: origineel → beeld",
+        parameters={"kind": kind, **dict(params or {}),
+                    "n_points": len(orig)},
+        objects=({"kind": "transform_fig",
+                  "original": tuple(orig), "image": tuple(img),
+                  "axis": axis},),
+        axes={"x": {"min": min(allx) - 2, "max": max(allx) + 2},
+              "y": {"min": min(ally) - 2, "max": max(ally) + 2}},
+        validation=_base_validation(
+            checks=["exacte_coordinaten", "soort_valide"],
+            points=len(orig)))
+
+
 def _esc(s: str) -> str:
     return (str(s).replace("&", "&amp;").replace("<", "&lt;")
             .replace(">", "&gt;").replace('"', "&quot;"))
@@ -1182,9 +1465,323 @@ def _render_algebra_tiles(v: MathVisualization) -> str:
     return "\n".join(out)
 
 
+def _svg_head(W2, H2):
+    return [f'<svg xmlns="http://www.w3.org/2000/svg" '
+            f'viewBox="0 0 {W2} {H2}" width="{W2}" height="{H2}" '
+            f'font-family="Segoe UI, sans-serif">',
+            f'<rect width="{W2}" height="{H2}" fill="#FFFFFF"/>']
+
+
+def _render_cube_net(v: MathVisualization) -> str:
+    W2, H2 = 480, 320
+    cells = next(o for o in v.objects
+                 if o["kind"] == "net_cells")["cells"]
+    xs = [c[0] for c in cells]
+    ys = [c[1] for c in cells]
+    x0, y0 = min(xs) - 0.6, min(ys) - 0.6
+    x1, y1 = max(xs) + 1.6, max(ys) + 1.6
+    s = min((W2 - 80) / (x1 - x0), (H2 - 70) / (y1 - y0), 90)
+    ox = (W2 - s * (x1 - x0)) / 2
+    oy = (H2 - s * (y1 - y0)) / 2 + 10
+
+    def X(x):
+        return ox + (x - x0) * s
+
+    def Y(y):
+        return oy + (y - y0) * s
+
+    out = _svg_head(W2, H2)
+    for cx, cy in cells:
+        out.append(f'<rect x="{X(cx):.1f}" y="{Y(cy):.1f}" '
+                   f'width="{s:.1f}" height="{s:.1f}" fill="#DBEAFE" '
+                   f'stroke="#2563EB" stroke-width="1.6"/>')
+    out.append(f'<text x="{W2 / 2}" y="{H2 - 8}" font-size="12" '
+               f'fill="#374151" text-anchor="middle">'
+               f'{_esc(v.title)}</text>')
+    out.append('</svg>')
+    return "\n".join(out)
+
+
+def _render_axes(v: MathVisualization) -> str:
+    frame = next(o for o in v.objects
+                 if o["kind"] == "axes_frame")
+    xmin, xmax = frame["xmin"], frame["xmax"]
+    ymin, ymax = frame["ymin"], frame["ymax"]
+    W2, H2 = 480, 400
+    ML, MR, MT, MB = 44, 16, 16, 36
+    pw, ph = W2 - ML - MR, H2 - MT - MB
+    xr, yr = xmax - xmin, ymax - ymin
+    x0, x1 = xmin - xr * 0.06, xmax + xr * 0.06
+    y0, y1 = ymin - yr * 0.06, ymax + yr * 0.06
+
+    def X(x):
+        return ML + (x - x0) / (x1 - x0) * pw
+
+    def Y(y):
+        return MT + ph - (y - y0) / (y1 - y0) * ph
+
+    out = _svg_head(W2, H2)
+    out.append(f'<defs><marker id="arr" markerWidth="8" '
+               f'markerHeight="8" refX="6" refY="3" orient="auto">'
+               f'<path d="M0,0 L6,3 L0,6 Z" fill="#2563EB"/>'
+               f'</marker></defs>')
+    # assen door nul als die binnen bereik ligt
+    if xmin <= 0 <= xmax:
+        out.append(f'<line x1="{X(0):.1f}" y1="{Y(y0):.1f}" '
+                   f'x2="{X(0):.1f}" y2="{Y(y1):.1f}" '
+                   f'stroke="#9CA3AF" stroke-width="1"/>')
+    if ymin <= 0 <= ymax:
+        out.append(f'<line x1="{X(x0):.1f}" y1="{Y(0):.1f}" '
+                   f'x2="{X(x1):.1f}" y2="{Y(0):.1f}" '
+                   f'stroke="#9CA3AF" stroke-width="1"/>')
+    # hoofdassen met pijltje
+    if ymin <= 0 <= ymax:
+        out.append(f'<line x1="{X(x0):.1f}" y1="{Y(0):.1f}" '
+                   f'x2="{X(x1):.1f}" y2="{Y(0):.1f}" '
+                   f'stroke="#111827" stroke-width="1.6" '
+                   f'marker-end="url(#arr)"/>')
+        out.append(f'<text x="{X(x1) - 4:.1f}" y="{Y(0) - 6:.1f}" '
+                   f'font-size="12" fill="#111827">x</text>')
+    if xmin <= 0 <= xmax:
+        out.append(f'<line x1="{X(0):.1f}" y1="{Y(y1):.1f}" '
+                   f'x2="{X(0):.1f}" y2="{Y(y0):.1f}" '
+                   f'stroke="#111827" stroke-width="1.6" '
+                   f'marker-end="url(#arr)"/>')
+        out.append(f'<text x="{X(0) + 6:.1f}" y="{Y(y1) + 14:.1f}" '
+                   f'font-size="12" fill="#111827">y</text>')
+    # ticks
+    for tk in v.axes.get("x_ticks") or []:
+        if xmin <= tk <= xmax and tk != 0:
+            out.append(f'<line x1="{X(tk):.1f}" y1="{Y(0) - 3:.1f}" '
+                       f'x2="{X(tk):.1f}" y2="{Y(0) + 3:.1f}" '
+                       f'stroke="#9CA3AF"/>')
+            out.append(f'<text x="{X(tk):.1f}" y="{Y(0) + 16:.1f}" '
+                       f'font-size="9" fill="#6B7280" '
+                       f'text-anchor="middle">{_esc(f"{tk:g}")}</text>')
+    for tk in v.axes.get("y_ticks") or []:
+        if ymin <= tk <= ymax and tk != 0:
+            out.append(f'<line x1="{X(0) - 3:.1f}" y1="{Y(tk):.1f}" '
+                       f'x2="{X(0) + 3:.1f}" y2="{Y(tk):.1f}" '
+                       f'stroke="#9CA3AF"/>')
+            out.append(f'<text x="{X(0) - 6:.1f}" y="{Y(tk) + 3:.1f}" '
+                       f'font-size="9" fill="#6B7280" '
+                       f'text-anchor="end">{_esc(f"{tk:g}")}</text>')
+    for o in v.objects:
+        if o["kind"] == "segments":
+            for a, b in o["items"]:
+                out.append(f'<line x1="{X(a[0]):.1f}" y1="{Y(a[1]):.1f}"'
+                           f' x2="{X(b[0]):.1f}" y2="{Y(b[1]):.1f}" '
+                           f'stroke="#2563EB" stroke-width="1.8"/>')
+        elif o["kind"] == "vectors":
+            for a, b, lab in o["items"]:
+                out.append(f'<line x1="{X(a[0]):.1f}" y1="{Y(a[1]):.1f}"'
+                           f' x2="{X(b[0]):.1f}" y2="{Y(b[1]):.1f}" '
+                           f'stroke="#DC2626" stroke-width="2" '
+                           f'marker-end="url(#arr)"/>')
+                if lab:
+                    out.append(f'<text x="{X(b[0]) + 6:.1f}" '
+                               f'y="{Y(b[1]) - 6:.1f}" font-size="12" '
+                               f'fill="#DC2626" font-weight="600">'
+                               f'{_esc(lab)}</text>')
+        elif o["kind"] == "points":
+            for px, py, lab in o["items"]:
+                out.append(f'<circle cx="{X(px):.1f}" cy="{Y(py):.1f}" '
+                           f'r="4.5" fill="#2563EB" stroke="#FFFFFF" '
+                           f'stroke-width="1.2"/>')
+                if lab:
+                    out.append(f'<text x="{X(px) + 8:.1f}" '
+                               f'y="{Y(py) - 6:.1f}" font-size="12" '
+                               f'fill="#111827" font-weight="600">'
+                               f'{_esc(lab)}</text>')
+    out.append(f'<text x="{W2 / 2}" y="{H2 - 6}" font-size="11" '
+               f'fill="#374151" text-anchor="middle">'
+               f'{_esc(v.title)}</text>')
+    out.append('</svg>')
+    return "\n".join(out)
+
+
+def _render_cuboid(v: MathVisualization) -> str:
+    o = next(o2 for o2 in v.objects if o2["kind"] == "cuboid_dims")
+    W2, H2 = 480, 340
+    l, w, h, unit = o["l"], o["w"], o["h"], o["unit"]
+    # genormaliseerde projectie: front l×h, depth w op 30°
+    scale = min(360 / max(l, 1), 220 / max(h, 1), 160 / max(w, 1), 60)
+    fw, fh = l * scale, h * scale
+    dx, dy = w * scale * 0.55, -w * scale * 0.32
+    fx, fy = (W2 - fw) / 2 + 30, H2 - 60 - fh
+    out = _svg_head(W2, H2)
+    # zijvlak
+    out.append(f'<polygon points="{fx + fw:.1f},{fy:.1f} '
+               f'{fx + fw + dx:.1f},{fy + dy:.1f} '
+               f'{fx + fw + dx:.1f},{fy + fh + dy:.1f} '
+               f'{fx + fw:.1f},{fy + fh:.1f}" fill="#EFF6FF" '
+               f'stroke="#2563EB" stroke-width="1.6"/>')
+    # bovenvlak
+    out.append(f'<polygon points="{fx:.1f},{fy:.1f} '
+               f'{fx + fw:.1f},{fy:.1f} '
+               f'{fx + fw + dx:.1f},{fy + dy:.1f} '
+               f'{fx + dx:.1f},{fy + dy:.1f}" fill="#DBEAFE" '
+               f'stroke="#2563EB" stroke-width="1.6"/>')
+    # voorvlak
+    out.append(f'<rect x="{fx:.1f}" y="{fy:.1f}" width="{fw:.1f}" '
+               f'height="{fh:.1f}" fill="#FFFFFF" '
+               f'stroke="#2563EB" stroke-width="1.8"/>')
+    out.append(f'<text x="{fx + fw / 2:.1f}" y="{fy + fh + 18:.1f}" '
+               f'font-size="12" fill="#111827" text-anchor="middle">'
+               f'l = {l:g} {unit}</text>')
+    out.append(f'<text x="{fx - 10:.1f}" y="{fy + fh / 2:.1f}" '
+               f'font-size="12" fill="#111827" text-anchor="end">'
+               f'h = {h:g} {unit}</text>')
+    out.append(f'<text x="{fx + fw + dx / 2 + 14:.1f}" '
+               f'y="{fy + dy / 2 + fh / 2:.1f}" font-size="12" '
+               f'fill="#111827">b = {w:g} {unit}</text>')
+    out.append(f'<text x="{W2 / 2}" y="{H2 - 6}" font-size="11" '
+               f'fill="#6B7280" text-anchor="middle">'
+               f'{_esc(v.description)}</text>')
+    out.append('</svg>')
+    return "\n".join(out)
+
+
+def _render_clock(v: MathVisualization) -> str:
+    o = next(o2 for o2 in v.objects
+             if o2["kind"] == "clock_hands")
+    W2 = H2 = 300
+    cx, cy, r = W2 / 2, H2 / 2, 110
+    out = _svg_head(W2, H2)
+    out.append(f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="#FFFFFF" '
+               f'stroke="#111827" stroke-width="2.5"/>')
+    for i in range(12):
+        ang = math.radians(i * 30)
+        x1 = cx + (r - 8) * math.sin(ang)
+        y1 = cy - (r - 8) * math.cos(ang)
+        x2 = cx + r * math.sin(ang)
+        y2 = cy - r * math.cos(ang)
+        out.append(f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}"'
+                   f' y2="{y2:.1f}" stroke="#374151" stroke-width="2"/>')
+        if i % 3 == 0:
+            nx = cx + (r - 24) * math.sin(ang)
+            ny = cy - (r - 24) * math.cos(ang)
+            num = i // 3 * 3 if i else 12
+            out.append(f'<text x="{nx:.1f}" y="{ny + 4:.1f}" '
+                       f'font-size="13" fill="#111827" '
+                       f'text-anchor="middle">{num}</text>')
+    ha = math.radians((o["hour"] % 12 + o["minute"] / 60) * 30)
+    ma = math.radians(o["minute"] * 6)
+    hx = cx + (r - 34) * math.sin(ha)
+    hy = cy - (r - 34) * math.cos(ha)
+    mx = cx + (r - 16) * math.sin(ma)
+    my = cy - (r - 16) * math.cos(ma)
+    out.append(f'<line x1="{cx}" y1="{cy}" x2="{hx:.1f}" y2="{hy:.1f}" '
+               f'stroke="#111827" stroke-width="5" '
+               f'stroke-linecap="round"/>')
+    out.append(f'<line x1="{cx}" y1="{cy}" x2="{mx:.1f}" y2="{my:.1f}" '
+               f'stroke="#2563EB" stroke-width="3" '
+               f'stroke-linecap="round"/>')
+    out.append(f'<circle cx="{cx}" cy="{cy}" r="5" fill="#111827"/>')
+    out.append(f'<text x="{W2 / 2}" y="{H2 - 6}" font-size="11" '
+               f'fill="#374151" text-anchor="middle">'
+               f'{o["hour"]}:{o["minute"]:02d}</text>')
+    out.append('</svg>')
+    return "\n".join(out)
+
+
+def _render_transform(v: MathVisualization) -> str:
+    fig = next(o for o in v.objects if o["kind"] == "transform_fig")
+    orig, img, axis = fig["original"], fig["image"], fig["axis"]
+    ax = v.axes["x"], v.axes["y"]
+    xmin, xmax = ax[0]["min"], ax[0]["max"]
+    ymin, ymax = ax[1]["min"], ax[1]["max"]
+    W2, H2 = 480, 400
+    ML, MR, MT, MB = 44, 16, 16, 36
+    pw, ph = W2 - ML - MR, H2 - MT - MB
+    x0, x1 = xmin - (xmax - xmin) * 0.05, xmax + (xmax - xmin) * 0.05
+    y0, y1 = ymin - (ymax - ymin) * 0.05, ymax + (ymax - ymin) * 0.05
+
+    def X(x):
+        return ML + (x - x0) / (x1 - x0) * pw
+
+    def Y(y):
+        return MT + ph - (y - y0) / (y1 - y0) * ph
+
+    out = _svg_head(W2, H2)
+    out.append(f'<defs><marker id="arr2" markerWidth="8" '
+               f'markerHeight="8" refX="6" refY="3" orient="auto">'
+               f'<path d="M0,0 L6,3 L0,6 Z" fill="#DC2626"/>'
+               f'</marker></defs>')
+    if ymin <= 0 <= ymax:
+        out.append(f'<line x1="{X(x0):.1f}" y1="{Y(0):.1f}" '
+                   f'x2="{X(x1):.1f}" y2="{Y(0):.1f}" '
+                   f'stroke="#9CA3AF"/>')
+    if xmin <= 0 <= xmax:
+        out.append(f'<line x1="{X(0):.1f}" y1="{Y(y0):.1f}" '
+                   f'x2="{X(0):.1f}" y2="{Y(y1):.1f}" '
+                   f'stroke="#9CA3AF"/>')
+    # assen/center/vector-indicator
+    if axis and axis[0] == "hline":
+        c = axis[1]
+        out.append(f'<line x1="{X(x0):.1f}" y1="{Y(c):.1f}" '
+                   f'x2="{X(x1):.1f}" y2="{Y(c):.1f}" '
+                   f'stroke="#7C3AED" stroke-width="1.4" '
+                   f'stroke-dasharray="6 4"/>')
+        out.append(f'<text x="{X(x1) - 4:.1f}" y="{Y(c) - 5:.1f}" '
+                   f'font-size="11" fill="#7C3AED">spiegelas</text>')
+    elif axis and axis[0] == "vline":
+        c = axis[1]
+        out.append(f'<line x1="{X(c):.1f}" y1="{Y(y0):.1f}" '
+                   f'x2="{X(c):.1f}" y2="{Y(y1):.1f}" '
+                   f'stroke="#7C3AED" stroke-width="1.4" '
+                   f'stroke-dasharray="6 4"/>')
+        out.append(f'<text x="{X(c) + 5:.1f}" y="{Y(y1) + 12:.1f}" '
+                   f'font-size="11" fill="#7C3AED">spiegelas</text>')
+    elif axis and axis[0] == "center":
+        cx, cy = axis[1]
+        out.append(f'<circle cx="{X(cx):.1f}" cy="{Y(cy):.1f}" '
+                   f'r="4" fill="#DC2626"/>')
+        out.append(f'<text x="{X(cx) + 7:.1f}" y="{Y(cy) - 6:.1f}" '
+                   f'font-size="11" fill="#DC2626">M</text>')
+    elif axis and axis[0] == "vector":
+        dx, dy = axis[1]
+        out.append(f'<line x1="{X(0):.1f}" y1="{Y(0):.1f}" '
+                   f'x2="{X(dx):.1f}" y2="{Y(dy):.1f}" '
+                   f'stroke="#DC2626" stroke-width="1.6" '
+                   f'marker-end="url(#arr2)"/>')
+        out.append(f'<text x="{X(dx / 2):.1f}" y="{Y(dy / 2) - 8:.1f}" '
+                   f'font-size="11" fill="#DC2626" '
+                   f'text-anchor="middle">v</text>')
+    # figuren: origineel ongetrokken, beeld gestippeld
+    for coll, dash, fill in ((orig, None, "#2563EB"),
+                             (img, "5 4", "#FFFFFF")):
+        if len(coll) >= 3:
+            path = " ".join(f"{X(x):.1f},{Y(y):.1f}" for x, y in coll)
+            out.append(f'<polygon points="{path}" fill="{fill}" '
+                       f'stroke="{fill if dash is None else "#2563EB"}"'
+                       f' stroke-width="1.8"'
+                       + (f' stroke-dasharray="{dash}"' if dash else "")
+                       + '/>')
+        for x, y in coll:
+            out.append(f'<circle cx="{X(x):.1f}" cy="{Y(y):.1f}" '
+                       f'r="4" fill="{fill}" stroke="#111827" '
+                       f'stroke-width="1"/>')
+    out.append(f'<text x="{W2 / 2}" y="{H2 - 6}" font-size="11" '
+               f'fill="#374151" text-anchor="middle">'
+               f'{_esc(v.title)}</text>')
+    out.append('</svg>')
+    return "\n".join(out)
+
+
 def to_svg(v: MathVisualization) -> str:
     """Render de visualisatie als standalone SVG-string."""
     t = v.visualization_type
+    if t == "transform":
+        return _render_transform(v)
+    if t == "cube_net":
+        return _render_cube_net(v)
+    if t == "axes":
+        return _render_axes(v)
+    if t == "cuboid":
+        return _render_cuboid(v)
+    if t == "clock":
+        return _render_clock(v)
     if t == "function_graph":
         return _render_function_graph(v)
     if t == "number_line":
@@ -1409,6 +2006,189 @@ def to_whiteboard_items(v: MathVisualization,
                           "text": c["label"], "size": 12,
                           "color": "#111827"})
         y += 240
+    elif t == "cube_net":
+        cells = next(o for o in v.objects
+                     if o["kind"] == "net_cells")["cells"]
+        xs = [c[0] for c in cells]
+        ys = [c[1] for c in cells]
+        x0, y0 = min(xs), min(ys)
+        s = 44.0
+        ox = x + 20 - x0 * s
+        oy = y + 20 - y0 * s
+        for cx, cy in cells:
+            p = [[ox + cx * s, oy + cy * s],
+                 [ox + (cx + 1) * s, oy + cy * s],
+                 [ox + (cx + 1) * s, oy + (cy + 1) * s],
+                 [ox + cx * s, oy + (cy + 1) * s]]
+            items.append({"kind": "polygon", "pts": p,
+                          "color": "#DBEAFE"})
+            items.append({"kind": "segment", "pts": p + [p[0]],
+                          "color": "#2563EB"})
+        y += 260
+    elif t == "axes":
+        frame = next(o for o in v.objects
+                     if o["kind"] == "axes_frame")
+        xmin, xmax = frame["xmin"], frame["xmax"]
+        ymin, ymax = frame["ymin"], frame["ymax"]
+        pw, ph = 400.0, 280.0
+        ox, oy = x + 40, y + 30
+
+        def WX(vx):
+            return ox + (vx - xmin) / max(1e-9, xmax - xmin) * pw
+
+        def WY(vy):
+            return oy + ph - (vy - ymin) / max(1e-9, ymax - ymin) * ph
+
+        if ymin <= 0 <= ymax:
+            items.append({"kind": "segment",
+                          "pts": [[WX(xmin), WY(0)], [WX(xmax), WY(0)]],
+                          "color": "#111827"})
+        if xmin <= 0 <= xmax:
+            items.append({"kind": "segment",
+                          "pts": [[WX(0), WY(ymin)], [WX(0), WY(ymax)]],
+                          "color": "#111827"})
+        for o2 in v.objects:
+            if o2["kind"] == "points":
+                for px, py, lab in o2["items"]:
+                    items.append({"kind": "circle",
+                                  "cx": WX(px), "cy": WY(py),
+                                  "rx": 5, "ry": 5,
+                                  "color": "#2563EB"})
+                    if lab:
+                        items.append({"kind": "text",
+                                      "x": WX(px) + 8, "y": WY(py) - 6,
+                                      "text": lab, "size": 13,
+                                      "color": "#111827"})
+            elif o2["kind"] == "segments":
+                for a, b in o2["items"]:
+                    items.append({"kind": "segment",
+                                  "pts": [[WX(a[0]), WY(a[1])],
+                                          [WX(b[0]), WY(b[1])]],
+                                  "color": "#2563EB"})
+            elif o2["kind"] == "vectors":
+                for a, b, lab in o2["items"]:
+                    items.append({"kind": "segment",
+                                  "pts": [[WX(a[0]), WY(a[1])],
+                                          [WX(b[0]), WY(b[1])]],
+                                  "color": "#DC2626"})
+                    if lab:
+                        items.append({"kind": "text",
+                                      "x": WX(b[0]) + 8, "y": WY(b[1]),
+                                      "text": lab, "size": 13,
+                                      "color": "#DC2626"})
+        y += ph + 60
+    elif t == "cuboid":
+        o2 = next(q for q in v.objects
+                  if q["kind"] == "cuboid_dims")
+        l, w, h = o2["l"], o2["w"], o2["h"]
+        sc = min(300 / max(l, 1), 170 / max(h, 1), 120 / max(w, 1), 50)
+        fw, fh = l * sc, h * sc
+        dx, dy = w * sc * 0.55, -w * sc * 0.32
+        fx, fy = x + 40, y + 190 - fh
+        items.append({"kind": "polygon",
+                      "pts": [[fx, fy], [fx + fw, fy],
+                              [fx + fw + dx, fy + dy],
+                              [fx + dx, fy + dy]],
+                      "color": "#DBEAFE"})
+        items.append({"kind": "polygon",
+                      "pts": [[fx + fw, fy], [fx + fw, fy + fh],
+                              [fx + fw + dx, fy + fh + dy],
+                              [fx + fw + dx, fy + dy]],
+                      "color": "#EFF6FF"})
+        items.append({"kind": "polygon",
+                      "pts": [[fx, fy], [fx + fw, fy],
+                              [fx + fw, fy + fh], [fx, fy + fh]],
+                      "color": "#FFFFFF"})
+        for pts2 in ([[fx, fy], [fx + fw, fy], [fx + fw, fy + fh],
+                      [fx, fy + fh], [fx, fy]],
+                     [[fx, fy], [fx + fw, fy], [fx + fw + dx, fy + dy],
+                      [fx + dx, fy + dy], [fx, fy]],
+                     [[fx + fw, fy], [fx + fw + dx, fy + dy],
+                      [fx + fw + dx, fy + fh + dy],
+                      [fx + fw, fy + fh], [fx + fw, fy]]):
+            items.append({"kind": "segment", "pts": pts2,
+                          "color": "#2563EB"})
+        items.append({"kind": "text", "x": fx + fw / 2, "y": fy + fh + 18,
+                      "text": f"l = {l:g} {o2['unit']}", "size": 12,
+                      "color": "#111827"})
+        items.append({"kind": "text", "x": fx - 8, "y": fy + fh / 2,
+                      "text": f"h = {h:g}", "size": 12,
+                      "color": "#111827"})
+        y += 250
+    elif t == "transform":
+        fig = next(o for o in v.objects
+                   if o["kind"] == "transform_fig")
+        orig, img, axis = fig["original"], fig["image"], fig["axis"]
+        allx = [p[0] for p in orig + img] or [0]
+        ally = [p[1] for p in orig + img] or [0]
+        span = max(max(allx) - min(allx), max(ally) - min(ally), 4)
+        sc = 240.0 / span
+        ox = x + 60 - min(allx) * sc
+        oy = y + 40 + max(ally) * sc
+
+        def WX(vx):
+            return ox + vx * sc
+
+        def WY(vy):
+            return oy - vy * sc
+
+        # assen door nul als in bereik
+        if min(ally) <= 0 <= max(ally):
+            items.append({"kind": "segment",
+                          "pts": [[WX(min(allx)), WY(0)],
+                                  [WX(max(allx)), WY(0)]],
+                          "color": "#9CA3AF"})
+        if min(allx) <= 0 <= max(allx):
+            items.append({"kind": "segment",
+                          "pts": [[WX(0), WY(min(ally))],
+                                  [WX(0), WY(max(ally))]],
+                          "color": "#9CA3AF"})
+        if axis and axis[0] in ("hline", "vline"):
+            c = axis[1]
+            if axis[0] == "hline" and min(ally) <= c <= max(ally):
+                items.append({"kind": "segment",
+                              "pts": [[WX(min(allx)), WY(c)],
+                                      [WX(max(allx)), WY(c)]],
+                              "color": "#7C3AED"})
+            if axis[0] == "vline" and min(allx) <= c <= max(allx):
+                items.append({"kind": "segment",
+                              "pts": [[WX(c), WY(min(ally))],
+                                      [WX(c), WY(max(ally))]],
+                              "color": "#7C3AED"})
+        for coll, col in ((orig, "#2563EB"), (img, "#93C5FD")):
+            if len(coll) >= 3:
+                items.append({"kind": "polygon",
+                              "pts": [[WX(px), WY(py)] for px, py in
+                                      coll],
+                              "color": col})
+            for px, py in coll:
+                items.append({"kind": "circle", "cx": WX(px),
+                              "cy": WY(py), "rx": 4, "ry": 4,
+                              "color": col})
+        y += 280
+    elif t == "clock":
+        o2 = next(q for q in v.objects
+                  if q["kind"] == "clock_hands")
+        cx, cy, r = x + 110, y + 120, 80
+        items.append({"kind": "circle", "cx": cx, "cy": cy, "rx": r,
+                      "ry": r, "color": "#FFFFFF"})
+        import math as _m
+        ha = _m.radians((o2["hour"] % 12 + o2["minute"] / 60) * 30)
+        ma = _m.radians(o2["minute"] * 6)
+        items.append({"kind": "segment",
+                      "pts": [[cx, cy],
+                              [cx + (r - 24) * _m.sin(ha),
+                               cy - (r - 24) * _m.cos(ha)]],
+                      "color": "#111827"})
+        items.append({"kind": "segment",
+                      "pts": [[cx, cy],
+                              [cx + (r - 10) * _m.sin(ma),
+                               cy - (r - 10) * _m.cos(ma)]],
+                      "color": "#2563EB"})
+        items.append({"kind": "text", "x": cx - 10, "y": cy + r + 22,
+                      "text": f"{o2['hour']}:{o2['minute']:02d}",
+                      "size": 14, "color": "#111827"})
+        y += 260
 
     if v.description:
         _txt(v.description, size=13.0, color="#9FB3C8")
