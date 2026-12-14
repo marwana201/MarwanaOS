@@ -9,6 +9,7 @@ import threading
 import queue
 
 import customtkinter as ctk
+from core.i18n import tr
 
 from core.window_manager import register_window
 from ui.design import ACCENT, BG, BG_DEEPEST, BORDER, DANGER, PANEL_HOVER, TEXT, font
@@ -19,7 +20,7 @@ MAX_OUTPUT = 200_000
 
 def open_terminal(app):
     window = ctk.CTkToplevel(app)
-    window.title("MarwanaOS // TERMINAL")
+    window.title("MarwanaOS // " + tr("term.title"))
     window.geometry("860x560")
     window.minsize(560, 360)
     window.configure(fg_color=BG)
@@ -81,7 +82,7 @@ def open_terminal(app):
 
     def run_command(command):
         if state["busy"]:
-            print_line("Er draait al een opdracht…", "err")
+            print_line(tr("term.busy"), "err")
             return
         command = command.strip()
         if not command:
@@ -178,8 +179,8 @@ def open_terminal(app):
     entry.bind("<Up>", on_history)
     entry.bind("<Down>", on_history)
 
-    print_line("MarwanaOS Terminal — cmd.exe runner", "dim")
-    print_line("Typ 'help' voor voorbeeldopdrachten. Escape sluit niet; gebruik exit.", "dim")
+    print_line(tr("term.banner"), "dim")
+    print_line(tr("term.help_hint"), "dim")
     print_line("", "dim")
     entry.focus_set()
     return window

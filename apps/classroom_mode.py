@@ -1,3 +1,4 @@
+from core.i18n import tr
 import customtkinter as ctk
 
 from apps.classroom_timer import open_classroom_timer
@@ -12,7 +13,7 @@ from ui.design import (
 
 def open_classroom_mode(app):
     window = ctk.CTkToplevel(app)
-    window.title("MarwanaOS // LESMODUS")
+    window.title("MarwanaOS // " + tr("classroom_mode.title"))
     window.geometry("820x500")
     window.minsize(640, 420)
     window.configure(fg_color=BG)
@@ -20,9 +21,9 @@ def open_classroom_mode(app):
 
     ctk.CTkLabel(window, text="▻", font=font("display", "bold"),
                  text_color=ACCENT).pack(pady=(48, 4))
-    ctk.CTkLabel(window, text="Lesmodus", font=font("title", "bold"),
+    ctk.CTkLabel(window, text=tr("classroom_mode.title"), font=font("title", "bold"),
                  text_color=TEXT).pack()
-    status = ctk.CTkLabel(window, text="Klaar voor de les. Start de lesmodus om de projector-tools te openen.",
+    status = ctk.CTkLabel(window, text=tr("classroom_mode.ready"),
                           font=font("body"), text_color=MUTED,
                           wraplength=560, justify="center")
     status.pack(pady=(8, 20))

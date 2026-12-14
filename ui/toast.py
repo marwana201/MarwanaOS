@@ -12,6 +12,7 @@ from typing import Any, Callable
 import customtkinter as ctk
 
 from core.config import load_config
+from core.i18n import tr
 from core.display_geometry import primary_monitor_geometry
 from core.logger import get_logger
 from core.notification_service import (
@@ -187,7 +188,7 @@ class ToastCard:
         if self.notification.action_event:
             self.action_btn = ctk.CTkButton(
                 badge_row,
-                text="Open",
+                text=tr("toast.open"),
                 width=52, height=22, corner_radius=11,
                 fg_color=PANEL_HOVER,
                 hover_color="#22344A",

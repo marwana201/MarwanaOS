@@ -7,7 +7,8 @@ from core.desktop_layout import (
     PRESET_LABELS, PRESET_NAMES, available_widgets, categories,
     widget_def,
 )
-from ui import glass
+from ui import a11y, glass
+from core.i18n import tr
 from ui.design import (
     ACCENT, BG_ALT, BORDER, BORDER_STRONG, MUTED, PANEL, PANEL_ACTIVE,
     PANEL_HOVER, TEXT, font, primary, section_label, style_entry,
@@ -115,10 +116,12 @@ class DesktopEditor:
         header.pack(fill="x", padx=14, pady=(14, 8))
         ctk.CTkLabel(header, text="Widgets", font=font("body", "bold"),
                      text_color=TEXT).pack(side="left")
-        ctk.CTkButton(header, text="✕", width=26, height=24, corner_radius=6,
+        _lib_close = ctk.CTkButton(header, text="✕", width=26, height=24, corner_radius=6,
                       fg_color="transparent", hover_color=PANEL_HOVER,
                       text_color=MUTED, font=font("small"),
-                      command=self.toggle_library).pack(side="right")
+                      command=self.toggle_library)
+        a11y.label_icon_button(_lib_close, tr("a11y.close"), tr("a11y.close_tip"))
+        _lib_close.pack(side="right")
         # Catalog toolbar: free-text search + category filter. Both only
         # rebuild the list rows — the desktop itself is untouched.
         tools = ctk.CTkFrame(panel, fg_color="transparent")

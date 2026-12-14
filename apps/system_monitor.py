@@ -1,6 +1,7 @@
 """System Monitor: CPU/RAM/disk gauges and top processes for MarwanaOS."""
 import customtkinter as ctk
 
+from core.i18n import tr
 from core.system import get_system_stats, format_uptime, get_processes
 from core.window_manager import register_window
 from ui.design import (
@@ -21,7 +22,7 @@ def _bar_color(percent):
 
 def open_system_monitor(app):
     window = ctk.CTkToplevel(app)
-    window.title("MarwanaOS // SYSTEM MONITOR")
+    window.title("MarwanaOS // " + tr("system_monitor.title"))
     window.geometry("880x700")
     window.minsize(700, 500)
     window.configure(fg_color=BG)
@@ -34,9 +35,9 @@ def open_system_monitor(app):
     header.pack(fill="x", padx=24, pady=(20, 6))
     ctk.CTkLabel(header, text="◫", font=font("heading", "bold"),
                  text_color=ACCENT).pack(side="left", padx=(0, 10))
-    ctk.CTkLabel(header, text="System Monitor", font=font("heading", "bold"),
+    ctk.CTkLabel(header, text=tr("system_monitor.title"), font=font("heading", "bold"),
                  text_color=TEXT).pack(side="left")
-    section_label(header, "Live", text_color=MUTED).pack(side="right", pady=8)
+    section_label(header, tr("system_monitor.live"), text_color=MUTED).pack(side="right", pady=8)
 
     # ---------------------------------------------------------------
     # Overview card
@@ -65,7 +66,7 @@ def open_system_monitor(app):
     # ---------------------------------------------------------------
     # Processes
     # ---------------------------------------------------------------
-    section_label(window, "Running processes").pack(anchor="w", padx=26, pady=(6, 6))
+    section_label(window, tr("system_monitor.processes")).pack(anchor="w", padx=26, pady=(6, 6))
 
     process_frame = ctk.CTkScrollableFrame(window, fg_color=BG_ALT, corner_radius=14,
                                           border_width=1, border_color=BORDER)
@@ -110,7 +111,7 @@ def open_system_monitor(app):
         uptime_value.configure(text=f"UPTIME   {format_uptime(uptime)}")
         window.after(1000, update_stats)
 
-    primary(window, "⟳  Vernieuwen processen", refresh_processes, height=36, width=240,
+    primary(window, "⟳  " + tr("system_monitor.refresh"), refresh_processes, height=36, width=240,
             fg_color=PANEL, hover_color=PANEL_HOVER, border_width=1,
             border_color=BORDER, text_color=TEXT,
             font=font("small", "bold")).pack(pady=(0, 14))

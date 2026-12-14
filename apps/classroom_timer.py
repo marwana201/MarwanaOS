@@ -1,3 +1,4 @@
+from core.i18n import tr
 import customtkinter as ctk
 import winsound
 
@@ -14,14 +15,15 @@ from ui.design import (ACCENT,
     TEXT,
     font,
     primary,
-    style_entry)
+    style_entry,
+    PANEL_ACTIVE_HOVER,)
 
 PRESETS = (5, 10, 15, 20, 30)
 
 
 def open_classroom_timer(app):
     window = ctk.CTkToplevel(app)
-    window.title("MarwanaOS // TIJDENS")
+    window.title("MarwanaOS // " + tr("classroom_timer.title"))
     window.geometry("620x520")
     window.minsize(480, 460)
     window.configure(fg_color=BG)
@@ -32,7 +34,7 @@ def open_classroom_timer(app):
     header = ctk.CTkFrame(window, fg_color="transparent")
     header.pack(fill="x", padx=24, pady=(20, 4))
     ctk.CTkLabel(header, text="◷", font=font("title", "bold"), text_color=ACCENT).pack(side="left", padx=(0, 10))
-    ctk.CTkLabel(header, text="Tijdens", font=font("heading", "bold"), text_color=TEXT).pack(side="left")
+    ctk.CTkLabel(header, text=tr("classroom_timer.title"), font=font("heading", "bold"), text_color=TEXT).pack(side="left")
 
     display = ctk.CTkLabel(window, text="05:00", font=font(84, "bold", mono=True),
                            text_color=ACCENT)
@@ -44,7 +46,7 @@ def open_classroom_timer(app):
 
     preset_row = ctk.CTkFrame(window, fg_color="transparent")
     preset_row.pack(pady=(0, 8))
-    duration = ctk.CTkEntry(window, placeholder_text="Minuten", width=110, height=34)
+    duration = ctk.CTkEntry(window, placeholder_text=tr("classroom_timer.minutes_placeholder"), width=110, height=34)
     style_entry(duration, font=font("small"))
     duration.insert(0, "5")
     duration.pack(pady=4)
@@ -91,7 +93,7 @@ def open_classroom_timer(app):
         if state["seconds"] <= 0 and not state["stopwatch"]:
             state["seconds"] = 0
             state["running"] = False
-            start.configure(text="START")
+            start.configure(text=tr("classroom_timer.start"))
             alarm()
         paint()
         if state["running"]:
@@ -103,20 +105,20 @@ def open_classroom_timer(app):
         state["seconds"] = minutes * 60
         state["total"] = state["seconds"]
         state["running"] = False
-        start.configure(text="START")
+        start.configure(text=tr("classroom_timer.start"))
         paint()
 
     def start_pause():
         if state["alarm_on"]:
             stop_alarm()
         state["running"] = not state["running"]
-        start.configure(text="PAUZE" if state["running"] else "HERVAT")
+        start.configure(text=tr("classroom_timer.pause") if state["running"] else tr("classroom_timer.resume"))
         if state["running"]:
             tick()
 
     def reset():
         state["running"] = False
-        start.configure(text="START")
+        start.configure(text=tr("classroom_timer.start"))
         stop_alarm()
         try:
             minutes = int(float(duration.get()))
@@ -130,7 +132,7 @@ def open_classroom_timer(app):
         state["seconds"] = 0
         state["total"] = 3600
         state["running"] = False
-        start.configure(text="START")
+        start.configure(text=tr("classroom_timer.start"))
         paint()
 
     for minutes in PRESETS:
@@ -172,5 +174,5 @@ def open_classroom_timer(app):
         update()
 
     primary(window, "PRESENTATIEMODE", present, height=38, width=220,
-            fg_color=PANEL_ACTIVE, hover_color="#28536F").pack(pady=(10, 0))
+            fg_color=PANEL_ACTIVE, hover_color=PANEL_ACTIVE_HOVER).pack(pady=(10, 0))
     return window

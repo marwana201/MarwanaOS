@@ -2,6 +2,7 @@
 import customtkinter as ctk
 import psutil
 
+from core.i18n import tr
 from core.window_manager import register_window
 from ui.design import (
     ACCENT, BG, BG_ALT, BORDER, MUTED, PANEL, PANEL_HOVER, TEXT,
@@ -11,7 +12,7 @@ from ui.design import (
 
 def open_task_manager(app):
     window = ctk.CTkToplevel(app)
-    window.title("MarwanaOS // TASK MANAGER")
+    window.title("MarwanaOS // " + tr("task_manager.title"))
     window.geometry("860x620")
     window.minsize(640, 420)
     window.configure(fg_color=BG)
@@ -21,9 +22,9 @@ def open_task_manager(app):
     header.pack(fill="x", padx=24, pady=(20, 4))
     ctk.CTkLabel(header, text="▣", font=font("heading", "bold"),
                  text_color=ACCENT).pack(side="left", padx=(0, 10))
-    ctk.CTkLabel(header, text="Task Manager", font=font("heading", "bold"),
+    ctk.CTkLabel(header, text=tr("task_manager.title"), font=font("heading", "bold"),
                  text_color=TEXT).pack(side="left")
-    section_label(header, "Processes", text_color=MUTED).pack(side="right", pady=8)
+    section_label(header, tr("task_manager.processes"), text_color=MUTED).pack(side="right", pady=8)
 
     process_frame = ctk.CTkScrollableFrame(window, fg_color=BG_ALT,
                                           corner_radius=14,
@@ -44,7 +45,7 @@ def open_task_manager(app):
                     memory = process.info["memory_info"].rss / (1024 * 1024)
                     processes.append({
                         "pid": process.info["pid"],
-                        "name": process.info["name"] or "Unknown",
+                        "name": process.info["name"] or tr("task_manager.unknown"),
                         "memory": memory,
                     })
                 except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
@@ -70,7 +71,7 @@ def open_task_manager(app):
                          width=100, anchor="e").pack(side="right", padx=12)
 
     refresh_button = primary(
-        window, "⟳  Vernieuwen", refresh, height=38, width=200,
+        window, "⟳  " + tr("task_manager.refresh"), refresh, height=38, width=200,
         fg_color=PANEL, hover_color=PANEL_HOVER, border_width=1,
         border_color=BORDER, text_color=TEXT, font=font("small", "bold"))
     refresh_button.pack(pady=(0, 16))
