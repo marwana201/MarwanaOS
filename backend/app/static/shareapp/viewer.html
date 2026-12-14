@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>MarwanaOS-les</title>
+<link rel="stylesheet" href="/shareapp/wb/quickdraw/packages/core/src/quickdraw.css">
+<link rel="stylesheet" href="/shareapp/viewer.css">
+</head>
+<body>
+<div id="viewer">
+  <header id="vbar">
+    <div class="vbrand">MarwanaOS</div>
+    <div id="vtitle" class="vtitle"></div>
+    <nav id="vpages" class="vpages" hidden>
+      <button id="vprev" type="button" aria-label="Vorige pagina">‹</button>
+      <select id="vpage-sel" aria-label="Pagina"></select>
+      <button id="vnext" type="button" aria-label="Volgende pagina">›</button>
+    </nav>
+    <div class="vtools">
+      <button id="vzoom-out" type="button" title="Uitzoomen">−</button>
+      <span id="vzoom" class="vzoom">100%</span>
+      <button id="vzoom-in" type="button" title="Inzoomen">+</button>
+      <button id="vfit" type="button" title="Passend maken">Fit</button>
+      <button id="vfull" type="button" title="Volledig scherm">⛶</button>
+    </div>
+  </header>
+  <div id="vstage"><div id="vboard"></div></div>
+  <div id="vstatus" class="vstatus" hidden></div>
+  <div id="verror" class="verror" hidden>
+    <div class="verror-card">
+      <h1>Deze les is niet beschikbaar</h1>
+      <p id="verror-msg">De link is ongeldig, ingetrokken of de publicatie
+      bestaat niet meer.</p>
+      <p class="verror-sub">MarwanaOS Share — lesdelen via een unieke link.</p>
+    </div>
+  </div>
+  <div id="vpass" class="verror" hidden>
+    <div class="verror-card">
+      <h1>Deze les is met een wachtwoord beveiligd</h1>
+      <form id="vpass-form">
+        <input id="vpass-input" type="password" placeholder="Wachtwoord" autocomplete="off">
+        <button type="submit">Openen</button>
+      </form>
+      <p id="vpass-err" class="vpass-err" hidden>Onjuist wachtwoord.</p>
+    </div>
+  </div>
+</div>
+<script>
+  // Geïnjecteerd door de host (website Pages Function of backend):
+  //   window.__SHARE_TOKEN__ —Fallsback: token uit pad of ?token=
+  //   window.__SHARE_API__   — API-basis (bv. '/les-api' of origin+'/api/v1')
+</script>
+<script type="module" src="/shareapp/viewer.js"></script>
+</body>
+</html>
