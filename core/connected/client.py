@@ -239,17 +239,29 @@ class AccountClient:
                              token=access_token)
         return data if isinstance(data, list) else []
 
+    def share_config(self, access_token: str) -> dict[str, Any]:
+        """WP-SHARE-07: publieke basis-URL voor de 'early link'."""
+        return self._expect_dict(self.http.get("/share/config",
+                                               token=access_token))
+
     def share_document_create(self, access_token: str, *,
                               filename: str, content_bytes: bytes,
                               display_name: str | None = None,
-                              doc_type: str = "whiteboard"
+                              doc_type: str = "whiteboard",
+                              publish_mode: str | None = None,
+                              client_token: str | None = None
                               ) -> dict[str, Any]:
         import base64
+        body = {
+            "doc_type": doc_type, "filename": filename,
+            "display_name": display_name or "",
+            "content_base64": base64.b64encode(content_bytes).decode()}
+        if publish_mode in ("snapshot", "live"):
+            body["publish_mode"] = publish_mode
+        if client_token:
+            body["client_token"] = client_token
         return self._expect_dict(self.http.post("/share/documents",
-            token=access_token, body={
-                "doc_type": doc_type, "filename": filename,
-                "display_name": display_name or "",
-                "content_base64": base64.b64encode(content_bytes).decode()}))
+            token=access_token, body=body))
 
     def share_document_archive(self, access_token: str,
                                doc_id: str) -> dict[str, Any]:
@@ -317,13 +329,16 @@ class AccountClient:
     def share_create_link(self, access_token: str, doc_id: str, *,
                           permission: str = "viewer",
                           password: str | None = None,
-                          expires_at: str | None = None
+                          expires_at: str | None = None,
+                          token: str | None = None
                           ) -> dict[str, Any]:
         body: dict[str, Any] = {"permission": permission}
         if password:
             body["password"] = password
         if expires_at:
             body["expires_at"] = expires_at
+        if token:
+            body["token"] = token
         return self._expect_dict(self.http.post(
             f"/share/documents/{doc_id}/links", token=access_token,
             body=body))

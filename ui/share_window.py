@@ -18,6 +18,7 @@ from typing import Any
 import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
+from core import text_limits
 from core.connected.share import share_service
 from core.i18n import tr
 from core.logger import get_logger
@@ -61,7 +62,10 @@ def _fmt_dt(iso: str | None) -> str:
         return str(iso)
 
 
-def open_share_window(app: Any) -> ctk.CTkToplevel:
+def open_share_window(app: Any):
+    from ui.beta_gate import ensure_beta_ack
+    if not ensure_beta_ack("share", parent=app):
+        return None
     window = ctk.CTkToplevel(app)
     window.title(T("share.window.title"))
     window.geometry("980x680")
@@ -82,6 +86,8 @@ class _Controller:
         self.selected_doc: dict[str, Any] | None = None
         self.links: list[dict[str, Any]] = []
         self.shares: list[dict[str, Any]] = []
+        self._closed = False
+        window.bind("<Destroy>", self._on_widget_destroy)
         self._render()
         from ui import auth_gate
         auth_gate.watch_auth(self.window, lambda _s: self._render())
@@ -168,12 +174,23 @@ class _Controller:
             body_key="share.signed_out",
             return_app="MarwanaOS Share").pack()
 
+    def _on_widget_destroy(self, event) -> None:
+        # Programmatic destroy() bypasses WM_DELETE_WINDOW; Tk `after`
+        # callbacks are interpreter-level and still fire — mark closed
+        # so queued workers can't touch dead widgets.
+        if getattr(event, "widget", None) is self.window:
+            self._closed = True
+
     # ------------------------------------------------------------- data
     def _bg(self, fn, done):
         def work():
             res = fn()
-            _post(self.window, lambda: done(res))
+            _post(self.window, self._deliver, done, res)
         threading.Thread(target=work, daemon=True).start()
+
+    def _deliver(self, done, res) -> None:
+        if not self._closed:
+            done(res)
 
     def _refresh(self) -> None:
         def done(res):
@@ -329,7 +346,6 @@ class _Controller:
             width=150, fg_color="#0D1724", border_color=BORDER_COLOR,
             text_color=TEXT_COLOR)
         self.link_expiry.pack(side="left", padx=(0, 8))
-        from core import text_limits
         text_limits.guard_paste(self.link_password, "password")
         text_limits.guard_paste(self.link_expiry, "title")
         ctk.CTkButton(
