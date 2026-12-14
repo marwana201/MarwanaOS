@@ -25,7 +25,14 @@ def _make_engine(url: str | None = None) -> Engine:
             # Transaction-mode poolers (Supabase Shared Pooler /
             # pgbouncer) cannot hold server-side prepared statements
             # across transactions — disable them for psycopg3.
-            "connect_args": {"prepare_threshold": None},
+            # connect_timeout bounds connection establishment so an
+            # unreachable pooler fails fast (503) instead of hanging
+            # the request on the OS TCP timeout.
+            "connect_args": {
+                "prepare_threshold": None,
+                "connect_timeout": int(
+                    getattr(settings, "database_connect_timeout", 10)),
+            },
         })
     if url.startswith("sqlite"):
         # timeout=30 → sqlite3 busy timeout so concurrent writers wait

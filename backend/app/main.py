@@ -91,6 +91,32 @@ def create_app() -> FastAPI:
             {"errors": exc.errors()},
         )
 
+    # Transient DB outages (Supabase pause, pooler restart, network
+    # blip, pool exhaustion) must surface as a clean, classifiable 503
+    # — never an unhandled 500. Data/constraint errors (IntegrityError,
+    # DataError, ProgrammingError) deliberately keep their default
+    # handling: they are not availability problems.
+    from sqlalchemy.exc import (
+        InterfaceError, OperationalError, TimeoutError as SATimeoutError,
+    )
+    import logging as _db_log
+
+    async def _db_unavailable(request: Request, exc: Exception):
+        # Log only the exception class + route — never the message,
+        # which can embed connection details.
+        _db_log.getLogger("marwanaos").warning(
+            "DB unavailable on %s %s: %s",
+            request.method, request.url.path, type(exc).__name__)
+        return _error_response(
+            "database_unavailable",
+            "The database is temporarily unavailable. "
+            "Please try again.",
+            503)
+
+    app.add_exception_handler(OperationalError, _db_unavailable)
+    app.add_exception_handler(InterfaceError, _db_unavailable)
+    app.add_exception_handler(SATimeoutError, _db_unavailable)
+
     # WP-Connected-6: surface missing production config loudly at
     # startup (never silently fall back to localhost/sqlite).
     try:

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-i18n-title="invite.title">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -51,12 +51,13 @@
   .step { display:none; }
   .step.on { display:block; }
 </style>
+<script src="/static/i18n.js"></script>
 </head>
 <body>
 <div class="card">
   <span class="badge" id="statusBadge">…</span>
   <h1 id="title">MarwanaOS Invitation</h1>
-  <p class="sub" id="subtitle">Loading invitation…</p>
+  <p class="sub" id="subtitle" data-i18n="invite.loading">Loading invitation…</p>
 
   <!-- STEP 0: landing info -->
   <div class="step on" id="stepInfo">
@@ -68,18 +69,18 @@
   <div class="step" id="stepRegister">
     <p class="sub">Create your MarwanaOS account to accept this
        invitation. Your email is bound to the invitation.</p>
-    <label>Email</label>
+    <label data-i18n="invite.email">Email</label>
     <input id="fEmail" type="email" autocomplete="email">
-    <label>Username</label>
+    <label data-i18n="invite.username">Username</label>
     <input id="fUsername" autocomplete="username">
-    <label>Display name</label>
+    <label data-i18n="invite.display_name">Display name</label>
     <input id="fDisplay" autocomplete="name">
-    <label>Age</label>
+    <label data-i18n="invite.age">Age</label>
     <input id="fAge" type="number" min="1" max="120">
-    <label>Password</label>
+    <label data-i18n="invite.password">Password</label>
     <input id="fPassword" type="password" autocomplete="new-password">
     <div class="err" id="regErr"></div>
-    <button id="btnRegister">Create account</button>
+    <button id="btnRegister" data-i18n="invite.create_btn">Create account</button>
   </div>
 
   <!-- STEP 2: verify email -->
@@ -88,7 +89,7 @@
        development build, fetch it from the dev outbox, or click below
        to check automatically.</p>
     <div class="err" id="verErr"></div>
-    <button id="btnVerify">I verified my email — continue</button>
+    <button id="btnVerify" data-i18n="invite.verify_btn">I verified my email — continue</button>
   </div>
 
   <!-- STEP 3: done -->

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-i18n-title="workspaces.title">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -77,12 +77,13 @@
   .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
   @media (max-width:760px){ .grid2{grid-template-columns:1fr;} #side{width:180px;} }
 </style>
+<script src="/static/i18n.js"></script>
 </head>
 <body>
 
 <div id="loginView">
   <div class="card">
-    <h1>MarwanaOS Workspaces</h1>
+    <h1 data-i18n="workspaces.heading">MarwanaOS Workspaces</h1>
     <p class="sub">Sign in with your MarwanaOS account to manage
       shared workspaces, projects and resources.</p>
     <label>Email</label>

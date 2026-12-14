@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-i18n-title="login.title">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -33,21 +33,22 @@
   .hint { color:var(--muted); font-size:11px; margin-top:14px;
           text-align:center; }
 </style>
+<script src="/static/i18n.js"></script>
 </head>
 <body>
 <div class="card">
   <h1>MarwanaOS</h1>
-  <p class="sub">Sign in with your MarwanaOS account to continue.</p>
+  <p class="sub" data-i18n="login.subtitle">Sign in with your MarwanaOS account to continue.</p>
   <form id="loginForm" autocomplete="on">
-    <label for="email">Email</label>
+    <label for="email" data-i18n="login.email">Email</label>
     <input id="email" type="email" autocomplete="username" required>
-    <label for="password">Password</label>
+    <label for="password" data-i18n="login.password">Password</label>
     <input id="password" type="password"
            autocomplete="current-password" required>
-    <button id="loginBtn" type="submit">Sign in</button>
+    <button id="loginBtn" type="submit" data-i18n="login.submit">Sign in</button>
     <div class="err" id="loginErr"></div>
   </form>
-  <div class="hint">Connected pages share this session.</div>
+  <div class="hint" data-i18n="login.hint">Connected pages share this session.</div>
 </div>
 <script>
 // Central browser sign-in for all Connected pages. The token is stored

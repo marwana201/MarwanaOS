@@ -59,6 +59,10 @@ class Settings(BaseSettings):
     # Postgres pool tuning for hosted deployments (ignored on sqlite).
     database_pool_size: int = 5
     database_max_overflow: int = 10
+    # Seconds to wait for a new Postgres connection before failing the
+    # request — bounds stalls when the pooler/DB is unreachable instead
+    # of hanging on the OS TCP timeout.
+    database_connect_timeout: int = 10
     # Public base URL used when handing share links to users, e.g.
     # "http://127.0.0.1:8000". The /s/<token> page is served by the API.
     share_public_base_url: str = "http://127.0.0.1:8000"
