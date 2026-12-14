@@ -190,6 +190,9 @@ function applyPage(i) {
     theme: editor.theme,
     math: { cfg: mc, objects: mathObjects(rt) },
     pdf: pdfLayerFor(rt) || undefined,
+    // WP-SHARE-02: conceptmaps renderen read-only via dezelfde
+    // _drawGrid-laag als math-objecten (backgrounds.js-hook).
+    conceptmaps: rt.extensions?.conceptmap?.maps || [],
   }
   currentBg = pg._wbBg
 
@@ -345,13 +348,15 @@ function bindToolbar() {
 // als zichtbare, sluitbare chip getoond — de canonieke data blijft
 // onaangeroerd; de chip bevat alleen tekst (nooit HTML uit het doc).
 let _unsupChip = null
-// WP-SHARE-01: extensions-draggers die NIET als object-kind meekomen
+// WP-SHARE-01/02: extensions-draggers die NIET als object-kind meekomen
 // maar wel onzichtbare lesinhoud zijn — de bevroren wb-app heeft geen
-// conceptmap-/geogebra-renderer. Ze tellen mee in de waarschuwingschip
+// geogebra-renderer. Ze tellen mee in de waarschuwingschip
 // zodat content nooit stil verdwijnt (canonieke data blijft intact).
+// WP-SHARE-02: 'conceptmap' is verhuisd naar de renderer
+// (shareapp/wb/app/src/conceptmap/) en telt niet meer als unsupported.
+// 'geogebra' blijft unsupported: WP-05x is niet groen — de preview-
+// shapes reizen als wb.shape mee, maar de constructie-overlay niet.
 const UNRENDERED_EXTS = {
-  conceptmap: (e) => (e?.maps || []).reduce(
-    (n, m) => n + (m?.nodes || []).length, 0),
   geogebra: (e) => Object.keys(e?.objects || {}).length,
 }
 

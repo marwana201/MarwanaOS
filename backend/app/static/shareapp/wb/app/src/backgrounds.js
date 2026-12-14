@@ -12,6 +12,7 @@
 import { themeOf, FONTS } from '../../quickdraw/packages/core/src/index.js'
 import { renderMathLayer } from './math/index.js'
 import { renderMathObjects } from './math/objectRender.js'
+import { renderConceptMaps } from './conceptmap/render.js'
 import { t } from './i18n.js'
 
 // canonieke patronen; 'blank' = geen raster
@@ -298,5 +299,8 @@ export function installBackground(editor, getBg) {
       if (m.cfg?.enabled) renderMathLayer(ctx, cam, W, H, dpr, m.cfg, theme)
       if (m.objects?.length) renderMathObjects(ctx, cam, W, H, dpr, m.cfg, m.objects, theme)
     }
+    // conceptmap-laag (WP-SHARE-02): read-only weergave van
+    // extensions.conceptmap.maps — zelfde device-px pass als math.
+    if (bg.conceptmaps?.length) renderConceptMaps(ctx, cam, W, H, dpr, bg.conceptmaps)
   }
 }
