@@ -89,8 +89,8 @@ class AppRegistry:
             AppDefinition("Calculator", "⌗", "Safe scientific calculator", "Mathematics", A("apps.calculator", "open_calculator", "Calculator")),
             AppDefinition("Math Studio", "∫", "Create worksheets, assessments and answer models", "Mathematics", A("apps.math_studio", "open_math_studio", "Math Studio"), fullscreen_start=True),
             # "MarwanAI" (het oude Lab-onderzoekscherm) is verwijderd —
-            # de lesworkflow leeft in MARWANA CHAT (lesson_flow).
-            AppDefinition("MARWANA CHAT", "◉", "Local AI conversations with streaming and mathematics", "Tools", A("apps.marwana_chat", "open_marwana_chat", "MARWANA CHAT"), fullscreen_start=True),
+            # de lesworkflow leeft in MarwanAI (lesson_flow).
+            AppDefinition("MarwanAI", "◉", "Local AI conversations with streaming and mathematics", "Tools", A("apps.marwana_chat", "open_marwana_chat", "MarwanAI"), fullscreen_start=True),
             AppDefinition("MarwanaCraft", "◆", "A hidden local 2D crafting adventure", "Tools", A("apps.marwanacraft.launcher", "open_marwanacraft", "MarwanaCraft"), hidden=True),
         )
 

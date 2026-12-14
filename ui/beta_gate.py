@@ -1,7 +1,7 @@
 """Beta-feature gate.
 
 Connected surfaces (My Account, MarwanaOS Share, Invitations, Connected,
-Chat, MARWANA CHAT) and the tutorial system are still beta.  The first
+Chat, MarwanAI) and the tutorial system are still beta.  The first
 launch of each feature asks for confirmation in the active UI language;
 "Niet meer weergeven" persists per feature in ``config["beta_ack"]``.
 Every failure path fails open — the feature launches normally.
@@ -16,7 +16,7 @@ _FEATURES = {
     "invitations": "Invitations",
     "connected": "Connected",
     "chat": "Chat",
-    "marwana_chat": "MARWANA CHAT",
+    "marwana_chat": "MarwanAI",
     "tutorials": "Tutorials & Tours",
 }
 

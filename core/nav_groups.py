@@ -14,7 +14,7 @@ Groups (WP-U-1 §C):
 * ``settings``  — Settings + central account surface
 
 Deviations from the WP-U-1 sketch (documented in the WP-U-2 report):
-MarwanAI has no registry entry — "MARWANA CHAT" fills the MarwanAI slot
+"MarwanAI" (ex "MARWANA CHAT") fills the MarwanAI slot
 (the old MarwanAI lab app was removed; the web MarwanAI is not yet
 integrated pending R4H acceptance). Invitations/Notifications/Chat/
 Workspaces/Share sit under Connected because they are the authenticated
@@ -61,7 +61,7 @@ _APP_GROUPS = {
     "Digital Whiteboard": "create",
     "Math Studio": "create",
     "Math Toolbox": "create",
-    "MARWANA CHAT": "create",   # MarwanAI slot — see module docstring
+    "MarwanAI": "create",     # MarwanAI slot — see module docstring
     "Notes": "create",
     "Lesson Planner": "create",
     "Teaching Library": "create",

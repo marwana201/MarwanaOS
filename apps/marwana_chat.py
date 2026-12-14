@@ -92,11 +92,11 @@ class MarwanaChat(ChatTranscriptMixin, ChatSessionsMixin, ChatAttachmentsMixin, 
     def __init__(self, app):
         self.app = app
         self.window = ctk.CTkToplevel(app)
-        self.window.title("MarwanaOS // MARWANA CHAT")
+        self.window.title("MarwanaOS // MarwanAI")
         self.window.geometry("1200x780")
         self.window.minsize(860, 560)
         self.window.configure(fg_color=NAVY)
-        register_window(self.window, "MARWANA CHAT")
+        register_window(self.window, "MarwanAI")
         # Open maximized via the custom WindowManager so the maximize/restore
         # chrome state stays consistent; 1200x780 remains the restore size.
         self.window.after_idle(lambda: maximize_window(self.window))
