@@ -955,6 +955,11 @@ def _extract_task_expression(user_prompt: str) -> str | None:
     expr = expr.strip("$").strip()
     if len(expr) > 200 or not expr:
         return None
+    # Een losstaande variabele is geen expressie: "Herleid y = 2x + 4
+    # naar x" levert hier 'y' op — dat is een herschik-opdracht, geen
+    # vereenvoudiging, en mag nooit een (fout) verdict opleveren.
+    if re.fullmatch(r"[a-zA-Z]\s*", expr):
+        return None
     return expr
 
 
@@ -1187,6 +1192,26 @@ def extract_claimed_boxed_answer(text: str) -> str | None:
     return None
 
 
+def _trailing_numeric_claim(text: str) -> str | None:
+    """Fallback-claim-extractie zonder \\boxed.
+
+    Neemt het LAATSTE '= <getal>' of 'is <getal>' uit de staart van de
+    respons als kandidaat-eindantwoord. Conservatief: alleen pure
+    getallen; tussenliggende '(64+8)-(16+4)'-uitdrukkingen matchen
+    niet. Gebruikt alleen als extract_claimed_boxed_answer niets
+    vond — een ontbrekende claim mag nooit VERIFIED fabriceren
+    (M6-3: foutief '72' werd voor correctengineering keep)."""
+    tail = text[-1500:]
+    num = r"-?\d+(?:[.,]\d+)?(?:\s*/\s*\d+(?:[.,]\d+)?)?"
+    cands = re.findall(r"=\s*(" + num + r")\b", tail)
+    if cands:
+        return cands[-1].replace(" ", "")
+    m = re.findall(
+        r"\b(?:is|bedraagt|answer is|antwoord is)\s+(" + num + r")\b",
+        tail, re.IGNORECASE)
+    return m[-1].replace(" ", "") if m else None
+
+
 def verify_math_response(user_prompt: str, assistant_response: str) -> VerificationResult | None:
     """Inspect a conversation turn and run independent verification if supported.
 
@@ -1215,6 +1240,8 @@ def verify_math_response(user_prompt: str, assistant_response: str) -> Verificat
             a = interval_match.group(1)
             b = interval_match.group(2)
             claimed = extract_claimed_boxed_answer(assistant_response)
+            if claimed is None:
+                claimed = _trailing_numeric_claim(assistant_response)
             return verify_area_between_curves(f_str, g_str, a, b, claimed_area=claimed)
 
     # Check for definite integral: e.g. "Hoe integreer je f(x)=8x+2 van 2 tot 4"
@@ -1227,6 +1254,8 @@ def verify_math_response(user_prompt: str, assistant_response: str) -> Verificat
         a = int_prompt.group(2).strip()
         b = int_prompt.group(3).strip()
         claimed = extract_claimed_boxed_answer(assistant_response)
+        if claimed is None:
+            claimed = _trailing_numeric_claim(assistant_response)
         # Check if primitive was mentioned
         prim_match = re.search(r"F\(x\)\s*=\s*([^,\n\r\$=]+)", assistant_response)
         primitive_str = prim_match.group(1).strip() if prim_match else None
@@ -1295,12 +1324,20 @@ def verify_diophantine_response(user_prompt: str,
         return VerificationResult(status=status, topic=topic,
                                   method="ggd + substitutie", summary=summary, **kw)
 
-    # Extract a claimed integer solution: 'x = 6235, y = -4429' (any order).
+    # Extract a claimed integer solution: 'x = 6235, y = -4429'
+    # (any order). De twee toewijzingen moeten als paar naast elkaar
+    # staan (komma/puntkomma/'en') — zo kunnen '3y = 10 → x = 2'
+    # en 'x + y = 10' nooit per ongeluk als oplossing worden
+    # gelezen (M6-3: valse INCORRECT op correcte Diofantische
+    # uitwerkingen).
     claim = None
-    for mm in re.finditer(
-            r"([a-zA-Z])\s*=\s*(-?\d+)[^\d\n]{0,20}?([a-zA-Z])\s*=\s*(-?\d+)",
-            assistant_response):
-        pair = {mm.group(1): int(mm.group(2)), mm.group(3): int(mm.group(4))}
+    pair_re = re.compile(
+        r"(?<![0-9A-Za-z])([a-zA-Z])\s*=\s*(-?\d+)"
+        r"\s*(?:,|;|\s+en\b)\s*"
+        r"(?<![0-9A-Za-z])([a-zA-Z])\s*=\s*(-?\d+)")
+    for mm in pair_re.finditer(assistant_response):
+        pair = {mm.group(1): int(mm.group(2)),
+                mm.group(3): int(mm.group(4))}
         if var1 in pair and var2 in pair:
             claim = (pair[var1], pair[var2])
             break

@@ -41,7 +41,33 @@ export class PreviewBridge {
 }
 if (typeof document !== 'undefined') {
   const status=document.getElementById('status'); const time=document.getElementById('time'); const range=document.getElementById('timeline'); const token=new URLSearchParams(location.search).get('token')
-  const paramsPanel=document.getElementById('params')
+  const paramsPanel=document.getElementById('params'); const scenesPanel=document.getElementById('scenes')
+  // WP-10 scene-navigatie: didactics.scenes met at_ms → klikbare
+  // chips die de playback naar het scene-startpunt seeken. AI-specs
+  // zonder scene-markeringen krijgen gewoon geen balk.
+  let sceneChips=[]
+  function buildScenes (spec) {
+    if(!scenesPanel)return
+    scenesPanel.innerHTML=''; sceneChips=[]
+    const scenes=((spec?.didactics?.scenes)||[]).filter(s=>s&&Number.isFinite(s.at_ms))
+    if(!scenes.length)return
+    for(const sc of scenes){
+      const b=document.createElement('button'); b.type='button'; b.className='scene'
+      const ph=sc.phase?`<span class="ph">${sc.phase}</span>`:''
+      b.innerHTML=ph+String(sc.title||'Scene')
+      b.dataset.at=String(sc.at_ms)
+      b.title=sc.role?String(sc.role):''
+      b.addEventListener('click',()=>{try{bridge.send('seek',{value:Number(sc.at_ms)})}catch{/* bridge nog niet klaar */}})
+      scenesPanel.append(b); sceneChips.push({el:b,at_ms:Number(sc.at_ms)})
+    }
+    markScene(0)
+  }
+  function markScene (t) {
+    if(!sceneChips.length)return
+    let active=sceneChips[0]
+    for(const c of sceneChips){ if(t>=c.at_ms-1) active=c }
+    for(const c of sceneChips)c.el.classList.toggle('active',c===active)
+  }
   const SUP={'0':'⁰','1':'¹','2':'²','3':'³','4':'⁴','5':'⁵','6':'⁶','7':'⁷','8':'⁸','9':'⁹'}
   const pretty=(n)=>String(n).replace(/\d/g,ch=>SUP[ch]||ch)
   const fmt=(v)=>{const n=Number(v);return Number.isInteger(n)?String(n):String(Math.round(n*100)/100)}
@@ -67,4 +93,4 @@ if (typeof document !== 'undefined') {
     }
   }
   function syncDerived(){if(!paramsPanel)return;for(const span of paramsPanel.querySelectorAll('[data-param-value]')){const n=span.dataset.paramValue;const v=store.runtime?.parameters?.get?.(n);if(typeof v==='number')span.textContent=fmt(v)}}
-  const store=new PreviewDocumentStore(document.getElementById('preview'),(s)=>{if(time)time.textContent=`${s.time_ms} / ${s.duration_ms} ms`;if(range){range.max=s.duration_ms||1;range.value=s.time_ms}},buildParams); const bridge=new PreviewBridge(store,{token,onStatus:(state,detail)=>{if(status)status.textContent=detail?`${state}: ${detail}`:state}}); store.start(); bridge.start(); document.getElementById('play')?.addEventListener('click',()=>bridge.send(store.playback?.playing?'pause':'play')); document.getElementById('stop')?.addEventListener('click',()=>bridge.send('stop')); range?.addEventListener('input',()=>bridge.send('seek',{value:Number(range.value)})); document.getElementById('speed')?.addEventListener('change',(e)=>bridge.send('set_speed',{value:Number(e.target.value)})); window.addEventListener('beforeunload',()=>{bridge.stop();store.dispose()}); window.__mathAnimationPreview={store,bridge} }
+  const store=new PreviewDocumentStore(document.getElementById('preview'),(s)=>{if(time)time.textContent=`${s.time_ms} / ${s.duration_ms} ms`;if(range){range.max=s.duration_ms||1;range.value=s.time_ms}markScene(s.time_ms||0)},(spec)=>{buildParams(spec);buildScenes(spec)}); const bridge=new PreviewBridge(store,{token,onStatus:(state,detail)=>{if(status)status.textContent=detail?`${state}: ${detail}`:state}}); store.start(); bridge.start(); document.getElementById('play')?.addEventListener('click',()=>bridge.send(store.playback?.playing?'pause':'play')); document.getElementById('stop')?.addEventListener('click',()=>bridge.send('stop')); range?.addEventListener('input',()=>bridge.send('seek',{value:Number(range.value)})); document.getElementById('speed')?.addEventListener('change',(e)=>bridge.send('set_speed',{value:Number(e.target.value)})); window.addEventListener('beforeunload',()=>{bridge.stop();store.dispose()}); window.__mathAnimationPreview={store,bridge} }

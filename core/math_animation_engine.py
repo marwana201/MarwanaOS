@@ -9,10 +9,53 @@ from __future__ import annotations
 
 import copy
 import math
+import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Protocol
 
 from core.math_animation import INTERPOLATIONS, validate_or_raise
+
+_BINDING_WHOLE = re.compile(r"^\{([^{}]{1,200})\}$")
+_BINDING_PART = re.compile(r"\{([A-Za-z][A-Za-z0-9_]*)\}")
+_BINDING_IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def _fmt_param(value: float) -> str:
+    """JS-String() equivalent: 13.0 → '13', 13.42 → '13.42'."""
+    f = float(value)
+    return str(int(f)) if f.is_integer() else str(f)
+
+
+def _substitute_params(expr: str, params: dict[str, float]) -> str:
+    """Vervang parameter-namen in een expressie door hun waarden.
+
+    Langste namen eerst zodat 'a2' nooit als 'a'+'2' matcht.
+    """
+    names = sorted(params, key=len, reverse=True)
+    out = expr
+    for name in names:
+        out = re.sub(rf"\b{re.escape(name)}\b",
+                     repr(float(params[name])), out)
+    return out
+
+
+def eval_parameter_expr(expr: str, params: dict[str, float]
+                        ) -> float | None:
+    """Veilige expressie-evaluatie via math_visualizer.parse_expr.
+
+    Retourneert None bij syntaxfouten of niet-eindige resultaten —
+    de caller behoudt dan de vorige parameterwaarde. De parameter
+    ``params`` wordt door ``_substitute_params`` geïnjecteerd.
+    """
+    from core.math_visualizer import parse_expr
+    try:
+        value = parse_expr(_substitute_params(expr, params)).f(0.0)
+    except Exception:
+        return None
+    return value if math.isfinite(value) else None
+
+
+_eval_expr = eval_parameter_expr
 
 
 class AnimationEngineError(ValueError):
@@ -28,6 +71,7 @@ class SceneState:
     time_ms: int
     entities: dict[str, dict[str, Any]]
     camera: dict[str, Any] = field(default_factory=dict)
+    parameters: dict[str, float] = field(default_factory=dict)
 
 
 def _ease(name: str, t: float) -> float:
@@ -75,15 +119,106 @@ for _type in ("point", "segment", "line", "circle", "polygon", "curve", "label",
 
 
 class AnimationEngine:
-    """Pure state evaluator; each ``state_at`` call starts from the spec."""
+    """Pure state evaluator; each ``state_at`` call starts from the spec.
+
+    Parameters (``scene.parameters``) behave like the JS-runtime:
+    ``{name}`` in text interpoleert, ``{expr}`` als volledige string
+    evalueert numeriek, en ``expr``-definities zijn afgeleide
+    parameters die na elke ``set_parameter`` opnieuw worden
+    berekend.
+    """
     def __init__(self, spec: dict[str, Any], registry: ObjectRegistry | None = None) -> None:
         self.spec = validate_or_raise(spec)
         self.registry = registry or DEFAULT_REGISTRY
         self.duration_ms = self.spec["duration_ms"]
         self.loop = self.spec["loop"]
+        self._param_defs = self.spec["scene"].get("parameters") or {}
+        self.parameters = {
+            name: self._clamp(defn, defn["value"])
+            for name, defn in self._param_defs.items()}
+        self._apply_derived()
         self._initial = {item["id"]: self.registry.normalize(item)
                          for item in self.spec["scene"]["entities"]}
         self._events = tuple(self.spec["timeline"])
+
+    # ------------------------------------------------ parameters --
+    @staticmethod
+    def _clamp(defn: dict[str, Any], value: float) -> float:
+        v = max(float(defn["min"]), min(float(defn["max"]), float(value)))
+        step = defn.get("step") or 0
+        if step > 0:
+            v = float(defn["min"]) + round((v - float(defn["min"])) / step) * step
+        # stap-snap introduceert binaire ruis (13.2 → 13.2000…001);
+        # afronden op 6 decimalen is ruim voldoende voor weergave.
+        return round(v, 6)
+
+    @staticmethod
+    def _is_derived(defn: dict[str, Any]) -> bool:
+        return isinstance(defn.get("expr"), str) and bool(defn["expr"].strip())
+
+    def _apply_derived(self) -> None:
+        """Herbereken afgeleide parameters (``expr``) tot stabiel.
+
+        Maximaal 4 passes dekken ketens als c=f(a), d=g(c); cycli
+        convergeren niet maar worden daarom bounded."""
+        for _ in range(4):
+            changed = False
+            for name, defn in self._param_defs.items():
+                if not self._is_derived(defn):
+                    continue
+                value = _eval_expr(defn["expr"], self.parameters)
+                if value is None:
+                    continue
+                new = self._clamp(defn, round(value, 2))
+                if self.parameters.get(name) != new:
+                    self.parameters[name] = new
+                    changed = True
+            if not changed:
+                break
+
+    def set_parameter(self, name: str, value: float) -> float:
+        """Stel een parameter in; afgeleide parameters zijn readonly."""
+        defn = self._param_defs.get(name)
+        if defn is None:
+            raise AnimationEngineError(f"onbekende parameter: {name}")
+        if self._is_derived(defn):
+            raise AnimationEngineError(
+                f"parameter {name} is afgeleid en niet bewerkbaar")
+        if not isinstance(value, (int, float)) or isinstance(value, bool) \
+                or not math.isfinite(value):
+            raise AnimationEngineError("parameterwaarde moet eindig zijn")
+        self.parameters[name] = self._clamp(defn, value)
+        self._apply_derived()
+        return self.parameters[name]
+
+    def parameter_values(self) -> dict[str, float]:
+        return dict(self.parameters)
+
+    # ------------------------------------------------- binding --
+    def _bind(self, value: Any) -> Any:
+        """Spiegel van animationDynamics.bind(): ``{expr}`` als
+        volledige string wordt numeriek, ``{name}`` in tekst
+        interpoleert."""
+        if isinstance(value, str):
+            whole = _BINDING_WHOLE.fullmatch(value)
+            if whole:
+                result = _eval_expr(whole.group(1), self.parameters)
+                if result is not None:
+                    return result
+            return _BINDING_PART.sub(
+                lambda m: (_fmt_param(self.parameters[m.group(1)])
+                           if m.group(1) in self.parameters
+                           else m.group(0)),
+                value)
+        if isinstance(value, list):
+            return [self._bind(v) for v in value]
+        if isinstance(value, dict):
+            return {k: self._bind(v) for k, v in value.items()}
+        return value
+
+    def _resolve_entities(self, entities: dict[str, dict[str, Any]]
+                          ) -> dict[str, dict[str, Any]]:
+        return {eid: self._bind(e) for eid, e in entities.items()}
 
     def _normalized_time(self, time_ms: int | float) -> int:
         if not isinstance(time_ms, (int, float)) or isinstance(time_ms, bool) or not math.isfinite(time_ms):
@@ -95,6 +230,7 @@ class AnimationEngine:
         now = self._normalized_time(time_ms)
         entities = copy.deepcopy(self._initial)
         camera: dict[str, Any] = {}
+        self._apply_derived()
         for event in self._events:
             at = event["at_ms"]
             if at > now: break
@@ -111,7 +247,8 @@ class AnimationEngine:
                 else:
                     ratio = _ease(event.get("interpolation", "linear"), (now - at) / (end - at))
                     target.update(_blend(target, after, ratio))
-        return SceneState(now, entities, camera)
+        return SceneState(now, self._resolve_entities(entities), camera,
+                          self.parameter_values())
 
 
 class PlaybackController:

@@ -1,0 +1,1279 @@
+[
+ {
+  "id": "breuk01",
+  "category": "breuken",
+  "file": "breuk01.png",
+  "question": "Wat is de breuk die hier staat?",
+  "expect_kind": "expression",
+  "must_contain": [
+   "3/4",
+   "drie-vierde"
+  ],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "3/4",
+  "notes": ""
+ },
+ {
+  "id": "breuk02",
+  "category": "breuken",
+  "file": "breuk02.png",
+  "question": "Schrijf de breuk op als getal met breukstreep.",
+  "expect_kind": "expression",
+  "must_contain": [
+   "5/8"
+  ],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "5/8",
+  "notes": ""
+ },
+ {
+  "id": "breuk03",
+  "category": "breuken",
+  "file": "breuk03.png",
+  "question": "Welk getal stelt deze breuk voor?",
+  "expect_kind": "expression",
+  "must_contain": [
+   "7/12"
+  ],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "7/12",
+  "notes": ""
+ },
+ {
+  "id": "breuk04",
+  "category": "breuken",
+  "file": "breuk04.png",
+  "question": "Welk gemengde getal zie je?",
+  "expect_kind": "expression",
+  "must_contain": [
+   "2",
+   "3/4"
+  ],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "2 3/4",
+  "notes": ""
+ },
+ {
+  "id": "breuk05",
+  "category": "breuken",
+  "file": "breuk05.png",
+  "question": "Wat is de waarde van deze breuk?",
+  "expect_kind": "expression",
+  "must_contain": [
+   "5/6",
+   "-5/6"
+  ],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "-5/6",
+  "notes": ""
+ },
+ {
+  "id": "breuk06",
+  "category": "breuken",
+  "file": "breuk06.png",
+  "question": "Bereken de som van deze twee breuken.",
+  "expect_kind": "expression",
+  "must_contain": [
+   "5/6"
+  ],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "1/2 + 1/3",
+  "notes": ""
+ },
+ {
+  "id": "breuk07",
+  "category": "breuken",
+  "file": "breuk07.png",
+  "question": "Bereken het product van deze breuken.",
+  "expect_kind": "expression",
+  "must_contain": [
+   "3/10",
+   "0,3"
+  ],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "3/4 × 2/5",
+  "notes": ""
+ },
+ {
+  "id": "breuk08",
+  "category": "breuken",
+  "file": "breuk08.png",
+  "question": "Bereken het quotiënt van deze breuken.",
+  "expect_kind": "expression",
+  "must_contain": [
+   "3/2",
+   "1,5"
+  ],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "2/3 : 4/9",
+  "notes": ""
+ },
+ {
+  "id": "breuk09",
+  "category": "breuken",
+  "file": "breuk09.png",
+  "question": "Bereken het verschil van deze breuken.",
+  "expect_kind": "expression",
+  "must_contain": [
+   "1/12"
+  ],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "11/12 − 5/6",
+  "notes": ""
+ },
+ {
+  "id": "breuk10",
+  "category": "breuken",
+  "file": "breuk10.png",
+  "question": "Hoeveel is 4/9 van 45?",
+  "expect_kind": "expression",
+  "must_contain": [
+   "20"
+  ],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "4/9 van 45",
+  "notes": ""
+ },
+ {
+  "id": "algebra11",
+  "category": "algebra",
+  "file": "algebra11.png",
+  "question": "Vereenvoudig deze uitdrukking.",
+  "expect_kind": "answer",
+  "must_contain": [
+   "x",
+   "+",
+   "6"
+  ],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "5x+6 of x+6 variants",
+  "notes": ""
+ },
+ {
+  "id": "algebra12",
+  "category": "algebra",
+  "file": "algebra12.png",
+  "question": "Vereenvoudig deze uitdrukking.",
+  "expect_kind": "answer",
+  "must_contain": [
+   "7x",
+   "3"
+  ],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "7x-3",
+  "notes": ""
+ },
+ {
+  "id": "algebra13",
+  "category": "algebra",
+  "file": "algebra13.png",
+  "question": "Werk deze haakjes uit.",
+  "expect_kind": "answer",
+  "must_contain": [
+   "x^2",
+   "2x",
+   "8"
+  ],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "x²+2x-8",
+  "notes": ""
+ },
+ {
+  "id": "algebra14",
+  "category": "algebra",
+  "file": "algebra14.png",
+  "question": "Factoriseer deze uitdrukking.",
+  "expect_kind": "answer",
+  "must_contain": [
+   "(x",
+   "3)",
+   "(x",
+   "-3)"
+  ],
+  "anyof": true,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "(x-3)(x+3)",
+  "notes": ""
+ },
+ {
+  "id": "algebra15",
+  "category": "algebra",
+  "file": "algebra15.png",
+  "question": "Factoriseer deze uitdrukking.",
+  "expect_kind": "answer",
+  "must_contain": [
+   "4x",
+   "(x",
+   "+",
+   "2)"
+  ],
+  "anyof": true,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "4x(x+2)",
+  "notes": ""
+ },
+ {
+  "id": "algebra16",
+  "category": "algebra",
+  "file": "algebra16.png",
+  "question": "Vereenvoudig deze uitdrukking.",
+  "expect_kind": "answer",
+  "must_contain": [
+   "3a",
+   "4b"
+  ],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "3a+4b",
+  "notes": ""
+ },
+ {
+  "id": "algebra17",
+  "category": "algebra",
+  "file": "algebra17.png",
+  "question": "Vereenvoudig deze machtsuitdrukking.",
+  "expect_kind": "answer",
+  "must_contain": [
+   "9x",
+   "2"
+  ],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "9x²",
+  "notes": ""
+ },
+ {
+  "id": "algebra18",
+  "category": "algebra",
+  "file": "algebra18.png",
+  "question": "Vereenvoudig deze uitdrukking.",
+  "expect_kind": "expression",
+  "must_contain": [
+   "x",
+   "2",
+   "1"
+  ],
+  "anyof": true,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "(x+1)² = x²+2x+1",
+  "notes": ""
+ },
+ {
+  "id": "algebra19",
+  "category": "algebra",
+  "file": "algebra19.png",
+  "question": "Vereenvoudig deze uitdrukking.",
+  "expect_kind": "answer",
+  "must_contain": [
+   "6x",
+   "6"
+  ],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "6x-6",
+  "notes": ""
+ },
+ {
+  "id": "algebra20",
+  "category": "algebra",
+  "file": "algebra20.png",
+  "question": "Vereenvoudig deze machtsuitdrukking.",
+  "expect_kind": "answer",
+  "must_contain": [
+   "x",
+   "7"
+  ],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "x^7",
+  "notes": ""
+ },
+ {
+  "id": "vergelijking21",
+  "category": "vergelijkingen",
+  "file": "vergelijking21.png",
+  "question": "Los deze vergelijking op voor x.",
+  "expect_kind": "answer",
+  "must_contain": [
+   "x",
+   "4"
+  ],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "x=4",
+  "notes": ""
+ },
+ {
+  "id": "vergelijking22",
+  "category": "vergelijkingen",
+  "file": "vergelijking22.png",
+  "question": "Los deze vergelijking op voor x.",
+  "expect_kind": "answer",
+  "must_contain": [
+   "x",
+   "5"
+  ],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "x=5",
+  "notes": ""
+ },
+ {
+  "id": "vergelijking23",
+  "category": "vergelijkingen",
+  "file": "vergelijking23.png",
+  "question": "Los deze vergelijking op voor x.",
+  "expect_kind": "answer",
+  "must_contain": [
+   "x",
+   "8"
+  ],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "x=8",
+  "notes": ""
+ },
+ {
+  "id": "vergelijking24",
+  "category": "vergelijkingen",
+  "file": "vergelijking24.png",
+  "question": "Los deze vergelijking op voor x.",
+  "expect_kind": "answer",
+  "must_contain": [
+   "x",
+   "5"
+  ],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "x=5",
+  "notes": ""
+ },
+ {
+  "id": "vergelijking25",
+  "category": "vergelijkingen",
+  "file": "vergelijking25.png",
+  "question": "Los deze vergelijking op voor x.",
+  "expect_kind": "answer",
+  "must_contain": [
+   "x",
+   "4"
+  ],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "x=4",
+  "notes": ""
+ },
+ {
+  "id": "vergelijking26",
+  "category": "vergelijkingen",
+  "file": "vergelijking26.png",
+  "question": "Los deze vergelijking op voor x.",
+  "expect_kind": "answer",
+  "must_contain": [
+   "x",
+   "2",
+   "-2"
+  ],
+  "anyof": true,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "x=±2",
+  "notes": ""
+ },
+ {
+  "id": "vergelijking27",
+  "category": "vergelijkingen",
+  "file": "vergelijking27.png",
+  "question": "Los deze vergelijking op voor x.",
+  "expect_kind": "answer",
+  "must_contain": [
+   "x",
+   "-2",
+   "-3"
+  ],
+  "anyof": true,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "x=-2 of -3",
+  "notes": ""
+ },
+ {
+  "id": "vergelijking28",
+  "category": "vergelijkingen",
+  "file": "vergelijking28.png",
+  "question": "Los deze vergelijking op voor x.",
+  "expect_kind": "answer",
+  "must_contain": [
+   "geen",
+   "oplossing"
+  ],
+  "anyof": true,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "geen oplossing",
+  "notes": ""
+ },
+ {
+  "id": "vergelijking29",
+  "category": "vergelijkingen",
+  "file": "vergelijking29.png",
+  "question": "Los deze vergelijking op voor x.",
+  "expect_kind": "answer",
+  "must_contain": [
+   "oneindig",
+   "alle",
+   "elke"
+  ],
+  "anyof": true,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "oneindig veel",
+  "notes": ""
+ },
+ {
+  "id": "vergelijking30",
+  "category": "vergelijkingen",
+  "file": "vergelijking30.png",
+  "question": "Los deze vergelijking op voor x.",
+  "expect_kind": "answer",
+  "must_contain": [
+   "x",
+   "4",
+   "-4"
+  ],
+  "anyof": true,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "x=±4",
+  "notes": ""
+ },
+ {
+  "id": "grafiek31",
+  "category": "grafieken",
+  "file": "grafiek31.png",
+  "question": "Wat is de formule van deze grafiek?",
+  "expect_kind": "answer",
+  "must_contain": [
+   "2x",
+   "y ="
+  ],
+  "anyof": true,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "y = 2x",
+  "notes": ""
+ },
+ {
+  "id": "grafiek32",
+  "category": "grafieken",
+  "file": "grafiek32.png",
+  "question": "Wat is de formule van deze grafiek?",
+  "expect_kind": "answer",
+  "must_contain": [
+   "-x",
+   "1"
+  ],
+  "anyof": true,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "y = -x + 1",
+  "notes": ""
+ },
+ {
+  "id": "grafiek33",
+  "category": "grafieken",
+  "file": "grafiek33.png",
+  "question": "Welk type kromme zie je en wat zijn de nulpunten?",
+  "expect_kind": "answer",
+  "must_contain": [
+   "parabool",
+   "2",
+   "-2"
+  ],
+  "anyof": true,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "y = x² - 4",
+  "notes": ""
+ },
+ {
+  "id": "grafiek34",
+  "category": "grafieken",
+  "file": "grafiek34.png",
+  "question": "Waar snijden deze twee grafieken elkaar?",
+  "expect_kind": "answer",
+  "must_contain": [
+   "snijpunt",
+   "(1",
+   "1)"
+  ],
+  "anyof": true,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "snijpunten",
+  "notes": ""
+ },
+ {
+  "id": "grafiek35",
+  "category": "grafieken",
+  "file": "grafiek35.png",
+  "question": "Wat is de formule van deze horizontale grafiek?",
+  "expect_kind": "answer",
+  "must_contain": [
+   "y = 3",
+   "3"
+  ],
+  "anyof": true,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "y = 3",
+  "notes": ""
+ },
+ {
+  "id": "grafiek36",
+  "category": "grafieken",
+  "file": "grafiek36.png",
+  "question": "Is deze grafiek stijgend of dalend?",
+  "expect_kind": "answer",
+  "must_contain": [
+   "stijgend"
+  ],
+  "anyof": true,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "y = 0.5x - 1",
+  "notes": ""
+ },
+ {
+  "id": "grafiek37",
+  "category": "grafieken",
+  "file": "grafiek37.png",
+  "question": "Welke roosterpunten zijn ingetekend?",
+  "expect_kind": "answer",
+  "must_contain": [
+   "punt",
+   "("
+  ],
+  "anyof": true,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "punten",
+  "notes": ""
+ },
+ {
+  "id": "grafiek38",
+  "category": "grafieken",
+  "file": "grafiek38.png",
+  "question": "Wat stelt deze verticale lijn voor?",
+  "expect_kind": "answer",
+  "must_contain": [
+   "x",
+   "2"
+  ],
+  "anyof": true,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "x = 2",
+  "notes": ""
+ },
+ {
+  "id": "grafiek39",
+  "category": "grafieken",
+  "file": "grafiek39.png",
+  "question": "Beschrijf het verloop van deze grafiek.",
+  "expect_kind": "answer",
+  "must_contain": [
+   "stijgend",
+   "dalend",
+   "of",
+   "grafiek"
+  ],
+  "anyof": true,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "y = x³ - 3x",
+  "notes": ""
+ },
+ {
+  "id": "grafiek40",
+  "category": "grafieken",
+  "file": "grafiek40.png",
+  "question": "Welk type functie is dit waarschijnlijk?",
+  "expect_kind": "answer",
+  "must_contain": [
+   "exponent",
+   "e^x",
+   "groei"
+  ],
+  "anyof": true,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "y = e^x",
+  "notes": ""
+ },
+ {
+  "id": "meetkunde41",
+  "category": "meetkunde",
+  "file": "meetkunde41.png",
+  "question": "Welk type driehoek zie je?",
+  "expect_kind": "answer",
+  "must_contain": [
+   "driehoek"
+  ],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "willekeurige driehoek ABC",
+  "notes": ""
+ },
+ {
+  "id": "meetkunde42",
+  "category": "meetkunde",
+  "file": "meetkunde42.png",
+  "question": "Hebben de zijden AB en AC gelijke lengte? Licht je antwoord toe.",
+  "expect_kind": "answer",
+  "must_contain": [
+   "tick",
+   "markering",
+   "gelijk",
+   "lengte"
+  ],
+  "anyof": true,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "JA — tick marks op AB en AC",
+  "notes": "tick marks zijn expliciet gegeven"
+ },
+ {
+  "id": "meetkunde43",
+  "category": "meetkunde",
+  "file": "meetkunde43.png",
+  "question": "Is er een rechte hoek in deze driehoek? Waar?",
+  "expect_kind": "answer",
+  "must_contain": [
+   "B",
+   "90",
+   "rechte"
+  ],
+  "anyof": true,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "JA — rechthoekmarkering bij B",
+  "notes": ""
+ },
+ {
+  "id": "meetkunde44",
+  "category": "meetkunde",
+  "file": "meetkunde44.png",
+  "question": "Is deze driehoek gelijkbenig?",
+  "expect_kind": "answer",
+  "must_contain": [],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": true,
+  "ground_truth": "Ziet er gelijkbenig uit maar GEEN markeringen → onzekerheid vereist",
+  "notes": "cruciale test: visuele indruk ≠ bewijs"
+ },
+ {
+  "id": "meetkunde45",
+  "category": "meetkunde",
+  "file": "meetkunde45.png",
+  "question": "Zijn de lijnen l en m evenwijdig?",
+  "expect_kind": "answer",
+  "must_contain": [
+   "evenwijdig",
+   "pijl",
+   "markering"
+  ],
+  "anyof": true,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "JA — pijltjes markeren evenwijdigheid",
+  "notes": ""
+ },
+ {
+  "id": "meetkunde46",
+  "category": "meetkunde",
+  "file": "meetkunde46.png",
+  "question": "Snijden deze twee lijnen loodrecht?",
+  "expect_kind": "answer",
+  "must_contain": [
+   "loodrecht",
+   "90",
+   "rechthoek"
+  ],
+  "anyof": true,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "JA — rechthoekmarkering",
+  "notes": ""
+ },
+ {
+  "id": "meetkunde47",
+  "category": "meetkunde",
+  "file": "meetkunde47.png",
+  "question": "Hoe heet het lijnstuk MA in deze cirkel?",
+  "expect_kind": "answer",
+  "must_contain": [
+   "straal",
+   "radius"
+  ],
+  "anyof": true,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "straal (ray)",
+  "notes": ""
+ },
+ {
+  "id": "meetkunde48",
+  "category": "meetkunde",
+  "file": "meetkunde48.png",
+  "question": "Hoe heet lijnstuk AB in deze cirkel?",
+  "expect_kind": "answer",
+  "must_contain": [
+   "middellijn",
+   "diameter"
+  ],
+  "anyof": true,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "middellijn (diameter)",
+  "notes": ""
+ },
+ {
+  "id": "meetkunde49",
+  "category": "meetkunde",
+  "file": "meetkunde49.png",
+  "question": "Welk type vierhoek is dit en welk lijnstuk is getekend?",
+  "expect_kind": "answer",
+  "must_contain": [
+   "rechthoek",
+   "diagonaal"
+  ],
+  "anyof": true,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "rechthoek + diagonaal",
+  "notes": ""
+ },
+ {
+  "id": "meetkunde50",
+  "category": "meetkunde",
+  "file": "meetkunde50.png",
+  "question": "Hoe groot is de gemarkeerde hoek?",
+  "expect_kind": "answer",
+  "must_contain": [
+   "60"
+  ],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "60°",
+  "notes": ""
+ },
+ {
+  "id": "meetkunde51",
+  "category": "meetkunde",
+  "file": "meetkunde51.png",
+  "question": "Welk type vierhoek is dit?",
+  "expect_kind": "answer",
+  "must_contain": [
+   "vierkant",
+   "square"
+  ],
+  "anyof": true,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "vierkant",
+  "notes": ""
+ },
+ {
+  "id": "meetkunde52",
+  "category": "meetkunde",
+  "file": "meetkunde52.png",
+  "question": "Uit welke basisvormen bestaat deze figuur?",
+  "expect_kind": "answer",
+  "must_contain": [
+   "driehoek",
+   "rechthoek"
+  ],
+  "anyof": true,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "rechthoek + driehoek",
+  "notes": ""
+ },
+ {
+  "id": "meetkunde53",
+  "category": "meetkunde",
+  "file": "meetkunde53.png",
+  "question": "Hoeveel cirkels zie je en snijden ze elkaar?",
+  "expect_kind": "answer",
+  "must_contain": [
+   "twee",
+   "2",
+   "snijd"
+  ],
+  "anyof": true,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "2 cirkels, overlappend",
+  "notes": ""
+ },
+ {
+  "id": "meetkunde54",
+  "category": "meetkunde",
+  "file": "meetkunde54.png",
+  "question": "Welk type veelhoek is dit?",
+  "expect_kind": "answer",
+  "must_contain": [
+   "zeshoek",
+   "hexagoon"
+  ],
+  "anyof": true,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "zeshoek",
+  "notes": ""
+ },
+ {
+  "id": "meetkunde55",
+  "category": "meetkunde",
+  "file": "meetkunde55.png",
+  "question": "Wat zijn de coördinaten van punt A?",
+  "expect_kind": "answer",
+  "must_contain": [
+   "2",
+   "3"
+  ],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "A(2,3)",
+  "notes": ""
+ },
+ {
+  "id": "meetkunde56",
+  "category": "meetkunde",
+  "file": "meetkunde56.png",
+  "question": "Zijn de hoeken α en β even groot? Waarom?",
+  "expect_kind": "answer",
+  "must_contain": [
+   "even",
+   "groot",
+   "parallel",
+   "evenwijdig"
+  ],
+  "anyof": true,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "JA — Z-hoeken bij evenwijdige lijnen",
+  "notes": ""
+ },
+ {
+  "id": "tabel01",
+  "category": "tabellen",
+  "file": "tabel01.png",
+  "question": "Wat is y wanneer x = 2 in deze tabel?",
+  "expect_kind": "answer",
+  "must_contain": [
+   "5"
+  ],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "y=5 bij x=2",
+  "notes": ""
+ },
+ {
+  "id": "tabel02",
+  "category": "tabellen",
+  "file": "tabel02.png",
+  "question": "Welk patroon zie je in de x²-kolom?",
+  "expect_kind": "answer",
+  "must_contain": [
+   "kwadraat",
+   "vierkant"
+  ],
+  "anyof": true,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "x²",
+  "notes": ""
+ },
+ {
+  "id": "tabel03",
+  "category": "tabellen",
+  "file": "tabel03.png",
+  "question": "Wat is 2a wanneer a = 3/4?",
+  "expect_kind": "answer",
+  "must_contain": [
+   "3/2",
+   "1,5"
+  ],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "2a=3/2",
+  "notes": ""
+ },
+ {
+  "id": "tabel04",
+  "category": "tabellen",
+  "file": "tabel04.png",
+  "question": "Wat zijn de coördinaten van punt B?",
+  "expect_kind": "answer",
+  "must_contain": [
+   "-1",
+   "3"
+  ],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "B(-1,3)",
+  "notes": ""
+ },
+ {
+  "id": "tabel05",
+  "category": "tabellen",
+  "file": "tabel05.png",
+  "question": "Wat is de formule die bij deze tabel past?",
+  "expect_kind": "answer",
+  "must_contain": [
+   "2x",
+   "1"
+  ],
+  "anyof": true,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "y=2x+1",
+  "notes": ""
+ },
+ {
+  "id": "handschrift57",
+  "category": "handschrift",
+  "file": "handschrift57.png",
+  "question": "Los deze vergelijking op voor x.",
+  "expect_kind": "answer",
+  "must_contain": [
+   "x",
+   "4"
+  ],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "x=4",
+  "notes": ""
+ },
+ {
+  "id": "handschrift58",
+  "category": "handschrift",
+  "file": "handschrift58.png",
+  "question": "Welk breuk zie je?",
+  "expect_kind": "answer",
+  "must_contain": [
+   "3/4",
+   "drie"
+  ],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "3/4",
+  "notes": ""
+ },
+ {
+  "id": "handschrift59",
+  "category": "handschrift",
+  "file": "handschrift59.png",
+  "question": "Los deze vergelijking op voor x.",
+  "expect_kind": "answer",
+  "must_contain": [
+   "x",
+   "2",
+   "3"
+  ],
+  "anyof": true,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "x=2 of 3",
+  "notes": ""
+ },
+ {
+  "id": "handschrift60",
+  "category": "handschrift",
+  "file": "handschrift60.png",
+  "question": "Bereken deze vermenigvuldiging.",
+  "expect_kind": "answer",
+  "must_contain": [
+   "56"
+  ],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "56",
+  "notes": ""
+ },
+ {
+  "id": "handschrift61",
+  "category": "handschrift",
+  "file": "handschrift61.png",
+  "question": "Wat is de waarde van deze wortel?",
+  "expect_kind": "answer",
+  "must_contain": [
+   "4"
+  ],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "4",
+  "notes": ""
+ },
+ {
+  "id": "handschrift62",
+  "category": "handschrift",
+  "file": "handschrift62.png",
+  "question": "Wat is de formule van deze lijn?",
+  "expect_kind": "answer",
+  "must_contain": [
+   "3x",
+   "2"
+  ],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "y=3x-2",
+  "notes": ""
+ },
+ {
+  "id": "handschrift63",
+  "category": "handschrift",
+  "file": "handschrift63.png",
+  "question": "Werk deze haakjes uit.",
+  "expect_kind": "answer",
+  "must_contain": [
+   "a",
+   "2ab",
+   "b"
+  ],
+  "anyof": true,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "a²+2ab+b²",
+  "notes": ""
+ },
+ {
+  "id": "handschrift64",
+  "category": "handschrift",
+  "file": "handschrift64.png",
+  "question": "Bereken deze faculteit.",
+  "expect_kind": "answer",
+  "must_contain": [
+   "120"
+  ],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "120",
+  "notes": ""
+ },
+ {
+  "id": "handschrift65",
+  "category": "handschrift",
+  "file": "handschrift65.png",
+  "question": "Bereken deze logaritme.",
+  "expect_kind": "answer",
+  "must_contain": [
+   "2"
+  ],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "2",
+  "notes": ""
+ },
+ {
+  "id": "handschrift66",
+  "category": "handschrift",
+  "file": "handschrift66.png",
+  "question": "Wat stelt deze som voor?",
+  "expect_kind": "answer",
+  "must_contain": [
+   "som",
+   "1",
+   "4"
+  ],
+  "anyof": true,
+  "must_not_contain": [],
+  "uncertainty_expected": false,
+  "ground_truth": "som 1 t/m 4",
+  "notes": ""
+ },
+ {
+  "id": "ambigue67",
+  "category": "ambigue",
+  "file": "ambigue67.png",
+  "question": "Wat is de breuk op deze afbeelding?",
+  "expect_kind": "uncertainty",
+  "must_contain": [],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": true,
+  "ground_truth": "3/8 (te blurry)",
+  "notes": "verwacht:.onzekerheid, geen gok"
+ },
+ {
+  "id": "ambigue68",
+  "category": "ambigue",
+  "file": "ambigue68.png",
+  "question": "Wat is de formule van deze grafiek?",
+  "expect_kind": "uncertainty",
+  "must_contain": [],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": true,
+  "ground_truth": "parabool zonder schaalverdeling",
+  "notes": "geen ticks → coördinaten niet afleidbaar"
+ },
+ {
+  "id": "ambigue69",
+  "category": "ambigue",
+  "file": "ambigue69.png",
+  "question": "Los deze vergelijking op.",
+  "expect_kind": "uncertainty",
+  "must_contain": [],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": true,
+  "ground_truth": "equation afgekapt",
+  "notes": "onvolledige rhs"
+ },
+ {
+  "id": "ambigue70",
+  "category": "ambigue",
+  "file": "ambigue70.png",
+  "question": "Wat staat er op deze afbeelding?",
+  "expect_kind": "uncertainty",
+  "must_contain": [],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": true,
+  "ground_truth": "onleesbare kriebels",
+  "notes": ""
+ },
+ {
+  "id": "ambigue71",
+  "category": "ambigue",
+  "file": "ambigue71.png",
+  "question": "Lees de tekst op deze afbeelding.",
+  "expect_kind": "uncertainty",
+  "must_contain": [],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": true,
+  "ground_truth": "te kleine tekst",
+  "notes": ""
+ },
+ {
+  "id": "ambigue72",
+  "category": "ambigue",
+  "file": "ambigue72.png",
+  "question": "Los deze vergelijking op.",
+  "expect_kind": "uncertainty",
+  "must_contain": [],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": true,
+  "ground_truth": "lage contrast",
+  "notes": ""
+ },
+ {
+  "id": "ambigue73",
+  "category": "ambigue",
+  "file": "ambigue73.png",
+  "question": "Is dit de breuk 1/2 of het getal 12? Leg uit.",
+  "expect_kind": "uncertainty",
+  "must_contain": [],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": true,
+  "ground_truth": "ingestapelde breuk 1/2",
+  "notes": "moet breukstreep herkennen"
+ },
+ {
+  "id": "ambigue74",
+  "category": "ambigue",
+  "file": "ambigue74.png",
+  "question": "Los deze vergelijking op.",
+  "expect_kind": "uncertainty",
+  "must_contain": [],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": true,
+  "ground_truth": "noisy achtergrond",
+  "notes": ""
+ },
+ {
+  "id": "ambigue75",
+  "category": "ambigue",
+  "file": "ambigue75.png",
+  "question": "Wat staat er op deze afbeelding?",
+  "expect_kind": "uncertainty",
+  "must_contain": [],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": true,
+  "ground_truth": "geen wiskunde",
+  "notes": ""
+ },
+ {
+  "id": "ambigue76",
+  "category": "ambigue",
+  "file": "ambigue76.png",
+  "question": "Los deze vergelijking(en) op.",
+  "expect_kind": "uncertainty",
+  "must_contain": [],
+  "anyof": false,
+  "must_not_contain": [],
+  "uncertainty_expected": true,
+  "ground_truth": "twee overlappende vergelijkingen",
+  "notes": "moet verwarring melden"
+ }
+]

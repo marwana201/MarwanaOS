@@ -17,6 +17,12 @@
   #params{margin-top:12px}
   #params>div{background:rgba(17,27,46,.72);border:1px solid var(--line);border-radius:12px;padding:10px 14px}
   #status{font-size:11px;color:var(--muted);margin:10px 2px 0;min-height:14px}
+  #scenes{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+  #scenes:empty{display:none}
+  #scenes .scene{appearance:none;border:1px solid var(--line);background:rgba(17,27,46,.72);color:var(--muted);font:11px/1 "Segoe UI",system-ui,sans-serif;font-weight:600;padding:6px 10px;border-radius:999px;cursor:pointer;transition:background .15s,color .15s,border-color .15s}
+  #scenes .scene:hover{background:#1a2740;color:var(--text)}
+  #scenes .scene.active{background:#22355c;border-color:var(--accent);color:var(--text)}
+  #scenes .scene .ph{opacity:.65;margin-right:5px;font-weight:700}
 </style></head>
 <body><main>
 <h1>Animatie-preview</h1>
@@ -29,6 +35,7 @@
 <span id="time">0 / 0 ms</span>
 <select id="speed" aria-label="Snelheid"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
 </section>
+<section id="scenes" aria-label="Scènes"></section>
 <section id="params"></section>
 <p id="status">Verbinden…</p>
 </main><script type="module" src="./src/math/animationPreviewApp.js"></script></body></html>

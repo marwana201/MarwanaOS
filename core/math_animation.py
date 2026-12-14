@@ -56,6 +56,39 @@ def _is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
+# ---------------------------------------------------------------------
+# Parameter-binding syntax
+# ---------------------------------------------------------------------
+# Numerieke velden (x/y/radius) mogen óf een eindig getal óf een
+# binding-string zijn: "{a}", "{-a}", "{a+b}", "{sqrt(a*a+b*b)}".
+# De runtime substitueert parameterwaarden en evalueert de expressie
+# met de veilige expr-parser; strings als "a = {a}" zijn pure
+# tekst-interpolatie (zie animationDynamics.js / engine).
+BINDING_RE = re.compile(r"^\{([^{}]{1,200})\}$")
+BINDING_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# Functies/constanten die beide expr-parsers (JS expr.js en
+# math_visualizer.parse_expr) delen — de doorsnede, zodat een
+# gevalideerde binding in beide runtimes identiek evalueert.
+_BINDING_BUILTINS = frozenset({
+    "sin", "cos", "tan", "asin", "acos", "atan", "sqrt", "abs",
+    "ln", "log", "exp", "floor", "ceil",
+    "pi", "e", "tau", "x"})
+
+
+def _binding_param_names(inner: str) -> set[str]:
+    """Parameter-namen waarnaar een binding/expr verwijst.
+
+    Identifiers die geen builtin zijn worden als parameternaam
+    beschouwd; de aanroeper toetst ze tegen de declaraties.
+    """
+    return {tok for tok in BINDING_NAME_RE.findall(inner)
+            if tok not in _BINDING_BUILTINS}
+
+
+def _is_binding(value: Any) -> bool:
+    return isinstance(value, str) and BINDING_RE.fullmatch(value) is not None
+
+
 def _bounded_number(value: Any) -> bool:
     return _is_number(value) and abs(float(value)) <= MAX_COORDINATE
 
@@ -71,13 +104,36 @@ def _issue(issues: list[AnimationIssue], path: str, message: str) -> None:
     issues.append(AnimationIssue(path, message))
 
 
-def _validate_coordinates(value: Any, path: str, issues: list[AnimationIssue]) -> None:
+def _validate_binding(value: Any, path: str, issues: list[AnimationIssue],
+                      parameter_names: set[str] | None) -> bool:
+    """True als ``value`` een syntactisch geldige parameter-binding is
+    die alleen gedeclareerde parameters USED. Numerieke velden
+    accuseren getal óf binding — nooit allebei."""
+    if not _is_binding(value):
+        return False
+    inner = BINDING_RE.fullmatch(value).group(1)
+    unknown = _binding_param_names(inner) - (parameter_names or set())
+    if unknown:
+        _issue(issues, path, f"binding verwijst naar ondeclaraerde "
+                            f"parameter(s): {sorted(unknown)}")
+    return True
+
+
+def _validate_coordinates(value: Any, path: str, issues: list[AnimationIssue],
+                          parameter_names: set[str] | None = None) -> None:
     if not isinstance(value, dict):
         _issue(issues, path, "moet een object met x en y zijn")
         return
     for axis in ("x", "y"):
-        if not _bounded_number(value.get(axis)):
-            _issue(issues, f"{path}.{axis}", f"moet een eindig getal binnen ±{MAX_COORDINATE:g} zijn")
+        item = value.get(axis)
+        if _bounded_number(item):
+            continue
+        if isinstance(item, str) and _validate_binding(
+                item, f"{path}.{axis}", issues, parameter_names):
+            continue
+        _issue(issues, f"{path}.{axis}",
+               f"moet een eindig getal binnen ±{MAX_COORDINATE:g} "
+               f"of een parameter-binding zijn")
 
 
 def _validate_data(value: Any, path: str, issues: list[AnimationIssue], depth: int = 0) -> None:
@@ -118,7 +174,8 @@ def _validate_entity(entity: Any, path: str, issues: list[AnimationIssue], param
     if typ not in ENTITY_TYPES:
         _issue(issues, f"{path}.type", f"onbekend entitytype {typ!r}")
     if "position" in entity:
-        _validate_coordinates(entity["position"], f"{path}.position", issues)
+        _validate_coordinates(entity["position"], f"{path}.position",
+                              issues, parameter_names)
     if "points" in entity:
         points = entity["points"]
         if not isinstance(points, list) or not points:
@@ -127,9 +184,17 @@ def _validate_entity(entity: Any, path: str, issues: list[AnimationIssue], param
             _issue(issues, f"{path}.points", "bevat te veel punten")
         else:
             for index, point in enumerate(points):
-                _validate_coordinates(point, f"{path}.points[{index}]", issues)
-    if "radius" in entity and (not _bounded_number(entity["radius"]) or entity["radius"] <= 0):
-        _issue(issues, f"{path}.radius", "moet een positief eindig getal binnen de limiet zijn")
+                _validate_coordinates(point, f"{path}.points[{index}]",
+                                      issues, parameter_names)
+    if "radius" in entity:
+        radius = entity["radius"]
+        if _is_binding(radius):
+            _validate_binding(radius, f"{path}.radius", issues,
+                              parameter_names)
+        elif not _bounded_number(radius) or radius <= 0:
+            _issue(issues, f"{path}.radius",
+                   "moet een positief eindig getal binnen de limiet "
+                   "of een parameter-binding zijn")
     if "data" in entity:
         _validate_data(entity["data"], f"{path}.data", issues)
     # Curves are declarative x→y or parametric specs. Parse them with the
@@ -152,6 +217,7 @@ def _validate_parameters(value: Any, path: str, issues: list[AnimationIssue]) ->
     if not isinstance(value, dict) or len(value) > 64:
         _issue(issues, path, "moet een object met maximaal 64 parameters zijn")
         return
+    names = set(value)
     for name, definition in value.items():
         p = f"{path}.{name}"
         if not isinstance(name, str) or not name or len(name) > 64 or not isinstance(definition, dict):
@@ -163,6 +229,38 @@ def _validate_parameters(value: Any, path: str, issues: list[AnimationIssue]) ->
         step = definition.get("step", 0)
         if not _bounded_number(step) or step < 0:
             _issue(issues, f"{p}.step", "moet een niet-negatief eindig getal zijn")
+        expr = definition.get("expr")
+        if expr is not None:
+            # Afgeleide parameter: de runtime evalueert ``expr`` met de
+            # parameterwaarden als variabelen. Geen zelfreferentie,
+            # alleen gedeclareerde parameters en gedeelde builtins.
+            if not isinstance(expr, str) or not expr.strip() \
+                    or len(expr) > 200:
+                _issue(issues, f"{p}.expr",
+                       "moet een niet-lege string van maximaal 200 "
+                       "tekens zijn")
+                continue
+            refs = _binding_param_names(expr)
+            if name in refs:
+                _issue(issues, f"{p}.expr",
+                       "mag de parameter zelf niet refereren")
+            unknown = refs - names
+            if unknown:
+                _issue(issues, f"{p}.expr",
+                       f"verwijst naar ondeclaraerde parameter(s): "
+                       f"{sorted(unknown)}")
+            # Syntax-probe met de Python-parity-parser; onveilige of
+            # onleesbare expressies worden hier al geweigerd.
+            try:
+                from core.math_visualizer import parse_expr
+                probe = re.sub(
+                    r"[A-Za-z_][A-Za-z0-9_]*",
+                    lambda m: "1" if m.group(0) not in _BINDING_BUILTINS
+                    else m.group(0), expr)
+                parse_expr(probe)
+            except Exception:
+                _issue(issues, f"{p}.expr",
+                       "is niet veilig parseerbaar")
 
 
 def _validate_event(event: Any, path: str, duration: int, known_ids: set[str],
