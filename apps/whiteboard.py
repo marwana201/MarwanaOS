@@ -671,6 +671,38 @@ class _FallbackHandler(SimpleHTTPRequestHandler):
             self.send_response(204)
             self.end_headers()
             return
+        if self.path == "/__wb_share":
+            # WP-SHARE-02: zelfde contract als de pywebview-host;
+            # dispatch hergebruikt apps.whiteboard_window.wb_share_dispatch
+            # (deze fallback draait in het hoofdproces, core is beschikbaar).
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                if n > 40 * 1024 * 1024:
+                    _drain_oversize_body(self, n)
+                    self.send_response(413)
+                    self.end_headers()
+                    return
+                data = json.loads(self.rfile.read(n) or b"{}")
+            except Exception:
+                data = None
+            if not isinstance(data, dict):
+                self.send_response(400)
+                self.end_headers()
+                return
+            try:
+                from apps.whiteboard_window import wb_share_dispatch
+                out = wb_share_dispatch(data)
+            except Exception as exc:
+                out = {"ok": False, "code": "unavailable",
+                       "message": str(exc), "data": None,
+                       "offline": False}
+            body = json.dumps(out).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         self.send_response(404)
         self.end_headers()
 

@@ -225,6 +225,100 @@ export async function storeImageBlob(hash, blob) {
   return hash
 }
 
+// ---------- Quickdraw-beeldassets (typeName 'asset') -----------------------------
+// Assets zaten normaal inline dataURL's in het document-JSON —
+// één foto is al gauw honderden KB base64 en een halve les met wat
+// afbeeldingen haalde zo de ~4 MB opslagsignaal-grens. Zelfde
+// content-addressed archief als PDF's/formules: de record houdt alleen
+// `src: 'wb-asset:<sha256>'` over; de blob leeft in IndexedDB en de
+// renderer lost de ref async op tot een object-URL (shapes.js
+// assetImage, resolver geïnjecteerd vanuit deze module).
+
+export const ASSET_REF_PREFIX = 'wb-asset:'
+export const isAssetRefSrc = (src) =>
+  typeof src === 'string' && src.startsWith(ASSET_REF_PREFIX)
+
+export function assetRefHash(src) {
+  return isAssetRefSrc(src) ? src.slice(ASSET_REF_PREFIX.length) : null
+}
+
+// dataURL → Blob (assets leven als data:image/...;base64,...)
+export function dataUrlToBlob(src) {
+  const m = /^data:([^;,]+)?(;base64)?,(.*)$/s.exec(String(src || ''))
+  if (!m) return null
+  const type = m[1] || 'application/octet-stream'
+  const data = m[3] || ''
+  if (m[2]) {
+    const bin = atob(data)
+    const bytes = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+    return new Blob([bytes], { type })
+  }
+  return new Blob([decodeURIComponent(data)], { type })
+}
+
+const assetObjectUrls = new Map() // hash -> blob object-URL (sessie-leven)
+
+// Async: ref → renderbare URL (blob:). Gedeelde decode-cache wordt hier
+// NIET gebruikt — assets hebben hun eigen object-URL-pad; een missende
+// blob geeft null (renderer toont dan de bestaande placeholder).
+export async function ensureAssetObjectUrl(ref) {
+  const hash = typeof ref === 'string' && ref.startsWith(ASSET_REF_PREFIX)
+    ? ref.slice(ASSET_REF_PREFIX.length) : ref
+  if (!hash) return null
+  if (assetObjectUrls.has(hash)) return assetObjectUrls.get(hash)
+  try {
+    const arch = await imageArchive()
+    const blob = await arch.get(hash)
+    if (!blob) return null
+    const url = URL.createObjectURL(blob)
+    assetObjectUrls.set(hash, url)
+    return url
+  } catch { return null }
+}
+
+// Sweep: elke asset-record met een inline dataURL wordt gehogen naar
+// het archief. Directe record-mutatie (geen store.put) — de src-wissel
+// is géén gebruikersedit (geen undo-entry, geen store-diff) en is
+// visueel identiek: de resolver levert dezelfde bitmappixels.
+const assetSweepInflight = new WeakSet()
+export async function offloadStoreAssets(store) {
+  if (!store || typeof store.all !== 'function') return 0
+  // GEEN offload naar de MemoryArchive-fallback: blobs in geheugen
+  // overleven geen herstart — een opgeslagen 'wb-asset:'-ref zou de
+  // afbeelding permanent laten verdwijnen. Zonder IndexedDB blijven
+  // dataURL's dus inline (groter doc, maar correct).
+  // imageArchive() initialiseert archiveKind — pas dán is de check
+  // meaningful (vóór de eerste call is hij null).
+  const arch = await imageArchive()
+  if (archiveKindNow() !== 'idb') return 0
+  if (assetSweepInflight.has(store)) return 0
+  assetSweepInflight.add(store)
+  try {
+    let moved = 0
+    for (const rec of store.all()) {
+      if (rec?.typeName !== 'asset') continue
+      const src = rec.src
+      if (typeof src !== 'string' || !src.startsWith('data:image')) continue
+      try {
+        const blob = dataUrlToBlob(src)
+        if (!blob) continue
+        const hash = await sha256Hex(blob)
+        if (!(await arch.has(hash))) await arch.put(hash, blob)
+        // record kan intussen vervangen/verdwenzen zijn → herlezen
+        const cur = store.asset?.(rec.id) || store.get?.(rec.id)
+        if (cur && cur.typeName === 'asset' && cur.src === src) {
+          cur.src = ASSET_REF_PREFIX + hash
+          moved++
+        }
+      } catch (e) { console.warn('Beeldasset-archivering mislukt:', e) }
+    }
+    return moved
+  } finally {
+    assetSweepInflight.delete(store)
+  }
+}
+
 // ---------- opschoning (GC) -----------------------------------------------------
 // Blob's zijn content-addressed en kunnen door MEERDERE documenten
 // gedeeld worden (duplicaten, les-kopieën). Veilig opruimen vereist
@@ -244,6 +338,15 @@ export function imageRefsInPages(pages) {
       for (const o of objs) {
         const ir = o?.props?.imgRef
         if (typeof ir === 'string') refs.add(ir)
+      }
+    }
+    // Quickdraw-beeldassets: src 'wb-asset:<hash>' → archief-ref
+    // (de blob moet mee in GC-keep én .mwbd-export)
+    const store = p?.store
+    if (store && typeof store.all === 'function') {
+      for (const rec of store.all()) {
+        const h = rec?.typeName === 'asset' ? assetRefHash(rec.src) : null
+        if (h) refs.add(h)
       }
     }
   }

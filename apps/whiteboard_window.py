@@ -145,6 +145,128 @@ _formula_results_lock = threading.Lock()
 
 MAX_LESSON_PAYLOAD = 2 * 1024 * 1024   # 2 MB
 MAX_STATE_REPORT = 64 * 1024
+
+MAX_SHARE_PAYLOAD = 40 * 1024 * 1024   # 40 MB — canonieke docs ≤25 MiB + base64
+
+
+def wb_share_dispatch(data: dict) -> dict:
+    """WP-SHARE-02: dispatch voor POST /__wb_share vanuit de webapp.
+
+    Acties: status | publish | list | revoke_link | archive | save_live.
+    Loopt op een HTTP-workerthread (nooit de GUI-thread). Geeft altijd
+    een JSON-compatibel dict terug: {ok, code, message, data}.
+    """
+    action = data.get("action") if isinstance(data, dict) else None
+    try:
+        from core.connected.share import share_service
+    except Exception as exc:  # frozen exe zonder core → nette fout
+        return {"ok": False, "code": "unavailable",
+                "message": f"Share niet beschikbaar: {exc}", "data": None}
+
+    def res(r):
+        return {"ok": bool(r.ok), "code": r.code or "",
+                "message": r.message or "", "data": r.data,
+                "offline": bool(getattr(r, "offline", False))}
+
+    try:
+        if action == "status":
+            return {"ok": True, "code": "", "message": "",
+                    "data": {"signed_in": share_service.is_available()},
+                    "offline": False}
+        if action == "config":
+            # WP-SHARE-07: publieke basis-URL voor de 'early link'.
+            return res(share_service.share_config())
+        if action == "publish":
+            import base64
+            raw = base64.b64decode(str(data.get("content_b64") or ""))
+            return res(share_service.publish_document(
+                raw, data.get("title"), str(data.get("mode") or ""),
+                client_token=data.get("doc_token") or None,
+                link_token=data.get("link_token") or None))
+        if action == "check_public":
+            # WP-SHARE-07: beschikbaarheidscheck van de echte
+            # publieke share-URL (website). Geen auth, geen body; alleen
+            # http-status terug — tokens nooit in messages/logs.
+            return _check_public_url(str(data.get("url") or ""))
+        if action == "list":
+            return res(share_service.list_publications())
+        if action == "revoke_link":
+            return res(share_service.revoke_link(
+                str(data.get("doc_id") or ""),
+                str(data.get("link_id") or "")))
+        if action == "archive":
+            return res(share_service.archive_document(
+                str(data.get("doc_id") or "")))
+        if action == "save_live":
+            import base64
+            raw = base64.b64decode(str(data.get("content_b64") or ""))
+            return res(share_service.save_content(
+                str(data.get("doc_id") or ""), raw,
+                int(data.get("base_version") or 0)))
+        if action == "open":
+            # "Publicatie openen" — alleen http(s), geen credentials of
+            # javascript:-URL's; de webapp is trusted maar defensief.
+            import webbrowser
+            from urllib.parse import urlparse
+            url = str(data.get("url") or "")
+            pu = urlparse(url)
+            if pu.scheme not in ("http", "https") or not pu.hostname:
+                return {"ok": False, "code": "bad_url",
+                        "message": "Ongeldige URL.", "data": None,
+                        "offline": False}
+            try:
+                webbrowser.open(url)
+            except Exception as exc:
+                return {"ok": False, "code": "open_failed",
+                        "message": str(exc), "data": None,
+                        "offline": False}
+            return {"ok": True, "code": "", "message": "",
+                    "data": None, "offline": False}
+        return {"ok": False, "code": "bad_action",
+                "message": f"Onbekende share-actie: {action}",
+                "data": None, "offline": False}
+    except Exception as exc:
+        return {"ok": False, "code": "error", "message": str(exc),
+                "data": None, "offline": False}
+
+
+def _check_public_url(url: str) -> dict:
+    """WP-SHARE-07: HEAD/GET op de publieke share-URL via urllib.
+
+    Voer alleen http(s) zonder credentials toe; timeout ~8s. Geeft
+    {ok, reachable, http_status} terug — de URL (met token) komt
+    nooit in het antwoord of in logs terecht.
+    """
+    from urllib.parse import urlparse
+    pu = urlparse(url)
+    host = (pu.hostname or "").lower()
+    if pu.scheme != "https" or not host or pu.username or pu.password:
+        # http alleen voor localhost-dev toegestaan
+        if not (pu.scheme == "http" and host in ("127.0.0.1", "localhost")):
+            return {"ok": False, "code": "bad_url",
+                    "message": "Ongeldige URL.", "data": None,
+                    "offline": False}
+    import urllib.request
+    import urllib.error
+    req = urllib.request.Request(url, method="GET",
+                                 headers={"User-Agent": "MarwanaOS-Share/1"})
+    try:
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            return {"ok": True, "code": "", "message": "",
+                    "data": {"reachable": True,
+                             "http_status": resp.status},
+                    "offline": False}
+    except urllib.error.HTTPError as e:
+        # HTTP-fout is nog steeds 'reachable' — de server antwoordde;
+        # 404/503 etc. bepaalt de aanroeper via http_status.
+        return {"ok": True, "code": "", "message": "",
+                "data": {"reachable": True,
+                         "http_status": e.code},
+                "offline": False}
+    except Exception:
+        return {"ok": True, "code": "", "message": "",
+                "data": {"reachable": False, "http_status": 0},
+                "offline": True}
 def _drain_oversize_body(handler, n: int,
                          cap: int = 8 * 1024 * 1024) -> None:
     """Discard (bounded) bytes of an oversized request body before
@@ -656,6 +778,31 @@ class _Handler(SimpleHTTPRequestHandler):
                     _formula_results.pop(next(iter(_formula_results)))
             self.send_response(204)
             self.end_headers()
+            return
+        if self.path == "/__wb_share":
+            # WP-SHARE-02: publicatie-API voor de Delen-dialoog. SYNCHROON
+            # — de HTTP-call kan seconden duren; de webapp await't.
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                if n > MAX_SHARE_PAYLOAD:
+                    _drain_oversize_body(self, n)
+                    self.send_response(413)
+                    self.end_headers()
+                    return
+                data = json.loads(self.rfile.read(n) or b"{}")
+            except Exception:
+                data = None
+            if not isinstance(data, dict):
+                self.send_response(400)
+                self.end_headers()
+                return
+            out = wb_share_dispatch(data)
+            body = json.dumps(out).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
             return
         self.send_response(404)
         self.end_headers()
