@@ -1,7 +1,7 @@
 # WP-SHARE-03 — Whiteboard & Public Viewer Snapshot Parity Report
 
 **Status:** CLOSED
-**Branch:** main · **Uitgangspunt:** `42b014f` → **HEAD:** `<commit-hieronder>`
+**Branch:** main · **Uitgangspunt:** `42b014f` → **HEAD:** `6038d40`
 **Version:** `1.0.0-preview.1` (ongewijzigd) · Geen push, geen deploy.
 
 ---
@@ -10,7 +10,7 @@
 
 | Commit | Inhoud |
 |---|---|
-| `<zie git log>` | `tools/test_share_snapshot_parity.py` — semantische pariteitscontrole (**+9 tests**) + dit rapport |
+| `6038d40` | `tools/test_share_snapshot_parity.py` — semantische pariteitscontrole (**+9 tests**) + dit rapport |
 
 ## 2. Pariteitsstrategie
 
