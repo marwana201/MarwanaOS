@@ -306,7 +306,8 @@ def test_link_view_and_content(client, auth_headers):
     out = _make_link(client, h, d["id"])
     token = out["token"]
     url = out["url"]
-    assert "/s/" in url and token not in str(out["link"])
+    # WP-SHARE-02: canonieke publieke route is /les/<token>
+    assert "/les/" in url and token not in str(out["link"])
     # public meta — no auth
     r = client.get(f"/api/v1/public/share/{token}")
     assert r.status_code == 200
@@ -575,3 +576,277 @@ def test_concurrent_saves_single_winner(client, auth_headers):
     meta = client.get(f"/api/v1/share/documents/{did}",
                       headers=h).json()
     assert meta["current_version"] == 2
+
+
+# ================================================================
+# WP-SHARE-02C — publicatiemodi (snapshot/live)
+# ================================================================
+
+def test_publish_mode_stored_and_returned(client, auth_headers):
+    h = auth_headers["headers"]
+    # snapshot publicatie
+    r = client.post("/api/v1/share/documents", headers=h, json={
+        "doc_type": "whiteboard", "filename": "snap.mwb",
+        "display_name": "snap.mwb", "content_base64": _b64(_mwb()),
+        "publish_mode": "snapshot"})
+    assert r.status_code == 201, r.text
+    assert r.json()["publish_mode"] == "snapshot"
+    # live publicatie
+    r = client.post("/api/v1/share/documents", headers=h, json={
+        "doc_type": "whiteboard", "filename": "live.mwb",
+        "display_name": "live.mwb", "content_base64": _b64(_mwb()),
+        "publish_mode": "live"})
+    assert r.status_code == 201, r.text
+    assert r.json()["publish_mode"] == "live"
+    # zonder modus → NULL
+    d = _create(client, h)
+    assert d["publish_mode"] is None
+    # ongeldige modus → 422
+    r = client.post("/api/v1/share/documents", headers=h, json={
+        "doc_type": "whiteboard", "filename": "x.mwb",
+        "content_base64": _b64(_mwb()), "publish_mode": "bogus"})
+    assert r.status_code == 422
+    # lijst toont de modi
+    docs = client.get("/api/v1/share/documents", headers=h).json()
+    by_name = {x["display_name"]: x["publish_mode"] for x in docs}
+    assert by_name.get("snap.mwb") == "snapshot"
+    assert by_name.get("live.mwb") == "live"
+
+
+def test_live_mode_update_keeps_link_valid(client, auth_headers):
+    """Live-semantiek: PUT content op een live-doc updated dezelfde
+    publicatie; de link blijft pointed naar dezelfde token."""
+    h = auth_headers["headers"]
+    r = client.post("/api/v1/share/documents", headers=h, json={
+        "doc_type": "whiteboard", "filename": "les.mwb",
+        "display_name": "les.mwb", "content_base64": _b64(_mwb()),
+        "publish_mode": "live"})
+    did = r.json()["id"]
+    # link aanmaken
+    lr = client.post(f"/api/v1/share/documents/{did}/links",
+                     headers=h, json={"permission": "viewer"})
+    assert lr.status_code == 201, lr.text
+    token = lr.json()["token"]
+    # content updaten (versie 1 → 2)
+    r2 = client.put(f"/api/v1/share/documents/{did}/content", headers=h,
+                    json={"content_base64": _b64(_mwb(marker="v2")),
+                          "base_version": 1})
+    assert r2.status_code == 200, r2.text
+    assert r2.json()["version"] == 2
+    # dezelfde token serveert de nieuwe versie
+    pub = client.get(f"/api/v1/public/share/{token}/content")
+    assert pub.status_code == 200, pub.text
+    body = json.loads(base64.b64decode(pub.json()["content_base64"]))
+    assert body["pages"][0]["objects"], "live update niet zichtbaar via token"
+    # verouderde base_version wordt geweigerd
+    r3 = client.put(f"/api/v1/share/documents/{did}/content", headers=h,
+                    json={"content_base64": _b64(_mwb(marker="old")),
+                          "base_version": 1})
+    assert r3.status_code == 409
+    # intrekken → token direct dood
+    link_id = lr.json()["link"]["id"]
+    client.delete(f"/api/v1/share/documents/{did}/links/{link_id}",
+                  headers=h)
+    assert client.get(f"/api/v1/public/share/{token}").status_code in (401, 403, 404)
+
+
+def test_snapshot_mode_new_publication_per_publish(client, auth_headers):
+    """Momentopname: elke publish is een eigen document+link; het
+    origineel blijft onaangeroerd omdat er nooit PUT opSharing komt."""
+    h = auth_headers["headers"]
+    ids = []
+    for i in range(2):
+        r = client.post("/api/v1/share/documents", headers=h, json={
+            "doc_type": "whiteboard", "filename": f"snap{i}.mwb",
+            "display_name": f"snap{i}.mwb",
+            "content_base64": _b64(_mwb(marker=f"v{i}")),
+            "publish_mode": "snapshot"})
+        assert r.status_code == 201
+        ids.append(r.json()["id"])
+    assert ids[0] != ids[1]
+    # beide staan als snapshot in de lijst
+    docs = client.get("/api/v1/share/documents", headers=h).json()
+    by_id = {x["id"]: x for x in docs}
+    assert by_id[ids[0]]["publish_mode"] == "snapshot"
+    assert by_id[ids[1]]["publish_mode"] == "snapshot"
+    # eerste snapshot-content is onaangeroerd (version 1, eigen blob)
+    c1 = client.get(f"/api/v1/share/documents/{ids[0]}/content",
+                    headers=h).json()
+    assert c1["version"] == 1
+
+
+# ================================================================
+# WP-SHARE-02C — publicatiemodi: live-sync + snapshot-immuniteit
+# ================================================================
+
+def _create_mode(client, headers, mode, marker="v1"):
+    r = client.post("/api/v1/share/documents", headers=headers, json={
+        "doc_type": "whiteboard", "filename": "live.mwb",
+        "display_name": "live.mwb",
+        "content_base64": _b64(_mwb(marker=marker)),
+        "publish_mode": mode})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def test_live_mode_updates_same_link(client, auth_headers):
+    """Live: owner-save maakt nieuwe versie; dezelfde link toont 'm."""
+    h = auth_headers["headers"]
+    d = _create_mode(client, h, "live")
+    assert d["publish_mode"] == "live"
+    link = client.post(f"/api/v1/share/documents/{d['id']}/links",
+                       headers=h, json={}).json()
+    token = link["token"]
+
+    v1 = client.get(f"/api/v1/public/share/{token}/content").json()
+    assert v1["version"] == 1
+
+    # owner save → version 2; link serveert direct de nieuwe versie
+    r = client.put(f"/api/v1/share/documents/{d['id']}/content",
+                   headers=h, json={
+                       "content_base64": _b64(_mwb(marker="v2")),
+                       "base_version": 1})
+    assert r.status_code == 200, r.text
+    v2 = client.get(f"/api/v1/public/share/{token}/content").json()
+    assert v2["version"] == 2
+
+
+def test_snapshot_mode_rejects_content_save(client, auth_headers):
+    """Momentopname is onveranderlijk — owner-PUT wordt geweigerd."""
+    h = auth_headers["headers"]
+    d = _create_mode(client, h, "snapshot")
+    r = client.put(f"/api/v1/share/documents/{d['id']}/content",
+                   headers=h, json={
+                       "content_base64": _b64(_mwb(marker="changed")),
+                       "base_version": 1})
+    assert r.status_code in (400, 403, 409, 422)
+    # content blijft version 1
+    c = client.get(f"/api/v1/share/documents/{d['id']}/content",
+                   headers=h).json()
+    assert c["version"] == 1
+
+
+def test_live_mode_stale_base_rejected(client, auth_headers):
+    """Verouderde upload (base_version ≠ current) → conflict, geen overschrijving."""
+    h = auth_headers["headers"]
+    d = _create_mode(client, h, "live")
+    ok = client.put(f"/api/v1/share/documents/{d['id']}/content",
+                    headers=h, json={
+                        "content_base64": _b64(_mwb(marker="v2")),
+                        "base_version": 1})
+    assert ok.status_code == 200
+    stale = client.put(f"/api/v1/share/documents/{d['id']}/content",
+                       headers=h, json={
+                           "content_base64": _b64(_mwb(marker="old")),
+                           "base_version": 1})  # zou v2 moeten zijn
+    assert stale.status_code == 409
+    c = client.get(f"/api/v1/share/documents/{d['id']}/content",
+                   headers=h).json()
+    assert c["version"] == 2
+
+
+def test_publish_mode_validation(client, auth_headers):
+    h = auth_headers["headers"]
+    r = client.post("/api/v1/share/documents", headers=h, json={
+        "doc_type": "whiteboard", "filename": "x.mwb",
+        "content_base64": _b64(_mwb()), "publish_mode": "bogus"})
+    assert r.status_code == 422
+
+
+# ================================================================
+# WP-SHARE-07 — early link, idempotency, config
+# ================================================================
+
+def test_client_token_idempotent_replay(client, auth_headers):
+    """Zelfde client_token → zelfde document, geen duplicaat."""
+    h = auth_headers["headers"]
+    body = {"doc_type": "whiteboard", "filename": "l.mwb",
+            "display_name": "l.mwb", "content_base64": _b64(_mwb()),
+            "publish_mode": "live", "client_token": "tok-abc-123"}
+    r1 = client.post("/api/v1/share/documents", headers=h, json=body)
+    assert r1.status_code == 201, r1.text
+    r2 = client.post("/api/v1/share/documents", headers=h, json=body)
+    assert r2.status_code == 201, r2.text
+    assert r1.json()["id"] == r2.json()["id"]
+    docs = client.get("/api/v1/share/documents", headers=h).json()
+    assert sum(1 for d in docs if d.get("client_token") is not None
+               or d["id"] == r1.json()["id"]) >= 1
+
+
+def test_client_token_scoped_per_owner(client, register_user):
+    """Zelfde client_token bij een ándere owner → eigen document."""
+    ta, _ = register_user("share-a@example.com")
+    tb, _ = register_user("share-b@example.com")
+    r1 = client.post("/api/v1/auth/login",
+                     json={"email": "share-a@example.com",
+                           "password": "Str0ngPassw0rd!"})
+    r2 = client.post("/api/v1/auth/login",
+                     json={"email": "share-b@example.com",
+                           "password": "Str0ngPassw0rd!"})
+    ha = {"Authorization": f"Bearer {r1.json()['access_token']}"}
+    hb = {"Authorization": f"Bearer {r2.json()['access_token']}"}
+    body = {"doc_type": "whiteboard", "filename": "x.mwb",
+            "content_base64": _b64(_mwb()), "client_token": "same-tok"}
+    r1 = client.post("/api/v1/share/documents", headers=ha, json=body)
+    r2 = client.post("/api/v1/share/documents", headers=hb, json=body)
+    assert r1.status_code == 201 and r2.status_code == 201, (r1.text, r2.text)
+    assert r1.json()["id"] != r2.json()["id"]
+
+
+def test_client_token_invalid_rejected(client, auth_headers):
+    h = auth_headers["headers"]
+    r = client.post("/api/v1/share/documents", headers=h, json={
+        "doc_type": "whiteboard", "filename": "x.mwb",
+        "content_base64": _b64(_mwb()),
+        "client_token": "bad token! spaces"})
+    assert r.status_code == 422
+
+
+def test_link_client_token_idempotent(client, auth_headers):
+    """Zelfde link-token voor hetzelfde doc → zelfde link."""
+    h = auth_headers["headers"]
+    d = _create(client, h)
+    tok = "A" * 43  # 43 base64url-tekens = 256 bit
+    r1 = client.post(f"/api/v1/share/documents/{d['id']}/links",
+                     headers=h, json={"token": tok})
+    assert r1.status_code == 201, r1.text
+    r2 = client.post(f"/api/v1/share/documents/{d['id']}/links",
+                     headers=h, json={"token": tok})
+    assert r2.status_code == 201, r2.text
+    assert r1.json()["token"] == tok == r2.json()["token"]
+    assert r1.json()["link"]["id"] == r2.json()["link"]["id"]
+    # publieke route werkt met de client-token
+    pub = client.get(f"/api/v1/public/share/{tok}")
+    assert pub.status_code == 200
+
+
+def test_link_client_token_rejects_weak(client, auth_headers):
+    h = auth_headers["headers"]
+    d = _create(client, h)
+    r = client.post(f"/api/v1/share/documents/{d['id']}/links",
+                    headers=h, json={"token": "short"})
+    assert r.status_code == 422
+    r = client.post(f"/api/v1/share/documents/{d['id']}/links",
+                    headers=h, json={"token": "x" * 43 + "!"})
+    assert r.status_code == 422
+
+
+def test_link_client_token_conflict_other_doc(client, auth_headers):
+    """Zelfde token op een ánder document → conflict, geen hergebruik."""
+    h = auth_headers["headers"]
+    d1, d2 = _create(client, h), _create(client, h, name="b.mwb")
+    tok = "B" * 43
+    client.post(f"/api/v1/share/documents/{d1['id']}/links",
+                headers=h, json={"token": tok})
+    r = client.post(f"/api/v1/share/documents/{d2['id']}/links",
+                    headers=h, json={"token": tok})
+    assert r.status_code == 409
+
+
+def test_share_config_endpoint(client, auth_headers):
+    r = client.get("/api/v1/share/config", headers=auth_headers["headers"])
+    assert r.status_code == 200, r.text
+    assert "public_base_url" in r.json()
+    # anoniem → 401/403
+    r2 = client.get("/api/v1/share/config")
+    assert r2.status_code in (401, 403)

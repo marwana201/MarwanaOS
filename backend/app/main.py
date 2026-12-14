@@ -157,12 +157,32 @@ def create_app() -> FastAPI:
     from fastapi.responses import FileResponse
     from pathlib import Path as _Path
 
-    _share_page = (_Path(__file__).resolve().parent
-                   / "static" / "share.html")
+    # WP-SHARE-02B — full lesson viewer. Static ES-module app under
+    # /shareapp/ (renderer engines meewel; read-only, geen data in de
+    # pagina zelf). /s/{token} keeps working as a redirect.
+    from fastapi.staticfiles import StaticFiles
+    from fastapi.responses import RedirectResponse
+    _shareapp = (_Path(__file__).resolve().parent
+                 / "static" / "shareapp")
+    if _shareapp.is_dir():
+        app.mount("/shareapp",
+                  StaticFiles(directory=str(_shareapp)),
+                  name="shareapp")
 
     @app.get("/s/{token}", include_in_schema=False)
     def share_page(token: str):
-        return FileResponse(_share_page, media_type="text/html")
+        return RedirectResponse(
+            f"/shareapp/viewer.html?token={token}",
+            status_code=307)
+
+    # WP-SHARE-02 — canonieke publieke route is /les/<token> (website).
+    # Backend blijft /les/ ook bedienen voor dev/self-hosted installs waar
+    # share_public_base_url op de API zelf wijst.
+    @app.get("/les/{token}", include_in_schema=False)
+    def share_page_les(token: str):
+        return RedirectResponse(
+            f"/shareapp/viewer.html?token={token}",
+            status_code=307)
 
     # Phase F — invitation landing page. Same pattern: the token only
     # feeds client-side calls to the token-authenticated public API.

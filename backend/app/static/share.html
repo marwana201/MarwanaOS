@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-i18n-title="share.title">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -60,6 +60,7 @@
     button { padding:7px 12px; font-size:12px; }
   }
 </style>
+<script src="/static/i18n.js"></script>
 </head>
 <body>
 <header>
@@ -67,33 +68,33 @@
   <span class="badge" id="permBadge">…</span>
   <span class="badge hidden" id="pwBadge">🔒 password</span>
   <div class="spacer"></div>
-  <button class="ghost hidden" id="btnReload">Reload</button>
-  <button class="hidden" id="btnDraw">✎ Draw</button>
-  <button class="hidden" id="btnSave">Save</button>
+  <button class="ghost hidden" id="btnReload" data-i18n="share.reload">Reload</button>
+  <button class="hidden" id="btnDraw" data-i18n="share.draw">✎ Draw</button>
+  <button class="hidden" id="btnSave" data-i18n="share.save">Save</button>
 </header>
 
 <div id="stage">
   <svg id="board" xmlns="http://www.w3.org/2000/svg"></svg>
   <div id="zoomctl">
-    <button id="zin" title="Zoom in">＋</button>
-    <button id="zout" title="Zoom out">－</button>
-    <button id="zreset" title="Reset view">⤾</button>
+    <button id="zin" data-i18n-title="share.zoom_in" title="Zoom in">＋</button>
+    <button id="zout" data-i18n-title="share.zoom_out" title="Zoom out">－</button>
+    <button id="zreset" data-i18n-title="share.zoom_reset" title="Reset view">⤾</button>
   </div>
 </div>
 
 <div class="overlay" id="pwGate">
   <div class="card">
-    <h2>Protected document</h2>
+    <h2 data-i18n="share.protected_title">Protected document</h2>
     <p>This shared document is password-protected.</p>
-    <input type="password" id="pwInput" placeholder="Password" autocomplete="off">
+    <input type="password" id="pwInput" data-i18n-placeholder="share.password_placeholder" placeholder="Password" autocomplete="off">
     <div class="err" id="pwErr"></div>
-    <button id="pwGo" style="width:100%">Open</button>
+    <button id="pwGo" style="width:100%" data-i18n="share.open_btn">Open</button>
   </div>
 </div>
 
 <div class="overlay hidden" id="errGate">
   <div class="card">
-    <h2>Unavailable</h2>
+    <h2 data-i18n="share.unavailable_title">Unavailable</h2>
     <p>This share link is no longer available. It may have been revoked
        or expired.</p>
   </div>
@@ -101,10 +102,10 @@
 
 <div class="overlay hidden" id="conflictGate">
   <div class="card">
-    <h2>Conflict</h2>
+    <h2 data-i18n="share.conflict_title">Conflict</h2>
     <p id="conflictMsg">This document was changed elsewhere. Reload to
        see the latest version before saving again.</p>
-    <button id="btnConflictReload" style="width:100%">Reload latest</button>
+    <button id="btnConflictReload" style="width:100%" data-i18n="share.conflict_reload">Reload latest</button>
   </div>
 </div>
 

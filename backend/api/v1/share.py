@@ -51,6 +51,8 @@ _STATUS = {
     "share_revoked": status.HTTP_409_CONFLICT,
     "link_revoked": status.HTTP_409_CONFLICT,
     "invalid_expiry": status.HTTP_422_UNPROCESSABLE_CONTENT,
+    "invalid_token": status.HTTP_422_UNPROCESSABLE_CONTENT,
+    "token_in_use": status.HTTP_409_CONFLICT,
 }
 
 
@@ -95,6 +97,18 @@ def _meta(db: DbSession, doc: SharedDocument, user: User) -> dict:
 # Documents
 # ---------------------------------------------------------------------------
 
+@router.get("/config")
+def share_config(auth: AuthContext = Depends(get_current_auth)):
+    """WP-SHARE-07: publicatie-config voor de desktop ('early link').
+
+    Geeft de officiële publieke basis-URL terug waarmee de desktop de
+    deel-link direct kan opbouwen — nog voordat de backend (Render
+    cold start) de publicatie heeft bevestigd. Bevat geen secrets.
+    """
+    return {"public_base_url":
+            get_settings().share_public_base_url.rstrip("/")}
+
+
 @router.get("/documents", response_model=list[DocumentOut])
 def list_documents(auth: AuthContext = Depends(get_current_auth),
                    db: DbSession = Depends(get_db)):
@@ -133,7 +147,8 @@ def create_document(body: DocumentCreate,
         doc = ss.create_document(
             db, auth.user, doc_type=body.doc_type,
             filename=body.filename, display_name=body.display_name or "",
-            content=content)
+            content=content, publish_mode=body.publish_mode,
+            client_token=body.client_token)
     except ShareError as e:
         _fail(e)
     db.commit()
@@ -333,13 +348,16 @@ def create_link(doc_id: str, body: LinkCreate,
     try:
         link, token = ss.create_link(
             db, doc, auth.user, permission=body.permission,
-            password=body.password, expires_at=body.expires_at)
+            password=body.password, expires_at=body.expires_at,
+            token=body.token)
     except ShareError as e:
         _fail(e)
     db.commit()
     base = get_settings().share_public_base_url.rstrip("/")
+    # WP-SHARE-02: canonieke publieke route is /les/<token> (website);
+    # de backend bedient /les/ zelf ook (dev/back-compat).
     return LinkCreatedOut(link=ss._link_out(link),
-                          url=f"{base}/s/{token}", token=token)
+                          url=f"{base}/les/{token}", token=token)
 
 
 @router.patch("/documents/{doc_id}/links/{link_id}", response_model=LinkOut)

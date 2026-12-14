@@ -69,6 +69,12 @@ class Settings(BaseSettings):
     # Rate limits for public (unauthenticated) share endpoints.
     rate_limit_share_view_per_minute: int = 60
     rate_limit_share_password_per_minute: int = 10
+    # WP-SHARE-03: gedeelde secret tussen de website Pages-Function en
+    # deze backend. Alleen requests met een kloppende
+    # X-MarwanaOS-Proxy-Key mogen X-Forwarded-For/ip doorgeven aan
+    # client_ip() — voorkomt rate-limit-vervaging via Cloudflare.
+    # Leeg = trust XFF nooit (veiliger default).
+    share_proxy_key: str = ""
 
     # --- Phase F: Invitations -------------------------------------------
     invitations_enabled: bool = True

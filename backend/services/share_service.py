@@ -126,18 +126,56 @@ def _storage_key(doc_id: str, version_no: int) -> str:
 
 def create_document(db: Session, owner: User, *, doc_type: str,
                     filename: str, display_name: str,
-                    content: bytes) -> SharedDocument:
+                    content: bytes,
+                    publish_mode: str | None = None,
+                    client_token: str | None = None) -> SharedDocument:
     if doc_type not in SUPPORTED_TYPES:
         raise ShareError("unsupported_type")
+    if publish_mode is not None and publish_mode not in ("snapshot", "live"):
+        raise ShareError("invalid_content",
+                         "publish_mode must be 'snapshot' or 'live'.")
+    if client_token is not None and not (
+            1 <= len(client_token) <= 128
+            and all(c.isalnum() or c in "-_" for c in client_token)):
+        raise ShareError("invalid_content",
+                         "client_token has an invalid format.")
+    # WP-SHARE-07: idempotente replay — dezelfde client_token van dezelfde
+    # owner levert het bestaande document op (retry na onzekere fout).
+    if client_token:
+        existing = db.execute(
+            select(SharedDocument).where(
+                SharedDocument.client_token == client_token,
+                SharedDocument.owner_user_id == owner.id,
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            return existing
     meta = validate_content(doc_type, content)
     doc = SharedDocument(
         id=uuid.uuid4().hex, owner_user_id=owner.id, doc_type=doc_type,
         filename=(filename or "document.mwb")[:255],
         display_name=(display_name or filename or "Whiteboard")[:200],
         mime_type="application/json",
-        size_bytes=meta["size"], current_version=1)
+        size_bytes=meta["size"], current_version=1,
+        publish_mode=publish_mode,
+        client_token=client_token)
     db.add(doc)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError:
+        # Verliesrace: een concurrent verzoek met dezelfde
+        # client_token won. Rol terug en lever het winnende doc.
+        db.rollback()
+        if client_token:
+            winner = db.execute(
+                select(SharedDocument).where(
+                    SharedDocument.client_token == client_token,
+                    SharedDocument.owner_user_id == owner.id,
+                )
+            ).scalar_one_or_none()
+            if winner is not None:
+                return winner
+        raise
     key = _storage_key(doc.id, 1)
     try:
         share_storage.get_storage().put(key, content)
@@ -238,7 +276,8 @@ def document_meta(db: Session, doc: SharedDocument,
         "filename": doc.filename, "display_name": doc.display_name,
         "mime_type": doc.mime_type, "size_bytes": doc.size_bytes,
         "current_version": doc.current_version,
-        "status": doc.status, "owner_user_id": doc.owner_user_id,
+        "status": doc.status, "publish_mode": doc.publish_mode,
+        "owner_user_id": doc.owner_user_id,
         "permission": permission,
         "shared_account_count": shares, "active_link_count": links,
         "created_at": doc.created_at, "updated_at": doc.updated_at,
@@ -298,6 +337,14 @@ def save_content(db: Session, doc: SharedDocument, content: bytes, *,
             "collaboration_managed",
             "This document is collaboration-managed; edit it through "
             "the collaboration session instead of a whole-document save.")
+    # WP-SHARE-02C: een momentopname is per definitie onveranderlijk —
+    # de link moet altijd dezelfde versie blijven tonen. Live-publicaties
+    # (en legacy docs zonder modus) mogen wel nieuwe versies krijgen.
+    if doc.publish_mode == "snapshot":
+        raise ShareError(
+            "snapshot_immutable",
+            "Snapshot publications are immutable; publish a new "
+            "snapshot for a new version.")
     if doc.current_version != base_version:
         _event(db, doc.id, DocumentEventType.SAVE_CONFLICT,
                detail={"base": base_version,
@@ -512,8 +559,15 @@ def list_links(db: Session, doc: SharedDocument) -> list[dict]:
 def create_link(db: Session, doc: SharedDocument, owner: User, *,
                 permission: str = SharePermission.VIEWER.value,
                 password: str | None = None,
-                expires_at: datetime | None = None) -> tuple[ShareLink, str]:
-    """Create a link. Returns (row, plaintext_token) — token shown once."""
+                expires_at: datetime | None = None,
+                token: str | None = None) -> tuple[ShareLink, str]:
+    """Create a link. Returns (row, plaintext_token) — token shown once.
+
+    WP-SHARE-07: ``token`` may be client-generated (≥256 bit entropy,
+    base64url). Only its sha256 is stored. Supplying the same token for
+    the same document is an idempotent replay — the existing link is
+    returned instead of raising on the unique token_hash constraint.
+    """
     if doc.owner_user_id != owner.id:
         raise ShareError("forbidden", "Only the owner can create links.")
     if permission not in (SharePermission.VIEWER.value,
@@ -522,7 +576,21 @@ def create_link(db: Session, doc: SharedDocument, owner: User, *,
     if expires_at is not None and _aware(expires_at) <= _utcnow():
         raise ShareError("invalid_expiry",
                          "Expiration must be in the future.")
-    token = secrets.token_urlsafe(32)
+    if token is not None:
+        if not (43 <= len(token) <= 128
+                and re.fullmatch(r"[A-Za-z0-9_-]+", token)):
+            raise ShareError(
+                "invalid_token",
+                "Client tokens must be 43-128 base64url characters.")
+        existing = resolve_link(db, token)
+        if existing is not None:
+            if existing.document_id == doc.id:
+                return existing, token
+            raise ShareError(
+                "token_in_use",
+                "This share token is already in use.")
+    else:
+        token = secrets.token_urlsafe(32)
     link = ShareLink(
         id=uuid.uuid4().hex, document_id=doc.id,
         token_hash=hash_token(token), permission=permission,
