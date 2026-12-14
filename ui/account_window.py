@@ -20,7 +20,8 @@ from core.connected.profile import account_profile
 from core.i18n import tr
 from core.logger import get_logger
 from core.window_manager import clear_window_content, register_window
-from ui.design import DANGER, DANGER_SOFT, MUTED, PANEL_ACTIVE, SUCCESS, TEXT, WARNING
+from ui.design import (DANGER, DANGER_SOFT, MUTED, PANEL_ACTIVE, SUCCESS,
+                       TEXT, WARNING, style_scroll)
 
 logger = get_logger("MyAccount")
 
@@ -93,6 +94,9 @@ def open_account_window(app: Any) -> ctk.CTkToplevel:
     Singleton: repeated "Inloggen" clicks across the OS reuse the same
     window instead of stacking duplicates.
     """
+    from ui.beta_gate import ensure_beta_ack
+    if not ensure_beta_ack("account", parent=app):
+        return None
     global _active_window
     existing = _active_window
     if existing is not None:
@@ -169,7 +173,11 @@ class _AccountController:
     # ------------------------------------------------------------ render
     def _render(self) -> None:
         clear_window_content(self.window)
-        frame = ctk.CTkFrame(self.window, fg_color="transparent")
+        # Scrollable: register-formulier (6 velden) en het profile-,
+        # edit- en email-blok samen overstijgen de 720px-vensterhoogte —
+        # zonder scroll raakten de onderste knoppen onbereikbaar.
+        frame = ctk.CTkScrollableFrame(self.window, fg_color="transparent")
+        style_scroll(frame)
         frame.pack(fill="both", expand=True, padx=20, pady=20)
 
         ctk.CTkLabel(frame, text=T("acct.window.title"),
@@ -305,9 +313,15 @@ class _AccountController:
         avail_job = {"id": None}
 
         def _check_username() -> None:
+            # The debounced after(450) can fire after a mode-switch
+            # re-render or window destroy — both kill these widgets.
+            entry = fields.get("username")
+            if entry is None or not entry.winfo_exists() \
+                    or not avail_lbl.winfo_exists():
+                return
             if state["mode"] != "register":
                 return
-            name = fields["username"].get().strip()
+            name = entry.get().strip()
             if len(name) < 3:
                 avail_lbl.configure(text="", text_color=MUTED_COLOR)
                 return
@@ -554,14 +568,17 @@ class _AccountController:
                     username=username, display_name=display, age=age)
 
                 def _done() -> None:
+                    if not self.window.winfo_exists():
+                        return
                     if result.ok and isinstance(result.data, dict):
                         self.profile = result.data
                         self._render()
-                    else:
+                    elif msg_lbl.winfo_exists():
                         msg = result.message or result.code
                         if result.offline or result.code == "offline":
                             msg = _offline_message()
-                        msg_lbl.configure(text=msg, text_color=BAD_COLOR)
+                        msg_lbl.configure(text=msg,
+                                          text_color=BAD_COLOR)
                 _post(self.window, _done)
             threading.Thread(target=_work, daemon=True).start()
 
@@ -603,15 +620,20 @@ class _AccountController:
                 result = account_profile.request_email_change(new_email)
 
                 def _done() -> None:
+                    if not self.window.winfo_exists():
+                        return
                     if result.ok:
-                        mail_lbl.configure(
-                            text=T("acct.mail.queued"), text_color=OK_COLOR)
+                        if mail_lbl.winfo_exists():
+                            mail_lbl.configure(
+                                text=T("acct.mail.queued"),
+                                text_color=OK_COLOR)
                         self._refresh_profile()
-                    else:
+                    elif mail_lbl.winfo_exists():
                         msg = result.message or result.code
                         if result.offline or result.code == "offline":
                             msg = _offline_message()
-                        mail_lbl.configure(text=msg, text_color=BAD_COLOR)
+                        mail_lbl.configure(text=msg,
+                                           text_color=BAD_COLOR)
                 _post(self.window, _done)
             threading.Thread(target=_work, daemon=True).start()
 
@@ -646,16 +668,20 @@ class _AccountController:
                 result = account_profile.confirm_email_change(token)
 
                 def _done() -> None:
+                    if not self.window.winfo_exists():
+                        return
                     if result.ok:
-                        mail_lbl.configure(
-                            text=T("acct.mail.confirmed"),
-                            text_color=OK_COLOR)
+                        if mail_lbl.winfo_exists():
+                            mail_lbl.configure(
+                                text=T("acct.mail.confirmed"),
+                                text_color=OK_COLOR)
                         self._refresh_profile()
-                    else:
+                    elif mail_lbl.winfo_exists():
                         msg = result.message or result.code
                         if result.offline or result.code == "offline":
                             msg = _offline_message()
-                        mail_lbl.configure(text=msg, text_color=BAD_COLOR)
+                        mail_lbl.configure(text=msg,
+                                           text_color=BAD_COLOR)
                 _post(self.window, _done)
             threading.Thread(target=_work, daemon=True).start()
 
@@ -674,6 +700,8 @@ class _AccountController:
                 pass
 
             def _done() -> None:
+                if not self.window.winfo_exists():
+                    return
                 self.profile = None
                 self._render()
             _post(self.window, _done)
@@ -684,6 +712,8 @@ class _AccountController:
             result = account_profile.get_profile()
 
             def _done() -> None:
+                if not self.window.winfo_exists():
+                    return
                 if result.ok and isinstance(result.data, dict):
                     self.profile = result.data
                     self._render()

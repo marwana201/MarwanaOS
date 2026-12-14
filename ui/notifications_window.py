@@ -20,6 +20,7 @@ from core.i18n import tr
 from core.logger import get_logger
 from core.window_manager import clear_window_content, register_window
 from ui.design import DANGER, MUTED, PANEL_ACTIVE, SUCCESS, TEXT, WARNING
+from ui.dialogs import open_dialog
 
 logger = get_logger("NotificationCenter")
 
@@ -480,7 +481,15 @@ class _Controller:
             def _run():
                 fn(nid)
                 if refresh:
-                    self.window.after(300, self._apply_filters)
+                    def _later() -> None:
+                        # `after` events outlive the window — don't
+                        # touch widgets of a destroyed toplevel.
+                        if self.window.winfo_exists():
+                            self._apply_filters()
+                    try:
+                        self.window.after(300, _later)
+                    except Exception:
+                        pass
             threading.Thread(target=_run, daemon=True).start()
 
         if item.get("archived"):
@@ -521,11 +530,10 @@ class _Controller:
 
     # --------------------------------------------------------- preferences
     def _open_prefs(self) -> None:
-        dlg = ctk.CTkToplevel(self.window)
-        dlg.title(T("notif.prefs.title"))
-        dlg.geometry("380x380")
+        dlg = open_dialog(self.window, title=T("notif.prefs.title"),
+                          geometry="380x380", modal=False,
+                          escape_closes=True, resizable=True)
         dlg.configure(fg_color=BG)
-        dlg.transient(self.window)
 
         ctk.CTkLabel(dlg, text=T("notif.prefs.subtitle"),
                      font=("Segoe UI", 11), text_color=MUTED_COLOR,

@@ -61,6 +61,9 @@ def _fmt_dt(iso: str | None) -> str:
 
 
 def open_invitations_window(app: Any) -> ctk.CTkToplevel:
+    from ui.beta_gate import ensure_beta_ack
+    if not ensure_beta_ack("invitations", parent=app):
+        return None
     window = ctk.CTkToplevel(app)
     window.title(T("inv.window.title"))
     window.geometry("860x620")
@@ -79,6 +82,8 @@ class _Controller:
         self.received: list[dict[str, Any]] = []
         self.sent: list[dict[str, Any]] = []
         self.my_docs: list[dict[str, Any]] = []
+        self._closed = False
+        window.bind("<Destroy>", self._on_widget_destroy)
         self._render()
         from ui import auth_gate
         auth_gate.watch_auth(self.window, lambda _s: self._render())
@@ -128,12 +133,23 @@ class _Controller:
             return
         self._render_tab("received")
 
+    def _on_widget_destroy(self, event) -> None:
+        # Programmatic destroy() bypasses WM_DELETE_WINDOW; Tk `after`
+        # callbacks are interpreter-level and still fire — mark closed
+        # so queued workers can't touch dead widgets.
+        if getattr(event, "widget", None) is self.window:
+            self._closed = True
+
     # ------------------------------------------------------------- data
     def _bg(self, fn, done):
         def work():
             res = fn()
-            _post(self.window, lambda: done(res))
+            _post(self.window, self._deliver, done, res)
         threading.Thread(target=work, daemon=True).start()
+
+    def _deliver(self, done, res) -> None:
+        if not self._closed:
+            done(res)
 
     def _refresh(self) -> None:
         self._render_tab("received")

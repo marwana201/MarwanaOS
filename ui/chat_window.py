@@ -25,6 +25,8 @@ from core.i18n import tr
 from core.logger import get_logger
 from core.window_manager import clear_window_content, register_window
 from ui.design import DANGER, MUTED, PANEL_ACTIVE, SUCCESS, TEXT, WARNING
+from ui.dialogs import open_dialog
+from ui.menu_skin import menu_item
 
 logger = get_logger("ChatWindow")
 
@@ -80,7 +82,10 @@ def _fmt_day(iso: str | None) -> str:
         return ""
 
 
-def open_chat_window(app: Any) -> ctk.CTkToplevel:
+def open_chat_window(app: Any):
+    from ui.beta_gate import ensure_beta_ack
+    if not ensure_beta_ack("chat", parent=app):
+        return None
     window = ctk.CTkToplevel(app)
     window.title(T("chat.window.title"))
     window.geometry("1100x700")
@@ -108,24 +113,49 @@ class _Controller:
         self.typing_users: dict[str, float] = {}
         self.presence: dict[str, dict[str, Any]] = {}
         self.offline = False
+        self._seen_offline = False
         self._closed = False
+        self._send_pending: dict = {}  # C2-2/V2-B: (cid,text)→client_key per actie
+        self._stream_token: str | None = None
         # Set before _render(): the signed-out gate path never reaches the
         # composer builder, but _on_close -> _cancel_ai must still work.
         self._ai_cancel: threading.Event | None = None
         self._typing_last_sent = 0.0
         window.protocol("WM_DELETE_WINDOW", self._on_close)
+        # Programmatic destroy() bypasses the WM_DELETE protocol, but Tk
+        # `after` callbacks are interpreter-level and still fire — mark
+        # the controller closed on any destroy path so queued callbacks
+        # can't touch dead widgets.
+        window.bind("<Destroy>", self._on_widget_destroy)
         self._render()
         self._start()
 
     # ------------------------------------------------------------ lifecycle
     def _on_close(self) -> None:
-        self._closed = True
+        self._teardown_stream()
         self._cancel_ai()
-        try:
-            chat_service.stop_stream()
-        except Exception:
-            pass
         self.window.destroy()
+
+    def _teardown_stream(self) -> None:
+        """Release this window's realtime subscription (idempotent).
+
+        Runs on EVERY destroy path — the shared stream only stops when
+        the last subscribed window goes away, so closing one Chat window
+        never starves another.
+        """
+        token = self._stream_token
+        self._stream_token = None
+        if token is not None:
+            try:
+                chat_service.unsubscribe(token)
+            except Exception:
+                pass
+
+    def _on_widget_destroy(self, event) -> None:
+        if getattr(event, "widget", None) is self.window:
+            self._closed = True
+            self._teardown_stream()
+            self._cancel_ai()
 
     def _start(self) -> None:
         # Persistent gate: covers the signed-out state now and re-appears
@@ -141,10 +171,11 @@ class _Controller:
             self._set_status(T("chat.status.signed_out"))
             return
         self._gate = None
-        chat_service.on_event = self._on_event
-        chat_service.on_status = lambda s: _post(
-            self.window, self._on_stream_status, s)
-        chat_service.start_stream()
+        if self._stream_token is None:
+            self._stream_token = chat_service.subscribe(
+                on_event=self._on_event,
+                on_status=lambda s: _post(
+                    self.window, self._on_stream_status, s))
         self.refresh_conversations()
         # Polling fallback while the window is open.
         self._poll()
@@ -162,8 +193,17 @@ class _Controller:
                   "reconnecting": T("chat.status.reconnecting"),
                   "offline": T("chat.status.offline"),
                   "signed_out": T("chat.status.signed_out")}
-        self._set_status(labels.get(s, s))
+        if s == "online":
+            self._seen_offline = False
+        elif s in ("offline", "signed_out"):
+            self._seen_offline = True
+        # While the backend is known-unreachable, retry attempts keep
+        # showing the stable offline state instead of flapping back to
+        # "connecting…" for seconds per attempt.
+        if self._seen_offline and s in ("connecting", "reconnecting"):
+            s = "offline"
         self.offline = s in ("offline", "signed_out")
+        self._set_status(labels.get(s, s))
 
     def _set_status(self, text: str) -> None:
         try:
@@ -190,6 +230,22 @@ class _Controller:
         if res is not None:
             return f"{getattr(res, 'code', '?')}: {getattr(res, 'message', '')}"
         return fallback
+
+    def _status_for_result(self, res, fallback: str) -> str:
+        """Map a failed ChatResult onto a stable status label.
+
+        Offline/backend failures and auth failures get their dedicated
+        status text instead of a raw ``code: message`` string; all other
+        errors keep the detailed ``_err`` text.
+        """
+        if res is not None:
+            code = getattr(res, "code", "") or ""
+            if getattr(res, "offline", False) or code in (
+                    "offline", "backend_error"):
+                return T("chat.status.offline")
+            if code == "no_session":
+                return T("chat.status.signed_out")
+        return self._err(res, fallback)
 
     # ------------------------------------------------------------ layout
     def _render(self) -> None:
@@ -268,8 +324,15 @@ class _Controller:
 
     # ------------------------------------------------------------ sidebar
     def _render_list(self) -> None:
+        if self._closed:
+            return
         scroll = getattr(self, "conv_scroll", None)
         if scroll is None:
+            return
+        try:
+            if not scroll.winfo_exists():
+                return
+        except Exception:
             return
         for child in scroll.winfo_children():
             child.destroy()
@@ -344,7 +407,8 @@ class _Controller:
         row.bind("<Button-3>", lambda _e, cc=c: self._conv_menu(cc))
 
     def _conv_menu(self, c: dict[str, Any]) -> None:
-        menu = ctk.CTkToplevel(self.window)
+        menu = open_dialog(self.window, title="", modal=False,
+                           escape_closes=True, resizable=True)
         menu.geometry(f"+{self.window.winfo_pointerx()}"
                       f"+{self.window.winfo_pointery()}")
         menu.configure(fg_color=CARD_BG)
@@ -363,13 +427,8 @@ class _Controller:
             actions.append((T("chat.act.leave"),
                             lambda: self._leave_group(cid)))
         for label, cmd in actions:
-            ctk.CTkButton(menu, text=label, width=180, height=28,
-                          corner_radius=6, fg_color=ACCENT,
-                          hover_color=ACCENT_HOVER,
-                          text_color=TEXT_COLOR, font=("Segoe UI", 10),
-                          command=lambda f=cmd, m=menu: (m.destroy(),
-                                                          f())
-                          ).pack(padx=8, pady=3)
+            menu_item(menu, label,
+                      command=lambda f=cmd, m=menu: (m.destroy(), f()))
         menu.after(50, lambda: menu.focus_force())
 
     # ------------------------------------------------------------ data load
@@ -386,10 +445,17 @@ class _Controller:
                 # preserve expanded state
                 self.conversations = items
                 self._render_list()
-                if self.active_id:
-                    self._refresh_active_header()
+                self._refresh_active_header()
+                if self._seen_offline:
+                    # REST reachable again — clear the sticky offline
+                    # state immediately instead of waiting for the SSE
+                    # stream's next reconnect cycle.
+                    self._seen_offline = False
+                    self.offline = False
+                    self._set_status(T("chat.status.online"))
             elif not silent:
-                self._set_status(self._err(res, T("chat.err.load")))
+                self._set_status(self._status_for_result(
+                    res, T("chat.err.load")))
 
         self._bg(chat_service.conversations, done)
 
@@ -576,7 +642,8 @@ class _Controller:
                 if before is None and items:
                     self._mark_read_active()
             else:
-                self._set_status(self._err(res, T("chat.err.load")))
+                self._set_status(self._status_for_result(
+                    res, T("chat.err.load")))
 
         self._bg(lambda: chat_service.messages(
             cid, before=int(before) if before else None,
@@ -784,6 +851,36 @@ class _Controller:
             return None
 
     # ------------------------------------------------------------ header
+    def _refresh_active_header(self) -> None:
+        """Sync the active-conversation header with fresh list data.
+
+        ``refresh_conversations`` only carries list-level fields, but
+        they include everything the header renders (type, title,
+        other_user, member_count). Merge them into ``active_detail``
+        and rebuild the header only when one of those fields changed,
+        so renames/member changes reach an open conversation without
+        an extra detail request.
+        """
+        cid = self.active_id
+        if not cid or self._closed:
+            return
+        conv = next((c for c in self.conversations
+                     if c.get("id") == cid), None)
+        if conv is None:
+            return
+        detail = self.active_detail or {}
+        changed = False
+        for key in ("type", "title", "other_user", "member_count",
+                    "my_role"):
+            if conv.get(key) != detail.get(key):
+                detail[key] = conv.get(key)
+                changed = True
+        if not changed:
+            return
+        self.active_detail = detail
+        self._render_header()
+        self._update_header_sub()
+
     def _render_header(self) -> None:
         hdr = getattr(self, "conv_header", None)
         if hdr is None:
@@ -1039,17 +1136,48 @@ class _Controller:
             if self._closed:
                 return
             if res is not None and res.ok:
+                # Succes → alleen DEZE actie afronden; een late response
+                # van A mag de pending-status van een andere actie B
+                # nooit wissen (V2-B). Een volgende identieke tekst is
+                # een NIEUWE actie (nieuwe sleutel).
+                self._send_pending.pop((cid, text), None)
                 # SSE will deliver to other members; append own echo.
                 msg = (res.data or {}).get("message")
                 if msg:
                     self._append_message(msg, scroll=True)
                     self._mark_read_active()
             else:
+                # Onzekere uitkomst (timeout/offline/backend-fout):
+                # bewaar de sleutel zodat een resend van exact dezelfde
+                # inhoud in exact deze conversatie de backend-dedup
+                # activeert i.p.v. te dupliceren (C2-2). Per-actie
+                # mapping: een falende B overschrijft nooit pending-A (V2-B).
+                pend = self._send_pending
+                if len(pend) >= 64:  # bounded: oudste entriesoprui
+                    pend.pop(next(iter(pend)))
+                pend[(cid, text)] = key
                 messagebox.showerror(T("chat.err.title"),
                                      self._err(res, T("chat.err.send")))
 
+        key = self._send_key_for(cid, text)
         self._bg(lambda: chat_service.send(
-            cid, text, reply_to_id=reply_id), done)
+            cid, text, reply_to_id=reply_id, client_key=key), done)
+
+    def _send_key_for(self, cid: str, text: str) -> str:
+        """Één client_key per logische verzendactie (C2-2).
+
+        Hergebruikt de sleutel van een eerdere MISLUKTE actie met
+        identieke (conversatie, inhoud); een geslaagde of gewijzigde
+        actie krijgt een nieuwe sleutel — de backend dedupliceert op
+        (conversation_id, sender_user_id, client_key). De pending-map
+        is per (cid, text), dus parallelle acties stigeren elkaar niet.
+        """
+        pend = getattr(self, "_send_pending", None)
+        if isinstance(pend, dict):
+            key = pend.get((cid, text))
+            if key:
+                return key
+        return uuid.uuid4().hex
 
     # ------------------------------------------------------- MarwanAI
     def _insert_ai_mention(self) -> None:
@@ -1261,12 +1389,10 @@ class _Controller:
 
     # ------------------------------------------------------------ dialogs
     def _new_conversation_dialog(self) -> None:
-        dlg = ctk.CTkToplevel(self.window)
-        dlg.title(T("chat.new.title"))
-        dlg.geometry("380x300")
+        dlg = open_dialog(self.window, title=T("chat.new.title"),
+                          geometry="380x300", modal=True,
+                          escape_closes=True, resizable=True)
         dlg.configure(fg_color=BG)
-        dlg.transient(self.window)
-        dlg.grab_set()
         ctk.CTkLabel(dlg, text=T("chat.new.dm"),
                      font=("Segoe UI", 11, "bold"),
                      text_color=TEXT_COLOR).pack(anchor="w", padx=16,
@@ -1358,9 +1484,9 @@ class _Controller:
                     messagebox.showinfo(T("chat.search.title"),
                                         T("chat.search.none"))
                     return
-                dlg = ctk.CTkToplevel(self.window)
-                dlg.title(T("chat.search.title"))
-                dlg.geometry("520x380")
+                dlg = open_dialog(self.window, title=T("chat.search.title"),
+                                  geometry="520x380", modal=False,
+                                  escape_closes=True, resizable=True)
                 dlg.configure(fg_color=BG)
                 scroll = ctk.CTkScrollableFrame(dlg, fg_color="transparent")
                 scroll.pack(fill="both", expand=True, padx=10, pady=10)

@@ -69,6 +69,9 @@ class _Controller:
         self.tab = "overview"
         self._closed = False
         window.protocol("WM_DELETE_WINDOW", self._on_close)
+        # Programmatic destroy() bypasses the WM_DELETE protocol; mark
+        # closed on any destroy path so queued callbacks stop early.
+        window.bind("<Destroy>", self._on_widget_destroy)
         self._render()
         self.refresh()
         self._install_auth_gate()
@@ -87,15 +90,25 @@ class _Controller:
         self._closed = True
         self.window.destroy()
 
+    def _on_widget_destroy(self, event) -> None:
+        if getattr(event, "widget", None) is self.window:
+            self._closed = True
+
     def _bg(self, fn, done) -> None:
         def work():
             res = fn()
             try:
-                self.window.after(0, done, res)
+                self.window.after(0, self._deliver, done, res)
             except Exception:
                 # Window destroyed while the worker was in flight.
                 pass
         threading.Thread(target=work, daemon=True).start()
+
+    def _deliver(self, done, res) -> None:
+        # Tk `after` events outlive widget destroy — skip UI work for a
+        # closed window instead of touching dead widgets (TclError).
+        if not self._closed:
+            done(res)
 
     def _err(self, res, title_key="ws.err.title") -> None:
         messagebox.showerror(T(title_key),

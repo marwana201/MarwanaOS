@@ -10,7 +10,10 @@ from apps.lesson_planner import open_lesson_planner
 from apps.math_studio import open_math_studio
 from apps.teaching_library import open_teaching_library
 from apps.whiteboard import open_whiteboard
+from core.i18n import tr
 from core.window_manager import SnapPosition, register_window, snap_window
+from ui import a11y
+from ui.dialogs import open_dialog
 from ui.design import (ACCENT,
     BG,
     BG_DEEPEST,
@@ -31,56 +34,56 @@ TOOLS = {
     "lesson_planner": {
         "name": "Lesson Planner",
         "icon": "▧",
-        "description": "Doelen, fases en notities per les.",
-        "category": "Preparation",
+        "description": tr("tw.desc_lesson_planner"),
+        "category": tr("tw.cat_preparation"),
         "open": lambda app: open_lesson_planner(app),
         "window": lambda result: result,
     },
     "teaching_library": {
         "name": "Teaching Library",
         "icon": "▦",
-        "description": "Lesmateriaal ordenen en snel openen.",
-        "category": "Preparation",
+        "description": tr("tw.desc_teaching_library"),
+        "category": tr("tw.cat_preparation"),
         "open": lambda app: open_teaching_library(app),
         "window": lambda result: result,
     },
     "math_studio": {
         "name": "Math Studio",
         "icon": "∫",
-        "description": "Werkbladen, toetsen en antwoordmodellen.",
-        "category": "Lesgeven",
+        "description": tr("tw.desc_math_studio"),
+        "category": tr("tw.cat_teach"),
         "open": lambda app: open_math_studio(app),
         "window": lambda result: getattr(result, "window", result),
     },
     "whiteboard": {
         "name": "Digital Whiteboard",
         "icon": "✎",
-        "description": "Presentatiecanvas voor wiskunde.",
-        "category": "Lesgeven",
+        "description": tr("tw.desc_whiteboard"),
+        "category": tr("tw.cat_teach"),
         "open": lambda app: open_whiteboard(app),
         "window": lambda result: getattr(result, "root", result),
     },
     "classroom_timer": {
         "name": "Classroom Timer",
         "icon": "◷",
-        "description": "Countdown, stopwatch en presentatiemodus.",
-        "category": "Presentatie",
+        "description": tr("tw.desc_classroom_timer"),
+        "category": tr("tw.cat_presentation"),
         "open": lambda app: open_classroom_timer(app),
         "window": lambda result: result,
     },
     "classroom_mode": {
         "name": "Classroom Mode",
         "icon": "▻",
-        "description": "Gerichte classroom launcher.",
-        "category": "Presentatie",
+        "description": tr("tw.desc_classroom_mode"),
+        "category": tr("tw.cat_presentation"),
         "open": lambda app: open_classroom_mode(app),
         "window": lambda result: result,
     },
     "display_guard": {
         "name": "Display Guard",
         "icon": "🛡",
-        "description": "Privacy en power protection bij projectorgebruik.",
-        "category": "Presentatie",
+        "description": tr("tw.desc_display_guard"),
+        "category": tr("tw.cat_presentation"),
         "open": lambda app: open_display_guard(app),
         "window": lambda result: result,
     },
@@ -172,21 +175,20 @@ def _run_preset(app, preset, status):
 
 def _show_shortcuts(parent):
     """Quick reference dialog for the most useful MarwanaOS shortcuts."""
-    dialog = ctk.CTkToplevel(parent)
-    dialog.title("MarwanaOS // SNELTOETSEN")
-    dialog.geometry("430x380")
+    dialog = open_dialog(parent, title=tr("teacher_workspace.shortcuts_dialog_title"),
+                         geometry="430x380", modal=False,
+                         escape_closes=True, resizable=True)
     dialog.configure(fg_color=BG)
-    dialog.transient(parent)
     from ui.motion import animate_popup; animate_popup(dialog)
-    ctk.CTkLabel(dialog, text="SNELTOETSEN", font=font("title", "bold"), text_color=TEXT).pack(anchor="w", padx=20, pady=(16, 10))
+    ctk.CTkLabel(dialog, text=tr("teacher_workspace.shortcuts_header"), font=font("title", "bold"), text_color=TEXT).pack(anchor="w", padx=20, pady=(16, 10))
     rows = [
-        ("Ctrl + Spatie", "Command Palette (zoeken en openen)"),
-        ("Ctrl + N", "Meldingen openen/sluiten"),
-        ("Ctrl + ,", "Instellingen openen"),
-        ("Ctrl + S", "Opslaan (Notes en andere editors)"),
-        ("Alt + pijltjestoetsen", "Venster snappen (link/rechts/boven/onder)"),
-        ("Escape", "Dialogen en presentatiemodus sluiten"),
-        ("Dubbelklik", "Bestanden en lessen openen"),
+        ("Ctrl + Spatie", tr("tw.sc_palette")),
+        ("Ctrl + N", tr("tw.sc_notifications")),
+        ("Ctrl + ,", tr("tw.sc_settings")),
+        ("Ctrl + S", tr("tw.sc_save")),
+        (tr("tw.sc_snap_keys"), tr("tw.sc_snap")),
+        ("Escape", tr("tw.sc_close")),
+        (tr("tw.sc_dblclick"), tr("tw.sc_open_files")),
     ]
     for keys, action in rows:
         row = ctk.CTkFrame(dialog, fg_color=PANEL, corner_radius=8,
@@ -257,7 +259,7 @@ def _tool_card(parent, app, key, tool):
 
 def open_teacher_workspace(app):
     window = ctk.CTkToplevel(app)
-    window.title("MarwanaOS // TEACHER WORKSPACE")
+    window.title("MarwanaOS // " + tr("teacher_workspace.title"))
     window.geometry("1120x720")
     window.minsize(900, 600)
     window.configure(fg_color=BG)
@@ -268,14 +270,16 @@ def open_teacher_workspace(app):
     ctk.CTkFrame(header, height=1, fg_color=BORDER, corner_radius=0).pack(fill="x", side="bottom")
     ctk.CTkLabel(header, text="▦", font=font("heading", "bold"),
                  text_color=ACCENT).pack(side="left", padx=(20, 10), pady=16)
-    ctk.CTkLabel(header, text="Teacher Workspace", font=font("title", "bold"),
+    ctk.CTkLabel(header, text=tr("teacher_workspace.title"), font=font("title", "bold"),
                  text_color=TEXT).pack(side="left")
-    ctk.CTkLabel(header, text="Les geven, voorbereiden en presenteren vanuit één hub",
+    ctk.CTkLabel(header, text=tr("teacher_workspace.subtitle"),
                  font=font("small"), text_color=MUTED).pack(side="left", padx=12, pady=(4, 0))
-    ctk.CTkButton(header, text="?", width=36, height=32, corner_radius=9,
+    _sc_btn = ctk.CTkButton(header, text="?", width=36, height=32, corner_radius=9,
                   fg_color=PANEL_ACTIVE, hover_color=PANEL_HOVER, border_width=1,
                   border_color=BORDER, text_color=TEXT, font=font("body", "bold"),
-                  command=lambda: _show_shortcuts(window)).pack(side="right", padx=18, pady=16)
+                  command=lambda: _show_shortcuts(window))
+    a11y.label_icon_button(_sc_btn, tr("a11y.shortcuts"))
+    _sc_btn.pack(side="right", padx=18, pady=16)
 
     body = ctk.CTkFrame(window, fg_color="transparent")
     body.pack(fill="both", expand=True, padx=16, pady=16)
@@ -285,7 +289,7 @@ def open_teacher_workspace(app):
     left.pack(side="left", fill="y", padx=(0, 12))
     left.pack_propagate(False)
     section_label(left, "Workspace presets").pack(anchor="w", padx=16, pady=(16, 6))
-    status = ctk.CTkLabel(left, text="Kies een preset of open een losse tool.",
+    status = ctk.CTkLabel(left, text=tr("teacher_workspace.status_initial"),
                          wraplength=220, justify="left", font=font("small"), text_color=MUTED)
     status.pack(anchor="w", padx=16, pady=(0, 12))
     for preset in PRESETS:

@@ -18,7 +18,8 @@ from core.notification_service import (
     NotificationPriority,
     notification_service,
 )
-from ui import glass
+from ui import a11y, glass
+from core.i18n import tr
 from ui.design import (ACCENT,
     BG_DEEPEST,
     BORDER,
@@ -132,7 +133,7 @@ class NotificationCenter:
         titles.pack(side="left")
         ctk.CTkLabel(
             titles,
-            text="MELDINGEN",
+            text=tr("notif_center.header"),
             font=font("micro", "bold", mono=True),
             text_color=CYAN_ACCENT,
         ).pack(anchor="w")
@@ -178,6 +179,7 @@ class NotificationCenter:
             text_color=MUTED_COLOR,
             command=self.close,
         )
+        a11y.label_icon_button(close_btn, tr("a11y.close"), tr("a11y.close_tip"))
         close_btn.pack(side="right")
 
         # Row 1 — bulk actions as outline pills
@@ -186,7 +188,7 @@ class NotificationCenter:
 
         mark_all_btn = ctk.CTkButton(
             action_bar,
-            text="Alles gelezen",
+            text=tr("notif_center.mark_all_read"),
             height=30,
             corner_radius=15,
             fg_color="transparent",
@@ -201,7 +203,7 @@ class NotificationCenter:
 
         clear_all_btn = ctk.CTkButton(
             action_bar,
-            text="Alles wissen",
+            text=tr("notif_center.clear_all"),
             height=30,
             corner_radius=15,
             fg_color="transparent",
@@ -220,7 +222,7 @@ class NotificationCenter:
 
         self._unread_btn = ctk.CTkButton(
             filter_bar,
-            text="Ongelezen",
+            text=tr("notif_center.unread"),
             width=96,
             height=28,
             corner_radius=14,
@@ -266,7 +268,7 @@ class NotificationCenter:
 
         # Escape dismisses the drawer (same contract as Window Overview).
         try:
-            self.panel.bind("<Escape>", lambda _e: self.close())
+            self._win.bind("<Escape>", lambda _e: self.close())
         except Exception:
             pass
 
@@ -409,13 +411,13 @@ class NotificationCenter:
             ).pack()
             ctk.CTkLabel(
                 empty_frame,
-                text="Geen meldingen",
+                text=tr("notif_center.empty_title"),
                 font=font("body", "bold"),
                 text_color=TEXT_COLOR,
             ).pack(pady=(10, 2))
             ctk.CTkLabel(
                 empty_frame,
-                text="Alles is bij hier — geen ongelezen of recente meldingen.",
+                text=tr("notif_center.empty_body"),
                 font=font("micro"),
                 text_color=MUTED_COLOR,
             ).pack()
@@ -528,6 +530,7 @@ class NotificationCenter:
             font=font("micro"),
             command=lambda nid=notif.id: self._dismiss_item(nid),
         )
+        a11y.label_icon_button(dismiss_btn, tr("a11y.dismiss_notification"))
         dismiss_btn.pack(side="right")
 
         # Notification Title
@@ -599,7 +602,8 @@ class NotificationCenter:
 
         win = ctk.CTkToplevel(self.master)
         win.title(notif.title[:60])
-        win.geometry("480x420")
+        from core.window_manager import clamp_geometry_to_work_area
+        win.geometry(clamp_geometry_to_work_area(win, "480x420"))
         win.minsize(380, 300)
         win.configure(fg_color=PANEL_BG)
         win.transient(self.master)
@@ -681,7 +685,7 @@ class NotificationCenter:
                 pass
 
         copy_btn = ctk.CTkButton(
-            footer, text="Kopieer", width=90, height=32,
+            footer, text=tr("notif_center.copy"), width=90, height=32,
             corner_radius=16, fg_color=CARD_BG,
             hover_color=CARD_HOVER, text_color=MUTED_COLOR,
             font=font("small"), command=_copy,
@@ -698,14 +702,14 @@ class NotificationCenter:
                 )
                 win.destroy()
             ctk.CTkButton(
-                footer, text="Open", width=110, height=32,
+                footer, text=tr("notif_center.open"), width=110, height=32,
                 corner_radius=16, fg_color="#1B3A4B",
                 hover_color="#2A4E63", text_color=CYAN_ACCENT,
                 font=font("small", "bold"), command=_run_action,
             ).pack(side="left")
 
         ctk.CTkButton(
-            footer, text="Sluiten", width=100, height=32,
+            footer, text=tr("notif_center.close"), width=100, height=32,
             corner_radius=16, fg_color=CARD_BG,
             hover_color=CARD_HOVER, text_color=MUTED_COLOR,
             font=font("small"), command=win.destroy,
