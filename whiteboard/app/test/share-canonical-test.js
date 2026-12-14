@@ -59,6 +59,19 @@ function buildDoc() {
     ],
     history: { undo: ['legacy'], redo: [] }, // mag niet meereizen
   }
+  // WP-SHARE-24: conceptmap-data reist als extensions-passthrough mee
+  p.extensions.conceptmap = {
+    version: 1,
+    maps: [{
+      id: 'cm1',
+      nodes: [
+        { id: 'n1', text: 'Macht', x: 0, y: 0, w: 80, h: 30, color: 'blue' },
+        { id: 'n2', text: 'Kennis', x: 120, y: 40, w: 90, h: 30, color: 'green' },
+      ],
+      connections: [{ id: 'c1', from: 'n1', to: 'n2' }],
+      settings: {},
+    }],
+  }
   const p2 = Page.fromJSON({
     page_id: 'page-2', page_name: 'Blad 2',
     background: { theme: 'aqua', pattern: 'dots' },
@@ -121,6 +134,10 @@ async function main() {
     cp.extensions?.math?.objects === undefined)
   report('legacy math.history weggelaten',
     !('history' in (cp.extensions?.math || {})))
+  report('extensions.conceptmap bewaard',
+    cp.extensions?.conceptmap?.maps?.length === 1 &&
+    cp.extensions.conceptmap.maps[0].nodes.length === 2 &&
+    cp.extensions.conceptmap.maps[0].connections[0].from === 'n1')
 
   // ---- D. pagina 2: leeg, geen objects-problemen ----
   report('pagina 2 background aqua', canon.pages[1].background?.theme === 'aqua')
@@ -169,6 +186,8 @@ async function main() {
     const mobs = back.extensions?.math?.objects || []
     report('roundtrip math objects', mobs.length === 2 && mobs[0].id === 'mpt1')
     report('roundtrip math cfg', back.extensions?.math?.cfg?.enabled === true)
+    report('roundtrip conceptmap',
+      back.extensions?.conceptmap?.maps?.[0]?.nodes?.length === 2)
     report('roundtrip format', back.format?.preset === 'a4-portrait')
   }
 

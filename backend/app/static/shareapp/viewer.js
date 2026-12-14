@@ -15,8 +15,10 @@ import { Editor } from './wb/quickdraw/packages/core/src/index.js'
 import { installBackground } from './wb/app/src/backgrounds.js'
 import {
   mathConfig, patternConflicts, mathObjects, mathPageBounds,
-  mathViewportBounds,
+  mathViewportBounds, formulaLayerFor, ensureFormulaLayer,
 } from './wb/app/src/math/index.js'
+import { conceptMaps, conceptPageBounds }
+  from './wb/app/src/conceptmap/model.js'
 import { pdfLayerFor, _resetImageStore, prefetchPdfImages }
   from './wb/app/src/pdf/images.js'
 import { contentBounds, regionCamera }
@@ -209,6 +211,7 @@ function applyPage(i) {
     spacing: bg.spacing,
     theme: editor.theme,
     math: { cfg: mc, objects: mathObjects(rt) },
+    conceptmaps: conceptMaps(rt),
     pdf: pdfLayerFor(rt) || undefined,
   }
   currentBg = pg._wbBg
@@ -236,7 +239,16 @@ function fitPage() {
   const mView = mathViewportBounds(
     -cam.x, -cam.y, vw / z - cam.x, vh / z - cam.y, mc)
   const mathB = objs.length ? mathPageBounds(objs, mc, mView) : null
-  const b = contentBounds(editor.store, mathB)
+  // conceptmap-nodes meetellen in de fit (WP-SHARE-24)
+  const cmB = conceptPageBounds(conceptMaps(rt))
+  let extraB = mathB
+  if (cmB) {
+    extraB = mathB
+      ? { x: Math.min(mathB.x, cmB.x), y: Math.min(mathB.y, cmB.y),
+          x2: Math.max(mathB.x2, cmB.x2), y2: Math.max(mathB.y2, cmB.y2) }
+      : cmB
+  }
+  const b = contentBounds(editor.store, extraB)
   // PDF-laag meetelt als rect [0,0,w,h]
   const pdf = rt.extensions?.pdf
   let x0 = b?.x, y0 = b?.y, x2 = b?.x2, y2 = b?.y2
@@ -492,6 +504,28 @@ async function boot() {
 
   pages = canon.pages.map(runtimePage)
   try { await prefetchPdfImages(pages.map((p) => p.rt)) } catch { /* negeer */ }
+
+  // WP-SHARE-24: formule-objecten zonder bruikbare render-cache
+  // (ontbrekende of dangling imgRef) opnieuw rasteren uit hun
+  // canonieke data (latex/mathjson = bron van waarheid). MathLive
+  // wordt lazy-loaded; de viewer blijft read-only.
+  const formulaFixes = []
+  for (const p of pages) {
+    const objs = p.rt?.extensions?.math?.objects
+    if (!Array.isArray(objs)) continue
+    for (const o of objs) {
+      if (o?.type === 'formule' &&
+          (o.props?.mathjson != null || o.props?.latex) &&
+          !formulaLayerFor(o)) {
+        formulaFixes.push(ensureFormulaLayer(o).catch(() => null))
+      }
+    }
+  }
+  if (formulaFixes.length) {
+    Promise.allSettled(formulaFixes)
+      .then(() => editor?.requestRender?.())
+      .catch(() => {})
+  }
 
   if (!editor) {
     editor = new Editor({
