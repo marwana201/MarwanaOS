@@ -10,8 +10,8 @@
     "expires_at": "2026-12-06T14:24:20.524640",
     "target_version": null,
     "signature": "8864691ef57da7f32a9a49b2270f1dff4fdaa7e9f64e71bc6f51bd2182a594e6",
-    "status": "published",
-    "retracted_at": null
+    "status": "retracted",
+    "retracted_at": "2026-12-14T14:56:44.208701"
   },
   {
     "id": "bc_1da06dd3b4",
