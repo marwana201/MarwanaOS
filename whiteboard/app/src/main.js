@@ -41,7 +41,7 @@ import { Calculator } from './calculator.js'
 import { ImageTools } from './images.js'
 import { conceptMaps, conceptPageBounds } from './conceptmap/model.js'
 import { insertConceptMapAtViewCenter } from './conceptmap/interact.js'
-import { ContextMenu } from './contextmenu.js'
+import { ContextMenu, buildBoardItems, openMathObjectMenu } from './contextmenu.js'
 import { ShareUI } from './share/shareui.js'
 import { t as shareT } from './share/i18n.js'
 
@@ -128,6 +128,9 @@ class App {
       onEditObject: (o) => this._editFormula(o),
       onFuncPick: (o, pt) => this._onFuncPick(o, pt),
       onFuncMenu: (e, o, m) => this._openFuncMenu(e, o, m),
+      // generiek math-objectmenu (contextmenu.js); functies houden
+      // hun eigen:onFuncMenu-pad, conceptmaps onCmapMenu
+      onObjectMenu: (e, o) => openMathObjectMenu(this, e, o),
       // conceptmap-rechtermuisklik: items komen uit cmapContextItems
       // (conceptmap/interact.js); hier alleen de DOM-laag.
       onCmapMenu: (e, items) => this._openCmapMenu(e, items),
@@ -260,6 +263,16 @@ class App {
     // capture-fase: onze paginatoetsen mogen de Quickdraw-editor nooit
     // bereiken (bv. Alt+↑ would anders óók een selectie nudgen)
     window.addEventListener('keydown', (e) => this._onGlobalKey(e), true)
+    // board-rechtermuisklik → contextmenu.js. De math-overlay opent
+    // z'n eigen menu's en stopt de propagatie; lopende
+    // tekstbewerking behoudt het native menu.
+    boardEl.addEventListener('contextmenu', (e) => {
+      if (this.qd?.editor?.editing) return
+      const items = buildBoardItems(this, e)
+      if (!items) return
+      e.preventDefault()
+      this.ctxMenu.open(e.clientX, e.clientY, items)
+    })
   }
 
   // ---------- chrome ----------
@@ -3466,6 +3479,22 @@ class App {
   _openCmapMenu(e, items) {
     if (!items?.length) return
     this.ctxMenu.open(e.clientX, e.clientY, items)
+  }
+
+  // Rechtermuisklik-selectie voor het board-menu (contextmenu.js):
+  // shift = additief toggleen; zonder shift valt de selectie terug
+  // op het geraakte object, tenzij het al in een meervoudige
+  // selectie zit (die blijft dan intact).
+  _ctxSelectShape(ed, hit, e) {
+    const id = hit?.id
+    if (!id) return
+    if (e.shiftKey) {
+      const sel = new Set(ed.selection)
+      if (sel.has(id)) sel.delete(id); else sel.add(id)
+      ed.setSelection([...sel])
+    } else if (!ed.selection.has(id)) {
+      ed.setSelection([id])
+    }
   }
 
   // ---------- functiegrafiek contextmenu ----------

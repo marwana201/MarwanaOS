@@ -1645,8 +1645,17 @@ export class Editor {
   }
   _paste(e) {
     if (this.readonly || this.editing) return
-    const files = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith('image/'))
-    if (files.length) { e.preventDefault(); this.importImageBlobs(files) }
+    const cd = e.clipboardData
+    const files = [...(cd?.files || [])].filter((f) => f.type.startsWith('image/'))
+    if (files.length) { e.preventDefault(); this.importImageBlobs(files); return }
+    // items-dekking: uit browsers/schermopiachtige bronnen komen
+    // afbeeldingen als clipboard-items (image/png), niet als files —
+    // zonder deze tak bleef plakken in WebView2-contexten een no-op.
+    const items = [...(cd?.items || [])]
+      .filter((it) => it.kind === 'file' && it.type.startsWith('image/'))
+      .map((it) => it.getAsFile())
+      .filter(Boolean)
+    if (items.length) { e.preventDefault(); this.importImageBlobs(items) }
   }
   _drop(e) {
     if (this.readonly) return
