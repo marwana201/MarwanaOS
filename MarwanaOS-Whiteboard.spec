@@ -8,6 +8,9 @@ from PyInstaller.utils.hooks import collect_submodules
 
 extra_datas = [
     ('whiteboard', 'whiteboard'),
+    # core.i18n leest PROJECT_ROOT/locales/<lang>.json — zonder deze
+    # datas mist de frozen build de NL/EN-catalogi (alleen fallback).
+    ('locales', 'locales'),
 ]
 extra_hiddenimports = [
     'webview',
