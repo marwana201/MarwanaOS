@@ -3,6 +3,7 @@ import ast
 import math
 
 import customtkinter as ctk
+from core.i18n import tr
 
 from core.data_store import read_json, write_json
 from core.window_manager import register_window
@@ -26,7 +27,7 @@ SAFE = {key: getattr(math, key) for key in ("sin", "cos", "tan", "sqrt", "log", 
 
 def open_calculator(app):
     w = ctk.CTkToplevel(app)
-    w.title("MarwanaOS // REKENMACHINE")
+    w.title("MarwanaOS // " + tr("calc.title"))
     w.geometry("470x660")
     w.minsize(430, 600)
     w.configure(fg_color=BG)
@@ -64,7 +65,7 @@ def open_calculator(app):
         try:
             tree = ast.parse(text, mode="eval")
             if any(isinstance(n, (ast.Attribute, ast.Subscript, ast.Import, ast.Lambda)) for n in ast.walk(tree)):
-                raise ValueError("Niet-ondersteunde uitdrukking")
+                raise ValueError(tr("calc.unsupported"))
             value = eval(compile(tree, "<calculator>", "eval"), {"__builtins__": {}}, SAFE)
             result.configure(text=f"= {value}", text_color=ACCENT)
             history.insert(0, {"expression": display.get(), "result": str(value)})

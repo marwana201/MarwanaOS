@@ -14,6 +14,8 @@ the workspace never affects the desktop pill and vice versa.
 """
 from __future__ import annotations
 
+from core.i18n import tr
+
 from typing import Any
 
 import customtkinter as ctk
@@ -116,7 +118,7 @@ class LessonAssistantSection:
         if not items:
             ctk.CTkLabel(
                 self._list_host,
-                text="Geen open aanbevelingen.",
+                text=tr("lesson_assistant.empty"),
                 font=font("small"), text_color=MUTED,
                 anchor="w").pack(fill="x", pady=6)
             return
@@ -180,7 +182,7 @@ class LessonAssistantSection:
         ).pack(side="left")
         if featured:
             ctk.CTkLabel(
-                top, text="BELANGRIJKSTE", font=font("micro", "bold",
+                top, text=tr("lesson_assistant.top_label"), font=font("micro", "bold",
                                                      mono=True),
                 text_color=TEXT).pack(side="left", padx=8)
         lvl = priority_level(int(getattr(rec, "priority", 50) or 50))
@@ -220,7 +222,7 @@ class LessonAssistantSection:
             font=font("small")).pack(side="left", padx=2)
         if info:
             ctk.CTkButton(
-                btns, text="Sluiten", width=76, height=28,
+                btns, text=tr("lesson_assistant.close"), width=76, height=28,
                 corner_radius=8, fg_color=GLASS_INTERACTIVE,
                 hover_color=PANEL_HOVER, text_color=TEXT,
                 font=font("small", "bold"),
@@ -228,7 +230,7 @@ class LessonAssistantSection:
             ).pack(side="right", padx=2)
         else:
             ctk.CTkButton(
-                btns, text="Negeren", width=76, height=28,
+                btns, text=tr("lesson_assistant.dismiss"), width=76, height=28,
                 corner_radius=8, fg_color="transparent",
                 hover_color=PANEL_HOVER, text_color=MUTED,
                 border_width=1, border_color=GLASS_EDGE,

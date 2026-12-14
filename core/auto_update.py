@@ -23,6 +23,7 @@ from core.notification_service import (
     notification_service,
 )
 from core.updater import compare_versions, get_latest_version
+from core.i18n import tr
 from core.version import get_version, parse_semver
 from updater.manifest import ReleaseManifest
 from updater.release_provider import (
@@ -356,7 +357,7 @@ class AutoUpdateService:
             if updates.get("notified_version") == status.latest_version:
                 return
             notification_service.notify(
-                title="MarwanaOS Update Available",
+                title=tr("auto_update.available_title"),
                 message=f"Version {status.latest_version} is ready (current: {status.current_version}).",
                 source_app="System Update",
                 priority=NotificationPriority.HIGH,
@@ -370,7 +371,7 @@ class AutoUpdateService:
             # Never lose the alert over a config-write problem.
             try:
                 notification_service.notify(
-                    title="MarwanaOS Update Available",
+                    title=tr("auto_update.available_title"),
                     message=f"Version {status.latest_version} is ready (current: {status.current_version}).",
                     source_app="System Update",
                     priority=NotificationPriority.HIGH,

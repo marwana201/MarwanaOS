@@ -5,6 +5,7 @@ from pathlib import Path
 
 import customtkinter as ctk
 
+from core.i18n import tr
 from core.window_manager import register_window
 from ui.design import (BG as NAVY,
     BG_ALT,
@@ -97,7 +98,7 @@ def open_in_explorer(path):
 
 def open_files(app):
     window = ctk.CTkToplevel(app)
-    window.title("MarwanaOS // FILE MANAGER")
+    window.title("MarwanaOS // " + tr("fm.title"))
     window.geometry("980x640")
     window.minsize(760, 480)
     window.configure(fg_color=NAVY)
@@ -123,8 +124,8 @@ def open_files(app):
 
     nav_button("◀", lambda: go(-1), 48).pack(side="left", padx=(14, 4), pady=10)
     nav_button("▶", lambda: go(1), 48).pack(side="left", padx=4)
-    nav_button("↑", go_up, 48).pack(side="left", padx=4)
-    nav_button("⟳", render_list, 48).pack(side="left", padx=4)
+    nav_button("↑", lambda: go_up(), 48).pack(side="left", padx=4)
+    nav_button("⟳", lambda: render_list(), 48).pack(side="left", padx=4)
 
     path_entry = ctk.CTkEntry(toolbar, height=36, fg_color=BG_DEEPEST, border_color=BORDER,
                               text_color=TEXT, font=font("small", mono=True), corner_radius=9)
@@ -144,10 +145,12 @@ def open_files(app):
     body = ctk.CTkFrame(window, fg_color="transparent")
     body.pack(fill="both", expand=True, padx=14, pady=12)
 
-    side = ctk.CTkFrame(body, width=190, fg_color=BG_ALT, corner_radius=12,
-                        border_width=1, border_color=BORDER)
+    # Scrollable side: veel schijven/locaties overstijgen de vensterhoogte.
+    side = ctk.CTkScrollableFrame(body, width=190, fg_color=BG_ALT,
+                                  corner_radius=12,
+                                  border_width=1, border_color=BORDER)
     side.pack(side="left", fill="y", padx=(0, 10))
-    side.pack_propagate(False)
+    style_scroll(side)
     section_label(side, "Locaties").pack(anchor="w", padx=14, pady=(14, 6))
 
     locations, drives = _quick_locations()
@@ -172,7 +175,7 @@ def open_files(app):
 
     filter_bar = ctk.CTkFrame(content, fg_color="transparent")
     filter_bar.pack(fill="x", padx=14, pady=(12, 4))
-    filter_entry = ctk.CTkEntry(filter_bar, placeholder_text="Filter deze map…", height=34)
+    filter_entry = ctk.CTkEntry(filter_bar, placeholder_text=tr("fm.filter_hint"), height=34)
     style_entry(filter_entry, font=font("small"))
     filter_entry.pack(fill="x")
     from core import text_limits
@@ -212,7 +215,7 @@ def open_files(app):
                         is_dir = False
                     entries.append((entry.name, entry.path, is_dir))
         except OSError as error:
-            set_status(f"Kan {state['path']} niet lezen: {error}")
+            set_status(f"{tr('fm.read_fail', path=state['path'], error=error)}")
             return []
         entries.sort(key=lambda item: (not item[2], item[0].casefold()))
         query = filter_entry.get().strip().casefold()
@@ -226,7 +229,7 @@ def open_files(app):
             child.destroy()
         entries = current_entries()
         if not entries:
-            ctk.CTkLabel(scroll, text="Deze map is leeg of niets komt overeen met het filter.", text_color=MUTED).pack(pady=30)
+            ctk.CTkLabel(scroll, text=tr("fm.empty"), text_color=MUTED).pack(pady=30)
         # Cap rendered rows: thousands of CTkButtons would freeze the UI.
         MAX_ROWS = 400
         shown = entries[:MAX_ROWS]
@@ -244,7 +247,7 @@ def open_files(app):
                 fg_color=PANEL,
                 hover_color=PANEL_HOVER,
                 border_width=1,
-                border_color="transparent",
+                border_color=BORDER,
                 text_color=TEXT,
                 font=font("small"),
                 command=lambda item=(name, path, is_dir): select(item),
@@ -252,9 +255,9 @@ def open_files(app):
             button.pack(fill="x", pady=2)
             button.bind("<Double-Button-1>", lambda _e, item=(name, path, is_dir): activate(item))
         if len(entries) > MAX_ROWS:
-            ctk.CTkLabel(scroll, text=f"… en nog {len(entries) - MAX_ROWS} item(s). Verfijn het filter.",
+            ctk.CTkLabel(scroll, text=tr("fm.more_items", count=len(entries)-MAX_ROWS),
                          text_color=MUTED, font=font("small")).pack(pady=8)
-        set_status(f"{state['path']}  •  {len(entries)} item(s)")
+        set_status(f"{state['path']}  •  {tr('fm.item_count', count=len(entries))}")
         path_entry.delete(0, "end")
         path_entry.insert(0, str(state["path"]))
 
@@ -297,7 +300,7 @@ def open_files(app):
         if (suffix in TEXT_EXTENSIONS or suffix == "") and stat is not None:
             try:
                 if stat.st_size > 300_000:
-                    ctk.CTkLabel(preview_inner, text="Bestand te groot voor voorbeeld.", text_color=MUTED).pack(anchor="w")
+                    ctk.CTkLabel(preview_inner, text=tr("fm.too_large"), text_color=MUTED).pack(anchor="w")
                     return
                 content = target.read_text(encoding="utf-8", errors="replace")
                 lines = content.splitlines()[:60]
@@ -312,13 +315,13 @@ def open_files(app):
                 return
             except (OSError, UnicodeDecodeError):
                 pass
-        ctk.CTkLabel(preview_inner, text="Geen voorbeeld beschikbaar.\nDubbelklik om te openen.",
+        ctk.CTkLabel(preview_inner, text=tr("fm.no_preview"),
                      text_color=MUTED, justify="left").pack(anchor="w")
 
     def select(item):
         state["selected"] = item
         name, path, is_dir = item
-        set_status(f"Geselecteerd: {path}  (dubbelklik om te openen)")
+        set_status(f"{tr('fm.selected', path=path)}")
         render_preview(item)
 
     def activate(item=None):
@@ -331,9 +334,9 @@ def open_files(app):
             navigate(path)
         else:
             if open_in_explorer(path):
-                set_status(f"Geopend: {path}")
+                set_status(f"{tr('fm.opened', path=path)}")
             else:
-                set_status(f"Kon niet openen: {path}")
+                set_status(f"{tr('fm.open_fail', path=path)}")
 
     def navigate(path, push=True):
         target = Path(path).expanduser()
@@ -342,10 +345,10 @@ def open_files(app):
         except OSError:
             target = target.absolute()
         if not target.exists():
-            set_status(f"Niet gevonden: {target}")
+            set_status(f"{tr('fm.not_found', path=target)}")
             return
         if not target.is_dir():
-            set_status(f"Geen map: {target}")
+            set_status(f"{tr('fm.not_dir', path=target)}")
             return
         if push:
             state["history"] = state["history"][: state["index"] + 1]
