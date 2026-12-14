@@ -18,6 +18,10 @@ extra_hiddenimports = [
     'proxy_tools',
     'clr_loader',
     'pythonnet',
+    # WP-SHARE-02: /__wb_share publiceert via core.connected.share —
+    # het frozen exe moet de account/JWT-laag zelf meehebben.
+    'core',
+    *collect_submodules('core.connected'),
 ]
 
 a = Analysis(
