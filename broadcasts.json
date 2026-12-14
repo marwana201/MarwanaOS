@@ -23,7 +23,9 @@
     "publisher_handle": "marwana20",
     "expires_at": "2026-12-12T14:23:47.014529",
     "target_version": null,
-    "signature": "b8ee208d5945f7109ce9a1147b4403158ec35732a44a98b2ceab3b8233853be6"
+    "signature": "b8ee208d5945f7109ce9a1147b4403158ec35732a44a98b2ceab3b8233853be6",
+    "status": "retracted",
+    "retracted_at": "2026-12-14T14:56:48.159127"
   },
   {
     "id": "bc_3d9dd3da9d",
