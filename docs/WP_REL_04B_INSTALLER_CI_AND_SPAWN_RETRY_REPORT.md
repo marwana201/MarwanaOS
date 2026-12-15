@@ -133,16 +133,50 @@ Geen WP-REL-04A-bestanden, geen foreign WIP aangeraakt.
 | `test_run_tests_spawn_retry.py` | **12/12 PASS** |
 | Render-verificatie x64/arm64 | PASS, `problems: []` |
 | `build_installer.ps1` PS1-parse | PASS |
-| `run_tests.py` volledige batch | lopend bij rapportage (zie §7) |
+| `test_manifest_pipeline.py` | **30/30 PASS** |
+| `test_release_orchestrator.py` | **19/19 PASS** |
+| `test_build_release_distpath.py` | **9/9 PASS** |
+| `test_release_workspace.py` | **12/12 PASS** |
+| `test_release_gates.py` | **22/22 PASS** |
+| `test_release_integrity.py` | **20/20 PASS** (1 skip) |
+| `test_release_signing.py` | **47/47 PASS** |
+| `run_tests.py` volledige batch (212 scripts) | **205 ok / 7 failed** — zie §7 |
+
+### Volledige batch: deferende failures (niet door deze WP)
+
+De herschreven runner is end-to-end gevalideerd: **212 testbestanden
+draaiden, de spawn-retry vuurde 5+ keer live en herstelde elke
+poging** (o.a. `test_release_r6`, `test_math_studio_editor`).
+Zonder retry zouden dat additional spawn-failures zijn geweest.
+
+7 failures, alle verklaard en **geen** caused-by-deze-wijziging:
+
+| Bestand | Status | Verklaring |
+|---|---|---|
+| `test_4d9_storage_safety.py` | `??` untracked | deferred WIP (browser-harness quota-test, timeout) |
+| `test_dialog_consistency_54.py` | `??` untracked | deferred WIP |
+| `test_dialog_consistency_55.py` | `??` untracked | deferred WIP |
+| `test_fullscreen_lazyload_510.py` | `??` untracked | deferred WIP |
+| `test_marwanacraft.py` | ` M` modified | bekende WIP-vs-WIP (WP-REL-02) |
+| `test_account_window_close.py` | tracked-clean | **standalone reproducción**: 2 tests / 340s, `test_done_callback_survives_render_race` faalt (`errors_mid` = None) — pre-existing defect in committed code, raakt geen WP-REL-04B-bestand; overschrijdt bovendien het 150s faulthandler-budget |
+| `test_math_studio_editor.py` | tracked-clean | **standalone 53/53 PASS in 210s** — langzame GUI-test overschrijdt het batch-tijdbudget (faulthandler exit op 150s), geen regressie |
+
+`test_account_window_close.py` en `test_math_studio_editor.py` zijn
+beide **headful GUI-tests** die structureel niet binnen het
+per-script-budget passen; beide bestanden zijn ongemodificeerd
+door deze WP (`git status` clean, geen scope-overlap).
 
 ## 7. Resterende beperkingen
 
 - Geen echte GitHub Actions-run (geen push/dispatcheerd) — CI-pad
   gevalideerd via identieke Python-calls + PS1-syntaxcheck.
-- `run_tests.py`-batch-run op volledige suite was bij rapportage
-  nog in uitvoering; de twee nieuwe testbestanden zaten in de
-  batch en de runner-hervorming is_backward compatible
-  (zelfde unittest-discovery, zelfde exitsemantiek).
+- De volledige batch toonde **5+ live spawn-failures** die de retry
+  correct afving — het defect uit WP-REL-03 is in dit milieu
+  structureel aanwezig, niet zeldzaam.
+- `test_account_window_close.py` (standalone-failure) en
+  `test_math_studio_editor.py` (batch-timeout) zijn pre-existing
+  GUI-tijdbudget-problemen die owner-besluit vereisen (verhogen
+  budget, splitsen of markeren als headful-only).
 - Spawn-retry dekt **uitsluitend** de exacte shim-CreateProcess-fout;
   andere transient Windows-fouten (netwerk, antivirus-locks) worden
   bewust niet opgevangen.
