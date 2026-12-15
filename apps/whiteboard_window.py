@@ -1119,7 +1119,15 @@ def main() -> None:
         unless it notices its parent died — otherwise each launch leaves
         an orphaned MarwanaOS-Whiteboard.exe behind.
         """
-        ppid = os.getppid()
+        # MARWANA_PARENT_PID: de spawnende shell-expliciet meegegeven —
+        # overleeft .venv/python-shim-lagen whereby getppid() de shim
+        # teruggeeft die even lang leeft als de interpreter zelf.
+        try:
+            ppid = int(os.environ.get("MARWANA_PARENT_PID") or 0)
+        except Exception:
+            ppid = 0
+        if not ppid:
+            ppid = os.getppid()
         while True:
             time.sleep(2)
             try:

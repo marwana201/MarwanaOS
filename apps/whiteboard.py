@@ -367,6 +367,11 @@ def _ensure_host(app=None) -> int | None:
             # gedraagt zich dan als de andere managed app-vensters (blijft
             # boven het desktop, zelfde z-order-regels). 0 = niet gevonden.
             env = os.environ.copy()
+            # Parent-PID expliciet meegeven: onder de .venv/python-shim
+            # is os.getppid() in de child de shim (die even lang leeft
+            # als de interpreter), niet de spawnende shell — de
+            # parent-watchdog in de host zou dan nooit feueren.
+            env["MARWANA_PARENT_PID"] = str(os.getpid())
             try:
                 from core.window_manager import shell_owner_hwnd
                 owner = shell_owner_hwnd()
