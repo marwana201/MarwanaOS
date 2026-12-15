@@ -56,7 +56,7 @@ class NavGroupsCase(unittest.TestCase):
         self.assertEqual(nav_groups.group_for("Notes"), "create")
         self.assertEqual(nav_groups.group_for("Lesson Planner"), "create")
         self.assertEqual(nav_groups.group_for("Teaching Library"), "create")
-        self.assertEqual(nav_groups.group_for("MARWANA CHAT"), "create")
+        self.assertEqual(nav_groups.group_for("MarwanAI"), "create")
         self.assertEqual(nav_groups.group_for("Classroom Mode"), "classroom")
         self.assertEqual(nav_groups.group_for("Classroom Timer"), "classroom")
         self.assertEqual(nav_groups.group_for("File Manager"), "system")

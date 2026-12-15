@@ -45,7 +45,7 @@ class RegistryMetadataTests(unittest.TestCase):
         names = {a.name for a in self.registry.apps}
         for required in ("Notes", "Calendar", "Calculator", "Settings",
                          "My Account", "Owner Console", "Terminal",
-                         "Digital Whiteboard", "MarwanAI", "MARWANA CHAT"):
+                         "Digital Whiteboard", "MarwanAI"):
             self.assertIn(required, names)
 
     def test_connected_apps_require_auth(self):
@@ -54,7 +54,7 @@ class RegistryMetadataTests(unittest.TestCase):
         self.assertEqual(
             gated,
             {"Notifications", "MarwanaOS Share", "Invitations",
-             "Chat", "Workspaces"})
+             "Connected", "Chat", "Workspaces"})
 
     def test_local_apps_do_not_require_auth(self):
         for name in ("Notes", "Calendar", "Calculator", "Settings",
