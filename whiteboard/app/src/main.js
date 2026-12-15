@@ -45,6 +45,8 @@ import { insertConceptMapAtViewCenter } from './conceptmap/interact.js'
 import { ContextMenu, buildBoardItems, openMathObjectMenu } from './contextmenu.js'
 import { ShareUI } from './share/shareui.js'
 import { t as shareT } from './share/i18n.js'
+import { t } from './i18n.js'
+import { docMenuModel } from './docmenu.js'
 import {
   geoBindPage, geoOverlay, geoOnWindowFocus,
   geoPickExisting, geoNewInStudio,
@@ -519,14 +521,6 @@ class App {
       e.stopPropagation()
       this._openMathHub(math)
     })
-    const cmapBtn = $('#tb-cmap')
-    if (cmapBtn) cmapBtn.addEventListener('click', (e) => {
-      e.stopPropagation()
-      // zelfde gedrag als het Conceptmap-item in het QD-invoegmenu:
-      // in cmap-modus togglen, anders nieuwe kaart centreren + typen
-      if (this.mathOverlay.mode === 'cmap') this.mathOverlay.setMode('none')
-      else insertConceptMapAtViewCenter(this.mathOverlay)
-    })
     const fs = $('#tb-fs')
     if (fs) fs.addEventListener('click', (e) => {
       e.stopPropagation()
@@ -565,72 +559,89 @@ class App {
 
   _toggleDocMenu(anchor) {
     const old = $('#doc-menu')
-    if (old) { old.remove(); document.removeEventListener('pointerdown', this._docMenuCloser); return }
+    if (old) { this._closeDocMenu(); return }
+    const inLesson = !!this.lesson
     const menu = document.createElement('div')
     menu.id = 'doc-menu'
     menu.className = 'doc-menu'
-    const inLesson = !!this.lesson
-    // PDF-acties zijn lesmodus-veilig: import landt in de temporäre
-    // werkkopie, export is read-only. Document-mutaties blijven geblokkeerd.
-    const item = (label, fn, hint) => {
-      const b = document.createElement('button')
-      b.className = 'doc-menu-item'
-      const s = document.createElement('span'); s.textContent = label
-      b.appendChild(s)
-      if (hint) { const k = document.createElement('span'); k.className = 'doc-menu-key'; k.textContent = hint; b.appendChild(k) }
-      b.addEventListener('click', () => { this._closeDocMenu(); fn() })
-      menu.appendChild(b)
-    }
-    const cap = (text) => {
-      const c = document.createElement('div')
-      c.className = 'doc-menu-cap'
-      c.textContent = text
-      menu.appendChild(c)
-    }
-    const sep = () => menu.appendChild(document.createElement('i'))
+    // WP-MENU-OPTIMIZATION-01: item-boom komt uit docmenu.js (pure
+    // model — ook door node-tests gevalideerd); hier alleen de DOM-laag
+    // plus submenu-flyouts (Delen / Importeren / Exporteren).
+    const nodes = docMenuModel(this, {
+      inLesson, t, shareT, geoPickExisting, geoNewInStudio,
+    })
 
-    if (!inLesson) {
-      cap('Document')
-      item('Nieuw document', () => this.newDocument())
-      item('Document dupliceren', () => this.duplicateDocument())
-      item('Opslaan nu', () => this.docStore.flush())
-      sep()
-      item('Bibliotheek', () => this.library?.show())
-      item('Opslaan als sjabloon…', () => this._saveCurrentAsTemplate())
-      sep()
-      item('Instellingen…', () => this._openSettings())
-      sep()
-      item(shareT('whiteboard.share.menu_share'), () => this.shareUI?.openShareDialog())
-      item(shareT('whiteboard.share.menu_manage'), () => this.shareUI?.openManager())
-      sep()
+    const closeAll = () => {
+      // flyouts leven als siblings van #doc-menu in document.body —
+      // querySelectorAll op menu zelf zou ze nooit vinden.
+      document.querySelectorAll('.doc-sub-fly').forEach((s) => s.remove())
+      document.querySelectorAll('#doc-menu .doc-sub-btn.open')
+        .forEach((b) => b.classList.remove('open'))
     }
-    cap('Importeren')
-    item('PDF openen…', () => this.openPdf())
-    item('Afbeelding invoegen…', () => this.qd?.editor.pickImage?.())
-    if (!inLesson) {
-      item('Document importeren (.mwbd)…', () => this.importDocument())
-      sep()
-      cap('Exporteren')
-      item('PDF exporteren…', () => this._openExportDialog())
-      item('Schermafbeelding kopiëren…', () => this._copyRegionImage())
-      item('Document exporteren (.mwbd)', () => this.exportDocument())
-      sep()
-    } else {
-      sep()
-      cap('Exporteren')
-      item('PDF exporteren…', () => this._openExportDialog())
-      item('Schermafbeelding kopiëren…', () => this._copyRegionImage())
-      sep()
+    const openSub = (btn, children) => {
+      closeAll()
+      btn.classList.add('open')
+      const fly = document.createElement('div')
+      fly.className = 'doc-menu doc-sub doc-sub-fly'
+      renderNodes(fly, children)
+      document.body.appendChild(fly)
+      // positie: rechts van de knop; valt de submenu over de rechtrand,
+      // dan links_openen. Verticaal geklemd in het viewport.
+      const r = btn.getBoundingClientRect()
+      const fw = fly.offsetWidth, fh = fly.offsetHeight
+      let left = r.right + 4
+      if (left + fw > window.innerWidth - 8) left = Math.max(8, r.left - fw - 4)
+      const top = Math.max(8, Math.min(r.top, window.innerHeight - fh - 8))
+      fly.style.left = left + 'px'
+      fly.style.top = top + 'px'
+      // submenu items sluiten het hoofmenu óók
+      fly.addEventListener('pointerdown', (e) => e.stopPropagation())
     }
-    // Les-gereedschap: ook in lesmodus beschikbaar (pure overlay,
-    // raakt document of pagina's niet).
-    cap('Les')
-    item('Opdrachtblok invoegen…', () => this._openBlockDialog())
-    item('Lesklok', () => this.lessonTimer.toggle(), this.lessonTimer.visible ? 'verberg' : 'toon')
-    item('Rekenmachine', () => this.calculator.toggle(), this.calculator.visible ? 'verberg' : 'toon')
-    item('Aandacht-scherm', () => this._toggleSpotlight(), 'X — dim + spotlight')
-    sep()
-    item('Whiteboard herladen', () => location.reload(), 'update laden')
+    const renderNodes = (host, list) => {
+      for (const n of list) {
+        if (n.type === 'cap') {
+          const c = document.createElement('div')
+          c.className = 'doc-menu-cap'
+          c.textContent = n.text
+          host.appendChild(c)
+        } else if (n.type === 'sep') {
+          host.appendChild(document.createElement('i'))
+        } else if (n.type === 'sub') {
+          const b = document.createElement('button')
+          b.className = 'doc-menu-item doc-sub-btn'
+          b.setAttribute('aria-haspopup', 'menu')
+          const s = document.createElement('span'); s.textContent = n.text
+          const chev = document.createElement('span')
+          chev.className = 'doc-menu-key'; chev.textContent = '›'
+          b.append(s, chev)
+          // pointerenter opent direct (geen hover-media-check:
+          // WebView2 rapporteert (hover:hover) onbetrouwbaar). Op touch
+          // vuurt pointerenter bij touchdown — de open-only-bewaking
+          // maakt click tap-idempotent, dus geen dubbele toggles.
+          // Sluiten gebeurt via open submenu, Escape of klik buiten.
+          b.addEventListener('pointerenter', () => {
+            if (!b.classList.contains('open')) openSub(b, n.children)
+          })
+          b.addEventListener('click', (e) => {
+            e.stopPropagation()
+            if (!b.classList.contains('open')) openSub(b, n.children)
+          })
+          // Geen focus-auto-open: focus vuurt óók bij muis-klik (vóór
+          // click) en zou de toggle verachten. Toetsenbord opent via
+          // Enter/Space → click → toggle; Escape sluit via _docMenuKeyCloser.
+          host.appendChild(b)
+        } else {
+          const b = document.createElement('button')
+          b.className = 'doc-menu-item'
+          const s = document.createElement('span'); s.textContent = n.text
+          b.appendChild(s)
+          if (n.hint) { const k = document.createElement('span'); k.className = 'doc-menu-key'; k.textContent = n.hint; b.appendChild(k) }
+          b.addEventListener('click', () => { this._closeDocMenu(); n.run?.() })
+          host.appendChild(b)
+        }
+      }
+    }
+    renderNodes(menu, nodes)
     document.body.appendChild(menu)
     const r = anchor.getBoundingClientRect()
     const mw = menu.offsetWidth, mh = menu.offsetHeight
@@ -639,14 +650,22 @@ class App {
     setTimeout(() => {
       this._docMenuCloser = (e) => { if (!menu.contains(e.target)) this._closeDocMenu() }
       document.addEventListener('pointerdown', this._docMenuCloser)
+      this._docMenuKeyCloser = (e) => {
+        if (e.key === 'Escape') this._closeDocMenu()
+      }
+      document.addEventListener('keydown', this._docMenuKeyCloser)
     }, 0)
   }
 
   _closeDocMenu() {
     const m = $('#doc-menu')
     if (m) m.remove()
+    // flyouts leven buiten #doc-menu in de DOM — altijd opruimen
+    document.querySelectorAll('.doc-sub-fly').forEach((s) => s.remove())
     if (this._docMenuCloser) document.removeEventListener('pointerdown', this._docMenuCloser)
     this._docMenuCloser = null
+    if (this._docMenuKeyCloser) document.removeEventListener('keydown', this._docMenuKeyCloser)
+    this._docMenuKeyCloser = null
   }
 
   // Documentthema: documentbrede keuze — wist page-level theme-overrides

@@ -141,6 +141,9 @@ body {
 /* submenu's in het ⋮-menu (WP-menu-overzicht) */
 .doc-menu.doc-sub { min-width: 190px; }
 .doc-sub-btn .doc-menu-key { color: var(--text-dim); }
+.doc-sub-btn.open { background: var(--border); }
+.doc-sub-btn:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.doc-sub-fly { margin: 0; }
 .pg-menu-item, .doc-menu-item {
   display: flex;
   align-items: center;

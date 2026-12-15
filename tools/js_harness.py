@@ -15,6 +15,7 @@ MODULES = [
     ('whiteboard/app/src/math/constructionGeometry.js', ['evalGeometryCheck','distToSegment','closestOnSegment','midpoint','dist','angleBetween','isPerpendicular','isParallel','distToLine','clipLineToBounds','rightAnglePoints']),
     ('whiteboard/app/src/math/animationObject.js', ['createAnimationObject','animationBounds','playAnimationObject','pauseAnimationObject','stopAnimationObject','seekAnimationObject','tickAnimationObject','animationPlaying','hasPlayingAnimationObjects','tickAnimationObjects','disposeAnimationObject','disposeAnimationObjects','pruneAnimationSessions']),
     ('whiteboard/app/src/contextmenu.js', ['ContextMenu','buildBoardItems','openMathObjectMenu']),
+    ('whiteboard/app/src/docmenu.js', ['docMenuModel']),
 ]
 
 def load(p):
