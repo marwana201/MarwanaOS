@@ -29,6 +29,17 @@ _cfg._cached_config = None
 _cfg._cached_mtime_ns = None
 _cfg._last_load_error = None
 
+# De smoke test app-vensters, niet de eenmalige beta-gate: zonder
+# acknowledgement hangt elke gated app vast op een modale dialog in
+# wait_window. Seed alle features als acknowledged in het
+# GEÏSOLEERDE testprofiel (echte gebruikersconfig blijft onaangeroerd).
+import json as _json  # noqa: E402
+_cfg.CONFIG_FILE.write_text(_json.dumps({
+    "beta_ack": {f: True for f in (
+        "account", "share", "invitations", "connected", "chat",
+        "marwana_chat", "tutorials")},
+}), encoding="utf-8")
+
 import customtkinter as ctk  # noqa: E402
 from core.app_registry import AppRegistry  # noqa: E402
 from core import window_manager as wm  # noqa: E402
@@ -86,6 +97,7 @@ def main():
         if definition.hidden:
             continue
         name = definition.name
+        print(f"  -> {name}", flush=True)
         before = set(toplevels(root))
         opened = None
         error = None

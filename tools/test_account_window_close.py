@@ -65,9 +65,21 @@ class TestAccountWindowCallbackSafety(unittest.TestCase):
         except Exception:
             pass
         self._orig_login = account_auth.login
+        # De test target de auth-callbacks, niet de beta-gate: zonder
+        # stub toont ensure_beta_ack een modale dialog die hier nooit
+        # wordt afgedaan (open_account_window blokkeert in
+        # wait_window). De gate wordt per test kort gesloten.
+        import ui.beta_gate as _bg
+        self._orig_gate = _bg.ensure_beta_ack
+        _bg.ensure_beta_ack = lambda *a, **k: True
 
     def tearDown(self):
         account_auth.login = self._orig_login
+        try:
+            import ui.beta_gate as _bg
+            _bg.ensure_beta_ack = self._orig_gate
+        except Exception:
+            pass
         try:
             account_auth.logout()
         except Exception:
