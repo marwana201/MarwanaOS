@@ -61,6 +61,15 @@ ALLOWED_ABSENT = {
     "share/publishflow.js": "publicatie-state-machine — desktop-only",
     "share/i18n.js": "share-UI-strings — viewer gebruikt viewer.js-i18n",
     "conceptmap/interact.js": "conceptmap-bewerking — viewer read-only",
+    # WP-MATH-ANIM-12: preview-only lagen — de viewer is read-only en
+    # animationObject negeert het `interactions`-veld; construct-checks
+    # worden client-side in de preview uitgerekend, niet in de spec.
+    "math/animationInteractions.js": "preview-only interactielaag "
+                                     "(drag/predict/choice/construct) — "
+                                     "viewer is read-only",
+    "math/constructionGeometry.js": "alleen gebruikt door "
+                                    "animationInteractions.js — "
+                                    "preview-only construct-checks",
 }
 
 # Render-pockets die identiek moeten blijven (WP-SHARE-02-sync).
