@@ -298,11 +298,23 @@ class NotificationService:
             listener = self._toast_listener
 
         # Trigger toast UI callback if registered (quiet hours mute low/normal toasts)
-        # Increment 3.6: les-context verhoogt de toast-floor —
-        # toasts onder de floor worden onderdrukt (history + events
-        # blijven; niets wordt verwijderd of voorkeuren aangeraakt).
+        # Presentation/Focus mode raises the floor: toasts below the
+        # mode's minimum priority are suppressed (history + events
+        # still fire — nothing is deleted, preferences untouched).
+        # Increment 3.6: the classroom lesson floor combines with the
+        # desktop-mode floor — the most restrictive wins, so Focus/
+        # Presentation behavior is never weakened by a lesson state.
+        mode_floor = "low"
+        try:
+            from core.presentation_mode import get_controller as _pm
+            mode_floor = _pm().notification_floor()
+        except Exception:
+            pass
         _prio_order = {"low": 0, "normal": 1, "high": 2, "critical": 3}
-        effective_floor = _lesson_floor(config)
+        lesson_floor = _lesson_floor(config)
+        effective_floor = mode_floor
+        if _prio_order.get(lesson_floor, 0) > _prio_order.get(mode_floor, 0):
+            effective_floor = lesson_floor
         _floor_ok = (_prio_order.get(p_val, 1)
                      >= _prio_order.get(effective_floor, 0))
         # app_filters (settings UI): a disabled app suppresses the

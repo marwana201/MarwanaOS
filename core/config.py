@@ -147,6 +147,7 @@ DEFAULT_CONFIG = {
         "max_visible_toasts": 4,
         "position": "top-right",
         "min_priority": "low",
+        "classroom_quiet": True,
         "sound_type": "SystemNotification",
         "sound_file": "",
         "quiet_hours": {
