@@ -334,6 +334,240 @@ def _port_occupied(port: int, timeout: float = 1.0) -> bool:
         return False
 
 
+# ---------- owner-token host-identiteit (WP-REL-04a) ----------
+# Een host is alleen herbruikbaar als GET /__wb_info aantoont dat:
+#   - data_dir_hash overeenkomt met ons MARWANAOS_DATA_DIR-profiel;
+#   - de gerapporteerde eigenaar (parent) een levend proces is met
+#     overeenkomende starttijd (PID-reuse telt niet als owner);
+#   - pid+create_time van de host zelf verifieerbaar zijn.
+# Controllers: "reuse" | "foreign" | "stale" | "graceful" | "none".
+
+
+def _wb_data_dir() -> Path:
+    """Mirror van apps.whiteboard_window._data_dir/_under_system_root.
+
+    De frozen Whiteboard-exe kan core.config niet importeren; de
+    hash-input moet therefore hier identiek gerepliceerd worden —
+    dezelfde safeguard-regels, zelfde fallback."""
+    default = Path.home() / "AppData" / "Local" / "MarwanaOS"
+    raw = os.environ.get("MARWANAOS_DATA_DIR")
+    if raw:
+        cand = Path(raw)
+        try:
+            rp = cand.resolve()
+        except Exception:
+            rp = cand
+        roots = []
+        for key in ("SystemRoot", "ProgramFiles", "ProgramFiles(x86)",
+                    "ProgramW6432"):
+            v = os.environ.get(key)
+            if v:
+                try:
+                    roots.append(Path(v).resolve())
+                except Exception:
+                    pass
+        under = False
+        for root in roots:
+            try:
+                rp.relative_to(root)
+                under = True
+                break
+            except ValueError:
+                pass
+        under = under or any(
+            part.lower() == "windowsapps" for part in rp.parts)
+        if not under:
+            return cand
+        _warn("MARWANAOS_DATA_DIR geweigerd (systeemroot) voor "
+              "whiteboard-profielhash")
+    return default
+
+
+def _dir_hash() -> str:
+    """Korte hash van ons data-profiel — identiek algoritme als de
+    host (_dir_hash in apps.whiteboard_window)."""
+    import hashlib
+    try:
+        raw = os.path.normcase(str(_wb_data_dir().resolve()))
+    except Exception:
+        raw = os.path.normcase(str(_wb_data_dir()))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def _wb_host_info(port: int, timeout: float = 1.5) -> dict | None:
+    """GET /__wb_info → owner-token-dict, of None als de responderende
+    peer geen nieuwe whiteboard-host is (404/oud provenance/vreemd)."""
+    try:
+        with urllib.request.urlopen(
+                f"http://127.0.0.1:{port}/__wb_info",
+                timeout=timeout) as resp:
+            if resp.status != 200:
+                return None
+            data = json.loads(resp.read().decode("utf-8"))
+        if isinstance(data, dict) and data.get("wb") == 1:
+            return data
+    except Exception:
+        return None
+    return None
+
+
+def _pid_alive(pid) -> bool:
+    try:
+        import psutil
+        return bool(psutil.pid_exists(int(pid)))
+    except Exception:
+        return False
+
+
+def _pid_create_time(pid) -> float | None:
+    """Create-time van een levend proces; None als dood/onleesbaar."""
+    try:
+        import psutil
+        return float(psutil.Process(int(pid)).create_time())
+    except Exception:
+        return None
+
+
+def _create_time_matches(pid, expected, tol: float = 2.0) -> bool:
+    if expected is None:
+        return True  # geen ct om te verifiëren → pid_exists volstaat
+    actual = _pid_create_time(pid)
+    if actual is None:
+        return False
+    try:
+        return abs(actual - float(expected)) <= tol
+    except Exception:
+        return False
+
+
+def _host_self_verified(info: dict) -> bool:
+    """pid+create_time van de host zelf moeten een levend proces
+    aantonen — anders is de responderende peer niet de gerapporteerde
+    host (of PID is hergebruikt)."""
+    pid = info.get("pid")
+    if not pid or not _pid_alive(pid):
+        return False
+    return _create_time_matches(pid, info.get("create_time"))
+
+
+def _owner_alive(info: dict) -> bool:
+    """True als de gerapporteerde eigenaar (parent) een levend proces
+    is met overeenkomende starttijd — PID-reuse telt niet als owner."""
+    ppid = info.get("parent_pid")
+    if not ppid or not _pid_alive(ppid):
+        return False
+    return _create_time_matches(ppid, info.get("parent_create_time"))
+
+
+def _wb_host_assess(port: int) -> dict | None:
+    """Beoordeel de responderende service op `port`.
+
+    Retourneert ``{"kind": "wb", "info": dict|None, "legacy": bool}``
+    of None als het geen whiteboard-host is. ``legacy`` = wb-contract
+    (/__wb_pending) klopt maar /__wb_info ontbreekt (oud provenance)."""
+    info = _wb_host_info(port)
+    if info is not None:
+        return {"kind": "wb", "info": info, "legacy": False}
+    if _wb_host_alive(port):
+        return {"kind": "wb", "info": None, "legacy": True}
+    return None
+
+
+def _wb_host_decision(port: int) -> tuple:
+    """Bepaal de actie voor een responderende host op `port`.
+
+    Return ``(action, info)`` met action:
+      "reuse"    — geldige token: zelfde profiel + levende eigenaar
+      "foreign"  — ander data-profiel → nooit hergebruiken of killen
+      "stale"    — zelfde profiel, verifieerbaar dode/vervangen
+                   eigenaar → graceful + Verified hard-kill toegestaan
+      "graceful" — legacy/unverifieerbaar → alleen graceful shutdown
+      "none"     — geen whiteboard-host (vreemd of vrij)
+    """
+    probe = _wb_host_assess(port)
+    if probe is None:
+        return "none", None
+    if probe["legacy"]:
+        _warn("whiteboard: legacy-host (zonder owner-token) op "
+              f"{port} aangetroffen")
+        return "graceful", None
+    info = probe["info"]
+    # Profielscheiding gaat vóór alle andere checks: een host uit een
+    # ander MARWANAOS_DATA_DIR-profiel wordt nooit hergebruikt én
+    # nooit shutdown (kan een andere live instantie bedienen).
+    try:
+        expected = _dir_hash()
+    except Exception:
+        expected = None
+    if expected and info.get("data_dir_hash") != expected:
+        _warn("whiteboard: host op "
+              f"{port} behoort tot een ander data-profiel "
+              "(data_dir_hash mismatch) — niet hergebruikt")
+        return "foreign", info
+    # Host-identiteit zelf verifiëren vóór hergebruik of kill.
+    if not _host_self_verified(info):
+        _warn("whiteboard: host op "
+              f"{port} failt self-verificatie (pid/create_time) — "
+              "geen onveilige reuse")
+        return "graceful", info
+    if _owner_alive(info):
+        return "reuse", info
+    ppid = info.get("parent_pid")
+    if ppid:
+        _warn("whiteboard: host op "
+              f"{port} heeft een dode/vervangen eigenaar — "
+              "targeted cleanup")
+        return "stale", info
+    _warn("whiteboard: host op "
+          f"{port} zonder verifieerbare eigenaar — graceful cleanup")
+    return "graceful", info
+
+
+def _wb_host_cleanup(port: int, info: dict | None, hard_kill: bool,
+                     wait: float = 4.0) -> bool:
+    """Gerichte, idempotente cleanup van een stale/graceful host.
+
+    Volgorde: POST /__wb_shutdown → begrensd wachten → bij hard_kill
+    pas killen ná her-verificatie van pid+create_time (nooit op poort
+    alleen). Retourneert True als de responderende host verdween."""
+    def _gone() -> bool:
+        return _wb_host_assess(port) is None
+
+    if not _gone():
+        try:
+            _post(port, "/__wb_shutdown")
+        except Exception:
+            pass
+    deadline = time.time() + wait
+    while time.time() < deadline:
+        if _gone():
+            return True
+        time.sleep(0.25)
+    if not hard_kill or info is None:
+        return False
+    # Hard-kill alleen als pid+create_time dit proces aantonen —
+    # PID-reuse kan een onschuldig proces nooit treffen.
+    hpid = info.get("pid")
+    if not _host_self_verified(info):
+        _warn("whiteboard: hard-kill geannuleerd — host-identiteit "
+              "niet te verifiëren")
+        return False
+    try:
+        import psutil
+        psutil.Process(int(hpid)).kill()
+    except Exception:
+        try:
+            os.kill(int(hpid), 9)
+        except Exception:
+            return False
+    deadline = time.time() + wait
+    while time.time() < deadline:
+        if _gone():
+            return True
+        time.sleep(0.25)
+    return False
+
+
 def _ensure_host(app=None) -> int | None:
     """Zorg dat het pywebview-host-proces draait; retourneert de poort.
 
@@ -346,15 +580,33 @@ def _ensure_host(app=None) -> int | None:
         _proc = None
         _port = None
         # B-3/Optie-A: de 생산ie-host bindt UITSLUITEND de voorkeurspoort.
-        # Bezet door een eigen host (andere instantie) → hergebruiken.
+        # Bezet door een eigen host → alleen hergebruiken na
+        # owner-token-validatie; stale/legacy → targeted cleanup.
         # Bezet door een Fremd proces → geen spawn; de caller valt terug
         # op het browser-pad (zichtbaar, geen stille lege origin).
-        if _wb_host_alive(WB_PREFERRED_PORT):
+        action, host_info = _wb_host_decision(WB_PREFERRED_PORT)
+        if action == "reuse":
             _warn("whiteboard: bestaande host op "
                   f"{WB_PREFERRED_PORT} hergebruikt "
-                  "(andere MarwanaOS-instantie)")
+                  "(geverifieerde owner + zelfde profiel)")
             _port = WB_PREFERRED_PORT
             return _port
+        if action == "foreign":
+            # Andere profiel bezet de voorkeurspoort: nooit killen of
+            # stiekem op port-0 uitwijken — caller valt terug op het
+            # browserpad (eigen ephemeral poort, eigen origin).
+            return None
+        if action in ("stale", "graceful"):
+            _warn(f"whiteboard: {action}-host op "
+                  f"{WB_PREFERRED_PORT} — targeted cleanup")
+            freed = _wb_host_cleanup(
+                WB_PREFERRED_PORT, host_info,
+                hard_kill=(action == "stale"))
+            if not freed:
+                _warn("whiteboard: cleanup van "
+                      f"{action}-host mislukt; geen onveilige reuse")
+                return None
+            # Poort zou vrij moeten zijn; spawn-vervolg hieronder.
         if _port_occupied(WB_PREFERRED_PORT):
             _warn("whiteboard: voorkeurspoort "
                   f"{WB_PREFERRED_PORT} is bezet door een ander proces; "
@@ -372,6 +624,15 @@ def _ensure_host(app=None) -> int | None:
             # als de interpreter), niet de spawnende shell — de
             # parent-watchdog in de host zou dan nooit feueren.
             env["MARWANA_PARENT_PID"] = str(os.getpid())
+            # MARWANA_PARENT_CT: starttijd van deze shell — de host
+            # rapporteert 'm in /__wb_info zodat de client PID-reuse
+            # van de eigenaar kan detecteren (WP-REL-04a).
+            try:
+                pct = _pid_create_time(os.getpid())
+                if pct:
+                    env["MARWANA_PARENT_CT"] = str(pct)
+            except Exception:
+                pass
             try:
                 from core.window_manager import shell_owner_hwnd
                 owner = shell_owner_hwnd()

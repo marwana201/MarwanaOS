@@ -530,6 +530,16 @@ class _Handler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if self.path == "/__wb_info":
+            # Owner-token (WP-REL-04a): identiteitsdict van deze host.
+            # Read-only, localhost-only zoals de rest van /__wb_*.
+            body = json.dumps(_host_info()).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path == "/__wb_pending":
             with _pending_lock:
                 items = _pending[:]
@@ -1044,7 +1054,82 @@ def _webview_storage() -> str:
     return str(p)
 
 
+# ---------- owner-token (WP-REL-04a) ----------
+# De spawnende MarwanaOS valideert via GET /__wb_info of deze host nog
+# bij haar proces en data-profiel hoort vóór hergebruik. pid+create_time
+# identificeren dit proces (PID-reuse detectie); parent_pid+
+# parent_create_time identificeren de eigenaar; data_dir_hash scheidt
+# MARWANAOS_DATA_DIR-profielen. Geen paden of secrets in de output.
+
+def _proc_create_time(pid: int):
+    """Processtarttijd (epoch) via psutil; None bij failure."""
+    try:
+        import psutil
+        return float(psutil.Process(int(pid)).create_time())
+    except Exception:
+        return None
+
+
+def _dir_hash() -> str:
+    """Korte hash van het actieve data-profiel (geen pad)."""
+    import hashlib
+    try:
+        raw = os.path.normcase(str(_data_dir().resolve()))
+    except Exception:
+        raw = os.path.normcase(str(_data_dir()))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+_HOST_INFO_CACHE = None
+
+
+def _host_info() -> dict:
+    """Identiteit van deze host voor owner-token-validatie.
+
+    MARWANA_PARENT_CT wordt door de parent bij spawn gezet (aanvulling
+    op MARWANA_PARENT_PID uit de lifecycle-WP); zonder die env valt de
+    parent_create_time terug op None en verifieert de client alleen
+    pid-existentie.
+    """
+    global _HOST_INFO_CACHE
+    if _HOST_INFO_CACHE is None:
+        try:
+            parent_pid = int(os.environ.get("MARWANA_PARENT_PID") or 0)
+        except Exception:
+            parent_pid = 0
+        if not parent_pid:
+            try:
+                parent_pid = os.getppid()
+            except Exception:
+                parent_pid = 0
+        try:
+            parent_ct = float(os.environ.get("MARWANA_PARENT_CT") or 0) or None
+        except Exception:
+            parent_ct = None
+        _HOST_INFO_CACHE = {
+            "wb": 1,
+            "pid": os.getpid(),
+            "create_time": _proc_create_time(os.getpid()),
+            "parent_pid": parent_pid or None,
+            "parent_create_time": parent_ct,
+            "data_dir_hash": _dir_hash(),
+        }
+    return _HOST_INFO_CACHE
+
+
 def main() -> None:
+    # DPI-awareness VÓÓR pywebview: pywebview zet alleen
+    # SetProcessDPIAware (system-aware); de shell-rect die we via
+    # MARWANA_WORK_RECT /__wb_geometry krijgen is in FYSIEKE pixels
+    # (PER_MONITOR_AWARE_V2). Zelfde awareness ⇒ zelfde eenheid;
+    # op multi-DPI-monitoren geen afrondingsfouten. Inline ctypes:
+    # core.display_geometry is niet meebundeld in de frozen exe.
+    try:
+        import ctypes as _ct
+        _u = _ct.WinDLL("user32")
+        _u.SetProcessDpiAwarenessContext(_ct.c_void_p(-4))
+    except Exception:
+        pass
     # webview-import VOOR de server/WBPORT: als pywebview ontbreekt, exit
     # het proces zonder poort → de parent valt terug op de browser.
     import webview

@@ -233,8 +233,8 @@ class WhiteboardLauncherTests(unittest.TestCase):
             def kill(self):
                 pass
 
-        with mock.patch.object(self.wb, "_wb_host_alive",
-                               return_value=False), \
+        with mock.patch.object(self.wb, "_wb_host_decision",
+                               return_value=("none", None)), \
                 mock.patch.object(self.wb, "_port_occupied",
                                   return_value=False), \
                 mock.patch.object(self.wb, "_host_cmd",
