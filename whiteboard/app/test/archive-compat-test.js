@@ -5,7 +5,7 @@
 import { WhiteboardDocument, Page } from '../src/document.js'
 import {
   buildMwbdArchive, readMwbdArchive, zipStore, unzipStore,
-  crc32, ARCHIVE_FORMAT, ARCHIVE_VERSION, ARCHIVE_MIME, LIMITS,
+  crc32, ARCHIVE_FORMAT, ARCHIVE_VERSION, ARCHIVE_READ_VERSIONS, ARCHIVE_MIME, LIMITS,
 } from '../src/archive.js'
 import {
   MemoryArchive, storePdfImage, storeImageBlob, sha256Hex, imageArchive,
@@ -269,7 +269,9 @@ async function run() {
   // B3. Manifest-intern
   {
     await expectError(readMwbdArchive(await manifestOnlyZip({ ...baseManifest, archive_version: 0 })), 'versie', 'manifest: versie 0 geweigerd')
-    await expectError(readMwbdArchive(await manifestOnlyZip({ ...baseManifest, archive_version: 2 })), 'versie', 'manifest: versie 2 geweigerd')
+    // unsupported = net buiten ARCHIVE_READ_VERSIONS (v2 is sinds
+    // WP-GEOGEBRA-03 een geldige versie; hardcoded '2' was stale)
+    await expectError(readMwbdArchive(await manifestOnlyZip({ ...baseManifest, archive_version: Math.max(...ARCHIVE_READ_VERSIONS) + 1 })), 'versie', 'manifest: niet-ondersteunde versie geweigerd')
     const docEntry = { name: 'document.json', data: docBytes }
     await expectError(readMwbdArchive(await manifestOnlyZip({ ...baseManifest, files: [{ path: 'document.json' }] }, [docEntry])), 'bestandsentry', 'manifest: incomplete file-entry geweigerd')
     await expectError(readMwbdArchive(await manifestOnlyZip({

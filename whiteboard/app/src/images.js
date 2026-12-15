@@ -21,6 +21,16 @@ const loadImage = (src) => new Promise((resolve, reject) => {
 
 /** Crop-rechthoek in BRON-pixels → genormaliseerde clamp. */
 import { t } from './i18n.js'
+import { isAssetRefSrc, ensureAssetObjectUrl } from './pdf/images.js'
+
+// 'wb-asset:<hash>'-bronnen kunnen niet direct in een Image/canvas —
+// eerst via het IDB-archief naar een blob-URL resolven.
+async function resolveAssetSrc(src) {
+  if (!isAssetRefSrc(src)) return src
+  const url = await ensureAssetObjectUrl(src)
+  if (!url) throw new Error('archief-afbeelding niet beschikbaar')
+  return url
+}
 
 export function clampCrop(rect, w, h) {
   const x = Math.max(0, Math.min(w - 1, rect.x))
@@ -174,7 +184,7 @@ export class ImageTools {
       const opts = kind === 'rot' ? { rotate: 90 }
         : kind === 'flipH' ? { flipH: true } : { flipV: true }
       try {
-        const out = await transformAsset(asset.src, opts)
+        const out = await transformAsset(await resolveAssetSrc(asset.src), opts)
         this._apply(ed, shape, out, (s, a) => {
           // roteer 90°: w/h omwisselen rond het middelpunt
           if (kind === 'rot') {
@@ -358,7 +368,7 @@ export class ImageTools {
       w: c.w * sx, h: c.h * sy,
     }, asset.w, asset.h)
     try {
-      const out = await transformAsset(asset.src, { crop: cropPx })
+      const out = await transformAsset(await resolveAssetSrc(asset.src), { crop: cropPx })
       // de gecropte regio wordt de nieuwe shape op dezelfde plek/maat
       ed.store.transact(() => {
         const assetId = 'asset:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8)

@@ -9,7 +9,7 @@ export {
   themeOf, THEMES, THEME_IDS, COLOR_IDS, SIZE_IDS, DASH_IDS, FILL_IDS, GEO_IDS, GRID_IDS,
   SIZES, FONT_SIZES, FONTS,
 } from './palette.js'
-export { pageBounds, localBounds, drawShape, hitShape } from './shapes.js'
+export { pageBounds, localBounds, drawShape, hitShape, setAssetSrcResolver } from './shapes.js'
 export { strokeOutline, inkOptions } from './freehand.js'
 export * from './richtext.js'
 

@@ -3,13 +3,14 @@
 // De Quickdraw Editor wordt per pagina (her)gecreëerd; de Store blijft
 // bestaan zodat undo/redo per pagina behouden blijft.
 
-import { createQuickdraw, newId, themeOf, THEME_IDS, COLOR_IDS, SIZE_IDS } from '../../quickdraw/packages/core/src/index.js'
+import { createQuickdraw, newId, themeOf, THEME_IDS, COLOR_IDS, SIZE_IDS, setAssetSrcResolver } from '../../quickdraw/packages/core/src/index.js'
 import {
   WhiteboardDocument, Page,
   addPage, duplicatePage, duplicateDocument, renamePage, removePage, movePage, defaultPageName, navTarget,
   normalizeFormat,
 } from './document.js'
-import { DocumentStore, WebStorageBackend } from './persistence.js'
+import { DocumentStore, createPersistentBackend,
+         STORAGE_WARN_BYTES, ORIGIN_WARN_BYTES } from './persistence.js'
 import { ThumbnailRenderer, fitCameraBounds } from './thumbnails.js'
 import { Sidebar } from './sidebar.js'
 import { installBackground, BG_PATTERNS, patternInfo } from './backgrounds.js'
@@ -29,7 +30,7 @@ import { cloneDocumentForLesson } from './lesson.js'
 import { SnapBridge } from './snap-bridge.js'
 import { SelectionCoordinator } from './selection.js'
 import { importPdfFile, PdfImportError } from './pdf/import.js'
-import { pdfLayerFor, prefetchPdfImages, gcImageArchive, imageRefsInPages, decodedImage, storeImageBlob } from './pdf/images.js'
+import { pdfLayerFor, prefetchPdfImages, gcImageArchive, imageRefsInPages, decodedImage, storeImageBlob, offloadStoreAssets, ensureAssetObjectUrl } from './pdf/images.js'
 import { buildMwbdArchive, readMwbdArchive } from './archive.js'
 import { isEditable } from './dom.js'
 import { uniPush } from './history.js'
@@ -84,6 +85,7 @@ class App {
     this.qd = null // { editor, ui, destroy } van de actieve pagina
     this._wired = new Set() // page_id's met store-listener
     this._thumbTimers = new Map() // page_id -> timeout
+    this._assetTimers = new Map() // page_id -> asset-offload-timeout
     this._thumbCache = new Map() // page_id -> { v, canvas }
     this.thumbs = new ThumbnailRenderer({ theme: this.doc.settings.theme, grid: this.doc.settings.grid })
     this._buildChrome()
@@ -328,6 +330,12 @@ class App {
       // formule-cache's: decode pads + dode/missende refs her-stellen
       this._ensureFormulaCaches(pages)
     }).catch((e) => console.warn('PDF-prefetch mislukt:', e))
+    // beeldassets: inline dataURL's in élke paginastore (actief én
+    // inactief — document-JSON bevat alle pagina's) naar het archief
+    Promise.all((pages || []).map((p) =>
+      p?.store ? offloadStoreAssets(p.store).catch(() => 0) : 0))
+      .then((rs) => { if (rs.some(Boolean)) this.docStore?.scheduleSave() })
+      .catch(() => {})
   }
 
   // "PDF openen": importeert elke PDF-pagina als whiteboard-pagina met de
@@ -424,16 +432,36 @@ class App {
       return
     }
     el.hidden = false
+    const errName = String(this.docStore.lastError?.name || '')
+    const isQuota = /quota/i.test(errName) ||
+      /quota/i.test(String(this.docStore.lastError?.message || ''))
     if (failed) {
-      el.textContent = 'Opslaan mislukt — wijzigingen niet veilig opgeslagen'
-      el.title = 'De laatste wijzigingen konden niet worden opgeslagen. ' +
-        'Exporteer het document (.mwbd) om ze te behouden. Klik om te exporteren.'
+      el.textContent = isQuota
+        ? 'Opslag vol — opslaan mislukt; exporteer of verwijder oude documenten'
+        : 'Opslaan mislukt — wijzigingen niet veilig opgeslagen'
+      el.title = (isQuota
+        ? 'De browseropslag zit vol (meerdere documenten delen één limiet). ' +
+          'Verwijder of exporteer een oud document (.mwbd) via de bibliotheek, ' +
+          'of exporteer dit document. Klik om te exporteren.'
+        : 'De laatste wijzigingen konden niet worden opgeslagen. ' +
+          'Exporteer het document (.mwbd) om ze te behouden. Klik om te exporteren.')
     } else {
-      const mb = (info.doc_bytes / 1048576).toFixed(1)
-      el.textContent = `Document ~${mb} MB — nadert opslaglimiet`
-      el.title = 'Dit document nadert de browser-opslaglimiet; opslaan ' +
-        'kan binnenkort mislukken. Overweeg een .mwbd-export. ' +
-        'Klik om te exporteren.'
+      const orgFull = info.origin_bytes != null &&
+        info.origin_bytes >= ORIGIN_WARN_BYTES &&
+        info.doc_bytes < STORAGE_WARN_BYTES
+      if (orgFull) {
+        const mb = (info.origin_bytes / 1048576).toFixed(1)
+        el.textContent = `Browseropslag ~${mb} MB — opslaan kan mislukken`
+        el.title = 'De browseropslag is bijna vol door meerdere documenten ' +
+          'samen; opslaan van élk document kan binnenkort mislukken. ' +
+          'Verwijder of exporteer oude documenten. Klik om te exporteren.'
+      } else {
+        const mb = (info.doc_bytes / 1048576).toFixed(1)
+        el.textContent = `Document ~${mb} MB — nadert opslaglimiet`
+        el.title = 'Dit document nadert de browser-opslaglimiet; opslaan ' +
+          'kan binnenkort mislukken. Overweeg een .mwbd-export. ' +
+          'Klik om te exporteren.'
+      }
     }
   }
 
@@ -852,9 +880,9 @@ class App {
     try {
       const keep = new Set()
       for (const r of imageRefsInPages(this.doc?.pages)) keep.add(r)
-      for (const e of this.docStore.backend.list()) {
+      for (const e of await this.docStore.backend.list()) {
         let raw
-        try { raw = this.docStore.backend.load(e.document_id) }
+        try { raw = await this.docStore.backend.load(e.document_id) }
         catch { return } // onleesbaar doc → refs onbekend → niet opschonen
         if (!raw) continue
         const doc = WhiteboardDocument.fromJSON(raw)
@@ -912,7 +940,7 @@ class App {
       this._syncDocChrome()
       return
     }
-    try { this.docStore.backend.rename?.(id, name) } catch (e) { console.warn('Hernoemen mislukt:', e) }
+    try { await this.docStore.backend.rename?.(id, name) } catch (e) { console.warn('Hernoemen mislukt:', e) }
   }
 
   // ---------- les-sjablonen (WP-tools) ----------
@@ -926,7 +954,7 @@ class App {
     if (id === this.doc?.document_id) {
       docJson = this.doc.toJSON()
     } else {
-      const raw = this.docStore.backend.load(id)
+      const raw = await this.docStore.backend.load(id)
       if (!raw) { this._toast('Document niet gevonden'); return }
       try { docJson = WhiteboardDocument.fromJSON(raw).toJSON() }
       catch (e) { this._toast(`Document kon niet gelezen worden: ${e.message}`); return }
@@ -1508,10 +1536,30 @@ class App {
         this.sidebar.refreshThumb(page)
       }, 300))
       this.docStore.scheduleSave()
+      // beeldasset-archivering: inline dataURL's in asset-records worden
+      // async naar het IDB-archief geoffload (src → 'wb-asset:<hash>')
+      // zodat het document-JSON klein blijft. Gedebounced + idempotent.
+      clearTimeout(this._assetTimers.get(page.page_id))
+      this._assetTimers.set(page.page_id, setTimeout(() => {
+        this._assetTimers.delete(page.page_id)
+        offloadStoreAssets(page.store)
+          .then((n) => {
+            if (!n) return
+            this.qd?.editor?.requestRender?.()
+            this.docStore.scheduleSave()
+          })
+          .catch(() => {})
+      }, 400))
     })
     // vang-alles voor QD-mutaties die de selectie stilletjes wijzigen
     // (bv. lege-tekst verwijdering); notify() is change-gedetecteerd
     this.selCoord?.notify()
+    // eenmalige sweep: reeds geladen inline-dataURL-assets (oudere
+    // documents) alsnog naar het archief tillen; een geslaagde sweep
+    // verandert de src's → opslaan zodat de IDB-doc de refs krijgt
+    offloadStoreAssets(page.store)
+      .then((n) => { if (n) this.docStore.scheduleSave() })
+      .catch(() => {})
     // unified action history (U3-B): math-wijzigingen emitten geen
     // store-diff → scene-refresh loopt via deze hook
     page._onHistApplied = () => this._pageHistoryApplied(page)
@@ -2571,7 +2619,7 @@ class App {
     // wijzigingen in save-state/grootte omzeilen de throttle zodat de
     // host nooit een verouderde opslaanstatus ziet.
     const st = this.docStore.storageInfo()
-    const sig = `${st.save_state}|${st.storage_warning}|${st.doc_bytes}`
+    const sig = `${st.save_state}|${st.storage_warning}|${st.doc_bytes}|${st.origin_bytes}`
     // een documentwissel mag NOOIT door de throttle vallen — de
     // read-back moet de nieuwe doc meteen zien
     const docChanged = doc.document_id !== this._lastReportedDocId
@@ -2608,6 +2656,7 @@ class App {
           save_state: st.save_state,
           has_unsaved_changes: st.has_unsaved_changes,
           doc_bytes: st.doc_bytes,
+          origin_bytes: st.origin_bytes ?? null,
           storage_warning: st.storage_warning,
           last_save_error: st.last_save_error,
           math: mdiag,
@@ -3897,8 +3946,13 @@ function confirmDialog(title, body) {
 
 // ---------- boot ----------------------------------------------------------------
 
+// 'wb-asset:<hash>'-bronnen in Quickdraw-assetrecords resolven via het
+// IDB-archief (blob-URL's); de renderer (shapes.js assetImage) vraagt
+// het hier asynchronously op — zelfde patroon als PDF/formule-lagen.
+setAssetSrcResolver(ensureAssetObjectUrl)
+
 export async function boot() {
-  const docStore = new DocumentStore(new WebStorageBackend())
+  const docStore = new DocumentStore(await createPersistentBackend())
   const doc = await docStore.open()
   const app = new App(docStore, $('#board'))
   if (doc.pages.length) app.activatePage(doc.pages[0])
@@ -3906,6 +3960,11 @@ export async function boot() {
   app.renderSidebar() // boot pad passeerde loadDocument niet: zonder dit
                       // blijft de paginazijbalk leeg tot de eerste mutatie
   app._gcImageArchive() // eenmalige opschoning bij opstarten
+  // loadDocument pad niet meegedaan in boot(): PDF-bitmaps en
+  // formule-rendercache's warmen hier alsnog — zonder dit blijft een
+  // opgeslagen formule op de "fx"-placeholder staan tot de gebruiker
+  // het document via de bibliotheek heropent.
+  app._prefetchPdfImages()
   // WP-Library: de lessenbibliotheek is het startscherm; het board
   // blijft erachter klaar staan voor directe terugkeer.
   app.libraryStore.recordOpen(app.doc.document_id)

@@ -200,18 +200,38 @@ function geoLabelLayout(shape) {
 
 // ---- image assets ----------------------------------------------------------
 
-const imgCache = new Map() // assetId -> { img, ready }
+const imgCache = new Map() // assetId -> { img, ready, src }
+// De app injecteert hier een async resolver voor archief-referenties
+// (src 'wb-asset:<sha256>' → blob-URL). Zonder resolver valt zo'n src
+// gewoon als img.src (faalt stil → placeholder, zelfde als een dode
+// dataURL). Hook wordt door de whiteboard-laag gezet bij boot.
+let assetSrcResolver = null
+export function setAssetSrcResolver(fn) { assetSrcResolver = fn }
+
 export function assetImage(store, assetId, onReady) {
-  let e = imgCache.get(assetId)
-  if (e) return e.ready ? e.img : null
   const asset = store.asset(assetId)
-  if (!asset) return null
-  const img = new Image()
-  e = { img, ready: false }
-  imgCache.set(assetId, e)
-  img.onload = () => { e.ready = true; onReady && onReady() }
-  img.src = asset.src
-  return null
+  if (!asset) { imgCache.delete(assetId); return null }
+  let e = imgCache.get(assetId)
+  // src kan live wisselen (dataURL → 'wb-asset:'-ref na archivering,
+  // of terug na undo) — een verouderde cache-entry opnieuw laden
+  if (e && e.src !== asset.src) { imgCache.delete(assetId); e = null }
+  if (!e) {
+    const img = new Image()
+    e = { img, ready: false, src: asset.src }
+    imgCache.set(assetId, e)
+    img.onload = () => { e.ready = true; onReady && onReady() }
+    const src = asset.src
+    if (typeof src === 'string' && src.startsWith('wb-asset:') && assetSrcResolver) {
+      Promise.resolve(assetSrcResolver(src)).then((url) => {
+        // alleen toepassen als deze entry nog de actuele src heeft
+        if (e.src === src && url) img.src = url
+      }).catch(() => { /* blob ontbreekt → placeholder blijft */ })
+    } else {
+      img.src = src
+    }
+    return null
+  }
+  return e.ready ? e.img : null
 }
 
 // ---- rendering -------------------------------------------------------------
