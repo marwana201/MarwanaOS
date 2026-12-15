@@ -26,9 +26,12 @@ import base64
 import functools
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -53,13 +56,8 @@ _win_ready = threading.Event()
 _shown_once = False
 
 
-def _force_foreground() -> None:
-    """Breng het whiteboard-venster naar voren op OS-niveau.
-
-    pywebview's show()/restore() laten het venster soms achter het
-   calling-venster achter of zonder taskbar-focus Endslaan; deze
-    Win32-pass zoekt het venster bij titel en doet SW_RESTORE +
-    SetForegroundWindow. Best-effort: faalt stil."""
+def _find_wb_hwnd():
+    """HWND van het zichtbare whiteboard-venster (titel-match), of None."""
     try:
         import ctypes
         user32 = ctypes.windll.user32
@@ -79,9 +77,162 @@ def _force_foreground() -> None:
             return True
 
         user32.EnumWindows(_cb, 0)
-        if not hits:
+        return hits[0] if hits else None
+    except Exception:
+        return None
+
+
+def _own_hwnd():
+    """Eigen top-level HWND (pid-match + titel), óók als hij hidden is —
+    `_find_wb_hwnd` filtert op visible en vindt de warmup-window dus niet."""
+    try:
+        import ctypes
+        user32 = ctypes.windll.user32
+        pid = os.getpid()
+        hits = []
+
+        @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+        def _cb(hwnd, _lp):
+            wpid = ctypes.c_ulong(0)
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(wpid))
+            if wpid.value != pid or user32.GetWindow(hwnd, 4):
+                return True
+            n = user32.GetWindowTextLengthW(hwnd)
+            if not n:
+                return True
+            buf = ctypes.create_unicode_buffer(n + 1)
+            user32.GetWindowTextW(hwnd, buf, n + 1)
+            if "whiteboard" in buf.value.lower():
+                hits.append(int(hwnd))
+            return True
+
+        user32.EnumWindows(_cb, 0)
+        return hits[0] if hits else None
+    except Exception:
+        return None
+
+
+def _apply_owner_once() -> bool:
+    """Één ownership-poging: vind eigen HWND en zet GWLP_HWNDPARENT op
+    de shell (MARWANA_OWNER_HWND). True bij succes."""
+    try:
+        owner = int(os.environ.get("MARWANA_OWNER_HWND") or 0)
+        if not owner:
+            return False
+        hwnd = _own_hwnd()
+        if not hwnd:
+            return False
+        import ctypes
+        user32 = ctypes.windll.user32
+        user32.SetWindowLongPtrW(hwnd, -8, owner)
+        user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0,
+                            0x0001 | 0x0002 | 0x0010 | 0x0200)
+        return True
+    except Exception:
+        return False
+
+
+def _apply_owner_from_env() -> None:
+    """Win32-ownership (GWLP_HWNDPARENT) op de MarwanaOS-shell-window.
+
+    De parent passed MARWANA_OWNER_HWND mee bij de spawn; daarmee geldt
+    voor dit venster dezelfde z-order-regel als voor Tk-app-vensters die
+    register_window() krijgen: altijd boven het desktop, geen 'losse
+    externe window'-indruk. No-op zonder env of HWND. De /__wb_show-pad
+    doet nog een extra poging voor trage WebView2-realities."""
+    try:
+        if not int(os.environ.get("MARWANA_OWNER_HWND") or 0):
             return
-        hwnd = hits[0]
+        import time as _t
+        deadline = _t.time() + 60
+        while _t.time() < deadline:
+            if _apply_owner_once():
+                return
+            _t.sleep(0.25)
+    except Exception:
+        pass
+
+
+def _monitor_rect(hwnd):
+    """Volledige monitor-bounds (incl. taskbar) van het scherm van hwnd."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+
+        class MONITORINFO(ctypes.Structure):
+            _fields_ = [
+                ("cbSize", wintypes.DWORD),
+                ("rcMonitor", wintypes.RECT),
+                ("rcWork", wintypes.RECT),
+                ("dwFlags", wintypes.DWORD),
+            ]
+
+        hmon = user32.MonitorFromWindow(hwnd, 2)  # MONITOR_DEFAULTTONEAREST
+        if not hmon:
+            return None
+        mi = MONITORINFO()
+        mi.cbSize = ctypes.sizeof(MONITORINFO)
+        if not user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+            return None
+        r = mi.rcMonitor
+        return r.left, r.top, r.right - r.left, r.bottom - r.top
+    except Exception:
+        return None
+
+
+_fs_on = False
+
+
+def _toggle_os_fullscreen() -> None:
+    """Echte fullscreen: dek de volledige monitor (incl. taskbar).
+
+    pywebview's toggle_fullscreen zet WindowState=Maximized, wat
+    Windows begrenst tot het werkgebied — de taskbar blijft zichtbaar.
+    Na de toggle forceren we de Win32-rect naar de volledige monitor
+    en zetten het venster tijdelijk TOPMOST zodat de taskbar echt
+    achter het bord verdwijnt. Exit: NOTOPMOST + pywebview-restore.
+    """
+    global _fs_on
+    try:
+        import ctypes
+        user32 = ctypes.windll.user32
+        hwnd = _find_wb_hwnd()
+        if hwnd is None:
+            return
+        if not _fs_on:
+            if _win is not None:
+                _win.toggle_fullscreen()
+            time.sleep(0.3)  # borderless+maximize laten landen
+            rect = _monitor_rect(hwnd)
+            if rect:
+                x, y, w, h = rect
+                user32.SetWindowPos(hwnd, -1, x, y, w, h, 0x0040)
+            _fs_on = True
+        else:
+            # eerst uit topmost, dan pywebview's eigen restore
+            user32.SetWindowPos(hwnd, -2, 0, 0, 0, 0,
+                                0x0001 | 0x0002 | 0x0040)
+            _fs_on = False
+            if _win is not None:
+                _win.toggle_fullscreen()
+    except Exception:
+        pass
+
+
+def _force_foreground() -> None:
+    """Breng het whiteboard-venster naar voren op OS-niveau.
+
+    pywebview's show()/restore() laten het venster soms achter het
+   calling-venster achter of zonder taskbar-focus Endslaan; deze
+    Win32-pass zoekt het venster bij titel en doet SW_RESTORE +
+    SetForegroundWindow. Best-effort: faalt stil."""
+    try:
+        import ctypes
+        user32 = ctypes.windll.user32
+        hwnd = _find_wb_hwnd()
+        if not hwnd:
+            return
         user32.ShowWindow(hwnd, 9)      # SW_RESTORE
         user32.SetForegroundWindow(hwnd)
         # SetForegroundWindow mag falen als ons proces de foreground
@@ -145,7 +296,6 @@ _formula_results_lock = threading.Lock()
 
 MAX_LESSON_PAYLOAD = 2 * 1024 * 1024   # 2 MB
 MAX_STATE_REPORT = 64 * 1024
-
 MAX_SHARE_PAYLOAD = 40 * 1024 * 1024   # 40 MB — canonieke docs ≤25 MiB + base64
 
 
@@ -267,6 +417,8 @@ def _check_public_url(url: str) -> dict:
         return {"ok": True, "code": "", "message": "",
                 "data": {"reachable": False, "http_status": 0},
                 "offline": True}
+
+
 def _drain_oversize_body(handler, n: int,
                          cap: int = 8 * 1024 * 1024) -> None:
     """Discard (bounded) bytes of an oversized request body before
@@ -493,7 +645,7 @@ class _Handler(SimpleHTTPRequestHandler):
             # Venster is hidden aangemaakt; parent vraagt 'open'.
             # show()/maximize() zijn thread-safe (WinForms Invoke).
             def _do():
-                global _shown_once
+                global _shown_once, _fs_on
                 try:
                     # 'shown'-event kan uitblijven voor hidden-vensters;
                     # wacht max 30s maar toon sowieso — de gate hier
@@ -530,9 +682,27 @@ class _Handler(SimpleHTTPRequestHandler):
                         _shown_once = True
                     else:
                         _win.restore()
+                    # Herstel-pad: zal een eventuele fullscreen/topmost
+                    # state opruimen zodat het venster niet TOPMOST
+                    # blijft hangen na een show-cycle.
+                    if _fs_on:
+                        try:
+                            import ctypes as _ct
+                            _u = _ct.windll.user32
+                            _h = _find_wb_hwnd()
+                            if _h:
+                                _u.SetWindowPos(
+                                    _h, -2, 0, 0, 0, 0,
+                                    0x0001 | 0x0002 | 0x0040)
+                        except Exception:
+                            pass
+                        _fs_on = False
                     # venster eindigt soms achter de opener of
                     # zonder taskbar-aandacht → force foreground
                     _force_foreground()
+                    # Ownership tardief seguro: de poll-thread kan de
+                    # HWND al voor zijn descript dat WebView2 tard is.
+                    _apply_owner_once()
                 except Exception:
                     pass
             threading.Thread(target=_do, daemon=True).start()
@@ -552,13 +722,10 @@ class _Handler(SimpleHTTPRequestHandler):
             self.end_headers()
             return
         if self.path == "/__wb_fullscreen":
-            # F11/toolbar-knop → OS-fullscreen van het pywebview-venster
+            # F11/toolbar-knop → echte OS-fullscreen over álles, inkl.
+            # taskbar (pywebview's maximize blijft in het werkgebied).
             def _do():
-                try:
-                    if _win is not None:
-                        _win.toggle_fullscreen()
-                except Exception:
-                    pass
+                _toggle_os_fullscreen()
             threading.Thread(target=_do, daemon=True).start()
             self.send_response(204)
             self.end_headers()
@@ -943,6 +1110,7 @@ def main() -> None:
             pass
         _win_ready.set()
     threading.Thread(target=_mark_ready, daemon=True).start()
+    threading.Thread(target=_apply_owner_from_env, daemon=True).start()
 
     def _parent_watchdog():
         """Exit when the spawning MarwanaOS process is gone.

@@ -7,6 +7,11 @@ for that whole time. ``AppRegistry.launch`` now shows this card first —
 only for apps whose builds actually take long enough to notice
 (learned per app, ~400 ms threshold) — so the wait reads as
 "deliberate loading" instead of "frozen".
+
+WP-UNIFIED-APP-EXPERIENCE-01: subprocess-based launches (Whiteboard,
+MarwanAI WebView2) pump the Tk event loop during their handshake, so
+the card stays alive and can show REAL startup phases via
+``report_status()`` — never a faked "ready".
 """
 from __future__ import annotations
 
@@ -20,13 +25,20 @@ from ui.design import (
 
 WIDTH, HEIGHT = 340, 80
 
+_active: "AppLoader | None" = None
+
 
 class AppLoader:
     """Borderless, topmost, rounded loading card centered on screen."""
 
     def __init__(self, master, name: str, icon: str) -> None:
+        global _active
         self.win = ctk.CTkToplevel(master)
         w = self.win
+        self._closed = False
+        self._status_text = ""
+        self._dots = 0
+        self._loading_base = tr("app_loader.loading")
         try:
             w.overrideredirect(True)
             w.attributes("-topmost", True)
@@ -61,10 +73,15 @@ class AppLoader:
                      anchor="w").pack(anchor="w")
         ctk.CTkLabel(col, text=name, font=font("body", "bold"),
                      text_color=TEXT, anchor="w").pack(anchor="w")
-
-        ctk.CTkLabel(card, text=tr("app_loader.loading"),
-                     font=font("small"), text_color=MUTED).pack(
-            side="right", padx=(0, 16))
+        self._status_lbl = ctk.CTkLabel(
+            col, text="", font=font("small"), text_color=MUTED,
+            anchor="w")
+        # Verborgen tot de eerste echte statusfase binnenkomt.
+        self._loading_lbl = ctk.CTkLabel(
+            card, text=self._loading_base,
+            font=font("small"), text_color=MUTED)
+        self._loading_lbl.pack(side="right", padx=(0, 16))
+        self._animate_dots()
 
         # Paint immediately: the caller blocks on the app build right
         # after this — without update_idletasks the card would only
@@ -73,8 +90,47 @@ class AppLoader:
             w.update_idletasks()
         except Exception:
             pass
+        _active = self
+
+    # -- status ------------------------------------------------------
+
+    def set_status(self, text: str) -> None:
+        """Toon een echte startup-fase (bijv. 'Window created').
+        Thread-safe: marshal naar de Tk-thread via after()."""
+        if self._closed:
+            return
+        try:
+            self.win.after(0, self._apply_status, str(text or ""))
+        except Exception:
+            pass
+
+    def _apply_status(self, text: str) -> None:
+        try:
+            self._status_text = text
+            if text:
+                self._status_lbl.configure(text=text)
+                self._status_lbl.pack(anchor="w")
+        except Exception:
+            pass
+
+    def _animate_dots(self) -> None:
+        """Subtiele ellipsis op 'Laden…' — alleen zichtbaar terwijl de
+        loader leeft; stopt vanzelf bij destroy."""
+        try:
+            if self._closed:
+                return
+            self._dots = (self._dots + 1) % 4
+            self._loading_lbl.configure(
+                text=self._loading_base + "." * self._dots)
+            self.win.after(350, self._animate_dots)
+        except Exception:
+            pass
 
     def close(self) -> None:
+        global _active
+        self._closed = True
+        if _active is self:
+            _active = None
         try:
             self.win.destroy()
         except Exception:
@@ -88,3 +144,11 @@ def maybe_show_loader(master, name: str, icon: str):
         return AppLoader(master, name, icon)
     except Exception:
         return None
+
+
+def report_status(text: str) -> None:
+    """Update de e-tekst van de actieve loader — thread-safe.
+    No-op als er geen loader zichtbaar is."""
+    loader = _active
+    if loader is not None:
+        loader.set_status(text)

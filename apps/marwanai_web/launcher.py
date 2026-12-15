@@ -42,10 +42,97 @@ READY_TIMEOUT_S = 45.0
 _last_error: str | None = None
 _web_cooldown = False                    # per-process anti-loop guard
 _active: dict = {}                       # port -> ThreadingHTTPServer (IPC)
+# WP-UNIFIED-APP-EXPERIENCE-01: single-instance tracking voor de
+# WebView2-workspace. Zonder dit spawn-de élke activate_app een nieuw
+# child-proces + venster (de Tk-windowregistry ziet subprocess-vensters
+# niet). De workspace is een apart OS-venster: "reuseren" betekent hier
+# focussen via Win32, niet via OPEN_WINDOWS.
+_workspace_proc = None                   # Popen van de draaiende workspace
+_workspace_port: int | None = None       # MWAIPORT uit de handshake
+_launch_busy = False                     # spawn+handshake loopt
 
 
 def last_error() -> str | None:
     return _last_error
+
+
+def launch_in_progress() -> bool:
+    """True terwijl een spawn+handshake loopt — callers mogen dan niet
+    opnieuw spawnen (re-entrant clicks während des UI-pumps)."""
+    return _launch_busy
+
+
+def workspace_running() -> bool:
+    return (_workspace_proc is not None
+            and _workspace_proc.poll() is None)
+
+
+def _find_workspace_hwnd(proc) -> int | None:
+    """Top-level HWND van de child-workspace (pid + titel-match)."""
+    try:
+        import ctypes
+        u32 = ctypes.WinDLL("user32")  # frisse instance — argtypes globaal
+        pid = proc.pid
+        hits: list[int] = []
+
+        @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p,
+                            ctypes.c_void_p)
+        def _cb(hwnd, _lp):
+            wpid = ctypes.c_ulong(0)
+            u32.GetWindowThreadProcessId(hwnd, ctypes.byref(wpid))
+            if wpid.value != pid or u32.GetWindow(hwnd, 4):
+                return True
+            n = u32.GetWindowTextLengthW(hwnd)
+            if not n:
+                return True
+            buf = ctypes.create_unicode_buffer(n + 1)
+            u32.GetWindowTextW(hwnd, buf, n + 1)
+            if buf.value == "MarwanAI":
+                hits.append(int(hwnd))
+            return True
+
+        u32.EnumWindows.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        u32.EnumWindows.restype = ctypes.c_bool
+        u32.EnumWindows(ctypes.cast(_cb, ctypes.c_void_p), 0)
+        return hits[0] if hits else None
+    except Exception:
+        return None
+
+
+def _focus_workspace(proc) -> bool:
+    """Breng het workspace-venster naar voren (Win32). Zelfde patroon
+    als whiteboard's _force_foreground: SW_RESTORE + SetForegroundWindow
+    met AttachThreadInput-fallback. Best-effort."""
+    try:
+        hwnd = _find_workspace_hwnd(proc)
+        if not hwnd:
+            return False
+        import ctypes
+        u32 = ctypes.windll.user32
+        u32.ShowWindow(hwnd, 9)          # SW_RESTORE
+        u32.SetForegroundWindow(hwnd)
+        fg = u32.GetForegroundWindow()
+        if fg and fg != hwnd:
+            cur = ctypes.windll.kernel32.GetCurrentThreadId()
+            ft = u32.GetWindowThreadProcessId(fg, None)
+            if ft and ft != cur:
+                u32.AttachThreadInput(cur, ft, True)
+                u32.SetForegroundWindow(hwnd)
+                u32.BringWindowToTop(hwnd)
+                u32.AttachThreadInput(cur, ft, False)
+        return True
+    except Exception:
+        return False
+
+
+def _loader_status(text: str) -> None:
+    """Update de actieve launch-loader (indien zichtbaar) met een echte
+    startup-fase. No-op als er geen loader is."""
+    try:
+        from ui import app_loader
+        app_loader.report_status(text)
+    except Exception:
+        pass
 
 
 def ui_engine_pref() -> str:
@@ -179,9 +266,14 @@ def _spawn_cmd() -> list[str]:
             "--workspace"]
 
 
-def _read_markers(proc, markers: dict, timeout: float):
+def _read_markers(proc, markers: dict, timeout: float,
+                  tick=None, on_marker=None):
     """Collect stdout lines until every marker prefix is seen or the
-    timeout hits. Returns {marker: line}."""
+    timeout hits. Returns {marker: line}.
+
+    ``tick`` draait ~10x/sec (UI-pump zodat de loader tijdens de
+    handshake blijft leven); ``on_marker(name, line)`` vuurt bij elke
+    nieuw gevonden marker — callers tonen echte startup-fases."""
     found: dict[str, str] = {}
     done = threading.Event()
     deadline = time.time() + timeout
@@ -193,6 +285,11 @@ def _read_markers(proc, markers: dict, timeout: float):
                 for m in markers:
                     if line.startswith(m) and m not in found:
                         found[m] = line
+                        if on_marker is not None:
+                            try:
+                                on_marker(m, line)
+                            except Exception:
+                                pass
         except Exception:
             pass
         finally:
@@ -204,6 +301,11 @@ def _read_markers(proc, markers: dict, timeout: float):
     while time.time() < deadline and len(found) < len(markers):
         if done.is_set() or proc.poll() is not None:
             break
+        if tick is not None:
+            try:
+                tick()
+            except Exception:
+                pass
         time.sleep(0.1)
     return found
 
@@ -211,12 +313,28 @@ def _read_markers(proc, markers: dict, timeout: float):
 def start_web_workspace(app=None):
     """Try to launch the WebView2 workspace as a child process.
 
-    Returns the Popen handle on success, ``None`` when the caller must
-    fall back to the Tkinter interface. Never raises."""
-    global _last_error, _web_cooldown
+    Returns the Popen handle on success (new spawn óf hergebruik van de
+    reeds draaiende workspace — dan wordt alleen gefocust), ``None``
+    when the caller must fall back to the Tkinter interface. Nooit
+    raising."""
+    global _last_error, _web_cooldown, _workspace_proc, _workspace_port
+    global _launch_busy
     _last_error = None
     # CONFIG -> PREF
     if ui_engine_pref() != "web":
+        return None
+    # SINGLE-INSTANCE: een draaiende workspace wordt hergebruikt — het
+    # venster focussen is de "open"-actie (geen dubbele child-processen,
+    # want OPEN_WINDOWS ziet subprocess-vensters niet).
+    if workspace_running():
+        _focus_workspace(_workspace_proc)
+        return _workspace_proc
+    if _launch_busy:
+        # Re-entrant call (bv. uit de UI-pump tijdens de handshake van
+        # de lopende launch). Nooit blokkkeren — de lopende call toont
+        # het venster zelf; open_marwana_chat vangt dit via
+        # launch_in_progress() af vóórdat het hier komt.
+        _last_error = "launch_in_progress"
         return None
     # anti-loop: one failed spawn per process -> stay on Tk
     if _web_cooldown:
@@ -228,48 +346,87 @@ def start_web_workspace(app=None):
         _web_cooldown = True
         return None
     # SPAWN
-    tk_port = _start_tk_ipc(app)
-    env = os.environ.copy()
-    if tk_port:
-        env["MARWANAI_TK_PORT"] = str(tk_port)
+    _launch_busy = True
     try:
-        proc = subprocess.Popen(
-            _spawn_cmd(), cwd=str(REPO), env=env,
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            text=True)
-    except Exception as exc:
-        _last_error = f"SPAWN_FAIL:{type(exc).__name__}"
+        tk_port = _start_tk_ipc(app)
+        env = os.environ.copy()
+        if tk_port:
+            env["MARWANAI_TK_PORT"] = str(tk_port)
+        # Win32-ownership doorgeven: het child-venster gedraagt zich als
+        # de andere managed app-vensters (boven desktop, zelfde
+        # z-order-regels). 0 = shell niet gevonden → geen owner.
+        try:
+            from core.window_manager import shell_owner_hwnd
+            owner = shell_owner_hwnd()
+            if owner:
+                env["MARWANA_OWNER_HWND"] = str(owner)
+        except Exception:
+            pass
+        try:
+            proc = subprocess.Popen(
+                _spawn_cmd(), cwd=str(REPO), env=env,
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                text=True)
+        except Exception as exc:
+            _last_error = f"SPAWN_FAIL:{type(exc).__name__}"
+            _web_cooldown = True
+            return None
+        try:
+            from core.proc_guard import assign_kill_on_close
+            assign_kill_on_close(proc)
+        except Exception:
+            pass
+        _loader_status("Process started")
+        # HANDSHAKE: MWAIPORT (server up) then MWAIREADY ok (js_api live)
+        def _tick():
+            # Houd de Tk-loop levend tijdens de handshake: de launch-
+            # loader blijft renderen en de desktop "not responding"
+            # vermijdt. Re-entrante launches zijn via _launch_busy
+            # afgevangen.
+            if app is not None and hasattr(app, "update"):
+                try:
+                    app.update()
+                except Exception:
+                    pass
+
+        def _on_marker(_name, _line):
+            if _name == "MWAIPORT ":
+                _loader_status("Window created")
+            elif _name == "MWAIREADY ":
+                _loader_status("Application ready")
+
+        try:
+            found = _read_markers(
+                proc, {"MWAIPORT ", "MWAIREADY "},
+                PORT_TIMEOUT_S + READY_TIMEOUT_S,
+                tick=_tick, on_marker=_on_marker)
+        except Exception:
+            found = {}
+        port_line = next((v for k, v in found.items()
+                          if k == "MWAIPORT "), None)
+        ready_line = next((v for k, v in found.items()
+                           if k == "MWAIREADY "), None)
+        if port_line and ready_line and " ok" in ready_line \
+                and proc.poll() is None:
+            _workspace_proc = proc
+            try:
+                _workspace_port = int(port_line.split()[1])
+            except Exception:
+                _workspace_port = None
+            return proc
+        # FAIL: kill partial startup, restore clean state
+        _last_error = (
+            "EARLY_EXIT" if proc.poll() is not None
+            else "NO_PORT" if not port_line
+            else f"HANDSHAKE_FAIL:{(ready_line or 'timeout')[:60]}")
+        try:
+            proc.kill()
+        except Exception:
+            pass
         _web_cooldown = True
         return None
-    try:
-        from core.proc_guard import assign_kill_on_close
-        assign_kill_on_close(proc)
-    except Exception:
-        pass
-    # HANDSHAKE: MWAIPORT (server up) then MWAIREADY ok (js_api live)
-    try:
-        found = _read_markers(proc, {"MWAIPORT ", "MWAIREADY "},
-                              PORT_TIMEOUT_S + READY_TIMEOUT_S)
-    except Exception:
-        found = {}
-    port_line = next((v for k, v in found.items()
-                      if k == "MWAIPORT "), None)
-    ready_line = next((v for k, v in found.items()
-                       if k == "MWAIREADY "), None)
-    if port_line and ready_line and " ok" in ready_line \
-            and proc.poll() is None:
-        return proc
-    # FAIL: kill partial startup, restore clean state
-    _last_error = (
-        "EARLY_EXIT" if proc.poll() is not None
-        else "NO_PORT" if not port_line
-        else f"HANDSHAKE_FAIL:{(ready_line or 'timeout')[:60]}")
-    try:
-        proc.kill()
-    except Exception:
-        pass
-    _web_cooldown = True
-    return None
+    finally:
+        _launch_busy = False
 
 
 def notify_fallback(app):
@@ -289,7 +446,11 @@ def notify_fallback(app):
 
 
 def reset_for_tests():
-    """Test hook: clear cooldown/error state."""
-    global _last_error, _web_cooldown
+    """Test hook: clear cooldown/error/instance state."""
+    global _last_error, _web_cooldown, _workspace_proc, _workspace_port
+    global _launch_busy
     _last_error = None
     _web_cooldown = False
+    _workspace_proc = None
+    _workspace_port = None
+    _launch_busy = False

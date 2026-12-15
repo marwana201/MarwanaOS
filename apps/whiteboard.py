@@ -20,9 +20,11 @@ oude .mwb-formaat wordt niet meer gelezen.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import threading
+import time
 import urllib.parse
 import urllib.request
 import webbrowser
@@ -35,6 +37,10 @@ WEB_ROOT = ROOT / "whiteboard"
 _proc: subprocess.Popen | None = None
 _port: int | None = None
 _fallback_server: ThreadingHTTPServer | None = None
+# Set terwijl een host-spawn+handshake loopt; open_whiteboard gebruikt
+# dit om re-entrant launches (dubbelklik tijdens de spawn) veilig uit te
+# stellen via app.after i.p.v. te deadlopen op _lock.
+_spawn_busy = False
 
 # Voorkeurspoort voor de whiteboard-host. BELANGRIJK: localStorage
 # is origin-keyed (scheme+host+port) — een ephemeral poort per
@@ -73,8 +79,13 @@ def _host_cmd() -> list[str]:
     return [sys.executable, "-m", "apps.whiteboard_window"]
 
 
-def _read_port(proc: subprocess.Popen, timeout: float = 15.0) -> int | None:
-    """Lees de 'WBPORT n'-regel uit de child-stdout (eigen thread i.v.m. blocking IO)."""
+def _read_port(proc: subprocess.Popen, timeout: float = 15.0,
+               tick=None) -> int | None:
+    """Lees de 'WBPORT n'-regel uit de child-stdout (eigen thread i.v.m. blocking IO).
+
+    ``tick`` is een optionele callback die elke ~50ms draait — callers op
+    de Tk-thread pumpen damit ``app.update()`` zodat de launch-loader
+    tijdens een trage spawn blijft schilderen (geen bevroren desktop)."""
     result = {}
 
     def _reader():
@@ -89,8 +100,36 @@ def _read_port(proc: subprocess.Popen, timeout: float = 15.0) -> int | None:
 
     t = threading.Thread(target=_reader, daemon=True)
     t.start()
-    t.join(timeout)
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if "port" in result:
+            return result["port"]
+        if proc.poll() is not None:
+            # Vroeg gestorven — stdout is EOF, geen poort meer te verwachten.
+            return result.get("port")
+        if tick is not None:
+            try:
+                tick()
+            except Exception:
+                pass
+        time.sleep(0.05)
     return result.get("port")
+
+
+def _ui_tick(app):
+    """Pump ``app.update()`` — houdt de Tk-loop levend tijdens een
+    blocking spawn/handshake zodat de launch-loader blijft renderen.
+    Geen events afvuren is niet nodig: update() processed alle pending
+    events; re-entrant launches worden bovenliggend afgevangen."""
+    if app is None or not hasattr(app, "update"):
+        return None
+
+    def _tick():
+        try:
+            app.update()
+        except Exception:
+            pass
+    return _tick
 
 
 def _post(port: int, path: str, payload=None) -> None:
@@ -295,9 +334,12 @@ def _port_occupied(port: int, timeout: float = 1.0) -> bool:
         return False
 
 
-def _ensure_host() -> int | None:
-    """Zorg dat het pywebview-host-proces draait; retourneert de poort."""
-    global _proc, _port
+def _ensure_host(app=None) -> int | None:
+    """Zorg dat het pywebview-host-proces draait; retourneert de poort.
+
+    ``app`` (optioneel) is de Tk-root — die wordt alleen gebruikt om de
+    event loop tijdens de WBPORT-wacht te pumpen (loader blijft leven)."""
+    global _proc, _port, _spawn_busy
     with _lock:
         if _proc is not None and _proc.poll() is None and _port:
             return _port
@@ -319,38 +361,56 @@ def _ensure_host() -> int | None:
                   "pywebview-host niet gestart (geen port-0-fallback — "
                   "dat zou een lege opslagorigin geven)")
             return None
+        _spawn_busy = True
         try:
-            proc = subprocess.Popen(
-                _host_cmd(),
-                cwd=str(ROOT),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                text=True,
-            )
-        except Exception as e:
-            _warn(f"whiteboard-host kon niet starten: {e}")
-            return None
-        # Bind the host (and its WebView2 descendants) to a kill-on-close
-        # Job Object: when this MarwanaOS process exits — cleanly or by
-        # crash — the OS terminates the whole tree. This replaces the
-        # child's PID-based watchdog, which broke under PID reuse and
-        # left orphaned hosts behind (see PERFORMANCE_AUDIT_PHASE_0 B1).
-        try:
-            from core.proc_guard import assign_kill_on_close
-            assign_kill_on_close(proc)
-        except Exception:
-            pass
-        port = _read_port(proc)
-        if not port:
-            _warn("whiteboard-host gaf geen poort terug (pywebview ontbreekt "
-                  "waarschijnlijk in deze Python — installeer requirements.txt)")
+            # Win32-ownership doorgeven aan de child: het pywebview-venster
+            # gedraagt zich dan als de andere managed app-vensters (blijft
+            # boven het desktop, zelfde z-order-regels). 0 = niet gevonden.
+            env = os.environ.copy()
             try:
-                proc.kill()
+                from core.window_manager import shell_owner_hwnd
+                owner = shell_owner_hwnd()
+                if owner:
+                    env["MARWANA_OWNER_HWND"] = str(owner)
             except Exception:
                 pass
-            return None
-        _proc, _port = proc, port
-        return port
+            try:
+                proc = subprocess.Popen(
+                    _host_cmd(),
+                    cwd=str(ROOT),
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                    env=env,
+                )
+            except Exception as e:
+                _warn(f"whiteboard-host kon niet starten: {e}")
+                return None
+            # Bind the host (and its WebView2 descendants) to a
+            # kill-on-close Job Object: when this MarwanaOS process exits
+            # — cleanly or by crash — the OS terminates the whole tree.
+            # This replaces the child's PID-based watchdog, which broke
+            # under PID reuse and left orphaned hosts behind (see
+            # PERFORMANCE_AUDIT_PHASE_0 B1).
+            try:
+                from core.proc_guard import assign_kill_on_close
+                assign_kill_on_close(proc)
+            except Exception:
+                pass
+            port = _read_port(proc, tick=_ui_tick(app))
+            if not port:
+                _warn("whiteboard-host gaf geen poort terug (pywebview "
+                      "ontbreekt waarschijnlijk in deze Python — "
+                      "installeer requirements.txt)")
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+                return None
+            _proc, _port = proc, port
+            return port
+        finally:
+            _spawn_busy = False
 
 
 # ---------- fallback: in-process server + systeembrowser ----------
@@ -818,7 +878,7 @@ def open_shared_document(app=None, doc: dict | None = None,
     err = validate_wb_document(doc)
     if err:
         return {"ok": False, "error": "invalid_document", "detail": err}
-    port = _ensure_host()
+    port = _ensure_host(app=app)
     mode = "pywebview"
     if port is None:
         port = _ensure_fallback()
@@ -879,7 +939,19 @@ def open_whiteboard(app=None, path: str | None = None,
     de IPC-queue in de webapp landen als één atomische insert.
     """
     global _port
-    port = _ensure_host()
+    if _spawn_busy:
+        # Er loopt al een spawn+handshake (bv. na een dubbelklik of de
+        # 20s-warmup). Nooit op _lock blokkkeren — dat zou deadlopen met
+        # de UI-pump van de lopende launch. Plan één retry na ~250ms;
+        # tegen dan is de poort bekend en toont /__wb_show het venster.
+        try:
+            if app is not None and hasattr(app, "after"):
+                app.after(250, lambda: open_whiteboard(
+                    app, path=path, objects=objects))
+        except Exception:
+            pass
+        return _proc
+    port = _ensure_host(app=app)
     mode = "pywebview"
     if port is None:
         port = _ensure_fallback()

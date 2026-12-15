@@ -295,6 +295,73 @@ def _report_handshake(win, port: int):
     threading.Thread(target=_probe, daemon=True).start()
 
 
+def _own_hwnd():
+    """Eigen top-level HWND (pid-match + titel), óók als hij hidden is."""
+    try:
+        import ctypes
+        user32 = ctypes.windll.user32
+        pid = os.getpid()
+        hits = []
+
+        @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+        def _cb(hwnd, _lp):
+            wpid = ctypes.c_ulong(0)
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(wpid))
+            if wpid.value != pid or user32.GetWindow(hwnd, 4):
+                return True
+            n = user32.GetWindowTextLengthW(hwnd)
+            if not n:
+                return True
+            buf = ctypes.create_unicode_buffer(n + 1)
+            user32.GetWindowTextW(hwnd, buf, n + 1)
+            if buf.value == WIN_TITLE:
+                hits.append(int(hwnd))
+            return True
+
+        user32.EnumWindows(_cb, 0)
+        return hits[0] if hits else None
+    except Exception:
+        return None
+
+
+def _apply_owner_once() -> bool:
+    """Één ownership-poging: vind eigen HWND en zet GWLP_HWNDPARENT op
+    de shell (MARWANA_OWNER_HWND). True bij succes."""
+    try:
+        owner = int(os.environ.get("MARWANA_OWNER_HWND") or 0)
+        if not owner:
+            return False
+        hwnd = _own_hwnd()
+        if not hwnd:
+            return False
+        import ctypes
+        user32 = ctypes.windll.user32
+        user32.SetWindowLongPtrW(hwnd, -8, owner)
+        user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0,
+                            0x0001 | 0x0002 | 0x0010 | 0x0200)
+        return True
+    except Exception:
+        return False
+
+
+def _apply_owner_from_env() -> None:
+    """Win32-ownership (GWLP_HWNDPARENT) op de MarwanaOS-shell-window —
+    zelfde z-order-contract als register_window() voor Tk-app-vensters.
+    De parent passed MARWANA_OWNER_HWND mee bij de spawn. De
+    shown/maximize-pad doet nog een extra poging voor trage
+    WebView2-realities."""
+    try:
+        if not int(os.environ.get("MARWANA_OWNER_HWND") or 0):
+            return
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            if _apply_owner_once():
+                return
+            time.sleep(0.25)
+    except Exception:
+        pass
+
+
 def open_marwanai_web(app=None, width: int = 1280,
                       height: int = 800, mock_ai: bool = False,
                       handshake_report: bool = False):
@@ -308,6 +375,19 @@ def open_marwanai_web(app=None, width: int = 1280,
         WIN_TITLE, f"http://127.0.0.1:{port}/",
         width=width, height=height, js_api=host, text_select=True)
     host.bind_window(win)
+    threading.Thread(target=_apply_owner_from_env, daemon=True).start()
+
+    def _maximize_when_shown():
+        # Zelfde gedrag als andere fullscreen_start-apps: gemaximaliseerd
+        # in het werkgebied (taskbar blijft zichtbaar).
+        try:
+            win.events.shown.wait(30)
+            win.maximize()
+            _apply_owner_once()   # HWND bestaat hier zeker
+        except Exception:
+            pass
+
+    threading.Thread(target=_maximize_when_shown, daemon=True).start()
     if handshake_report:
         _report_handshake(win, port)
 

@@ -1162,6 +1162,11 @@ def open_marwana_chat(app):
     try:
         from apps.marwanai_web import launcher as _mw_launch
         if _mw_launch.ui_engine_pref() == "web":
+            # WP-UNIFIED-APP-EXPERIENCE-01: een lopende spawn+handshake
+            # nooit dupliceren — de lopende launch toont het venster
+            # zelf. return None = "niets te doen", géén Tk-fallback.
+            if _mw_launch.launch_in_progress():
+                return None
             proc = _mw_launch.start_web_workspace(app)
             if proc is not None:
                 return proc
