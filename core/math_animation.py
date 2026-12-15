@@ -33,6 +33,30 @@ ENTITY_FIELDS = frozenset({"id", "type", "position", "points", "expression", "te
 EVENT_FIELDS = frozenset({"at_ms", "action", "target", "duration_ms", "interpolation", "to"})
 SCENE_FIELDS = frozenset({"coordinate_system", "entities", "parameters"})
 COORDINATE_SYSTEM_FIELDS = frozenset({"xmin", "xmax", "ymin", "ymax"})
+# WP-22/WP-23: declaratieve interacties (drag/predict/choice/construct)
+# — preview-laag; de whiteboard-runtime negeert het veld
+# (documenteerde beperking).
+INTERACTION_TYPES = frozenset({"drag", "predict", "choice", "construct"})
+INTERACTION_MODES = frozenset({"absolute", "delta"})
+INTERACTION_AXES = frozenset({"x", "y"})
+_INTERACTION_DIDACTIC_FIELDS = (
+    "purpose", "student_action", "expected_discovery",
+    "feedback_strategy", "success_criteria", "common_misconceptions")
+CONSTRUCT_ACTIONS = frozenset({"place_point", "connect", "place_on"})
+CONSTRUCT_CHECK_KINDS = frozenset({
+    "midpoint", "equidistant", "on_segment", "not_on_segment",
+    "perpendicular", "parallel"})
+CONSTRUCT_STEP_FIELDS = frozenset({
+    "id", "action", "instruction", "label", "check", "feedback",
+    "repeats", "must_include", "target", "snap_tol",
+    # WP-23B: visuele constructie-hulpmiddelen
+    "extend", "show_parts", "measure", "draggable",
+    "right_angle_at", "right_angle_with"}
+    | set(_INTERACTION_DIDACTIC_FIELDS))
+CONSTRUCT_CHECK_FIELDS = frozenset({
+    "kind", "points", "segment", "segment2", "tol", "tol_deg"})
+_SEGMENT_ENTITY_TYPES = frozenset(
+    {"segment", "line", "vector", "arrow"})
 
 
 @dataclass(frozen=True)
@@ -298,6 +322,496 @@ def _validate_event(event: Any, path: str, duration: int, known_ids: set[str],
     return previous_at
 
 
+def _validate_interactions(spec: dict[str, Any],
+                           issues: list[AnimationIssue]) -> None:
+    """WP-22 declaratieve interacties: drag / predict / choice.
+
+    Alles is declaratieve JSON-data — geen callbacks, geen code.
+    ``drag`` koppelt een entity aan een bewerkbare parameter;
+    ``predict``/``choice`` tonenChoices in de preview-laag met
+    optionele parameter-/seek-effecten. De whiteboard-runtime
+    negeert dit veld (documenteerde beperking).
+    """
+    value = spec.get("interactions")
+    if value is None:
+        return
+    path = "interactions"
+    if not isinstance(value, list) or not 1 <= len(value) <= 16:
+        _issue(issues, path, "moet een lijst van 1 tot 16 objecten zijn")
+        return
+    scene = spec.get("scene") if isinstance(spec.get("scene"), dict) else {}
+    parameters = scene.get("parameters") \
+        if isinstance(scene.get("parameters"), dict) else {}
+    editable = {name for name, d in parameters.items()
+                if isinstance(d, dict) and not d.get("expr")}
+    entity_types = {e.get("id"): e.get("type")
+                    for e in scene.get("entities") or []
+                    if isinstance(e, dict) and isinstance(e.get("id"), str)}
+    entity_ids = set(entity_types)
+    duration = spec.get("duration_ms") \
+        if isinstance(spec.get("duration_ms"), int) else 0
+    seen_ids: set[str] = set()
+
+    def didactic(item: dict[str, Any], base: str) -> None:
+        for field in _INTERACTION_DIDACTIC_FIELDS:
+            if field in item and not (isinstance(item[field], str)
+                                      and item[field].strip()):
+                _issue(issues, f"{base}.{field}",
+                       "moet een niet-lege string zijn")
+
+    for index, item in enumerate(value):
+        base = f"{path}[{index}]"
+        if not isinstance(item, dict):
+            _issue(issues, base, "moet een object zijn")
+            continue
+        for key in item:
+            if key not in (_INTERACTION_DIDACTIC_FIELDS + (
+                    "id", "type", "at_ms", "target", "mode", "axis",
+                    "param", "scale", "prompt", "choices", "effect",
+                    "multiple", "bounds", "steps", "reveal",
+                    "success_feedback")):
+                _issue(issues, f"{base}.{key}",
+                       "parameter is niet toegestaan")
+        iid = item.get("id")
+        if not isinstance(iid, str) or not iid.strip() or len(iid) > 64:
+            _issue(issues, f"{base}.id",
+                   "is verplicht en moet een niet-lege string zijn")
+        elif iid in seen_ids:
+            _issue(issues, f"{base}.id", f"duplicaat {iid!r}")
+        else:
+            seen_ids.add(iid)
+        typ = item.get("type")
+        if typ not in INTERACTION_TYPES:
+            _issue(issues, f"{base}.type",
+                   f"onbekend interactietype {typ!r}")
+            continue
+        at_ms = item.get("at_ms")
+        if typ in ("predict", "choice", "construct") and (
+                not isinstance(at_ms, int) or isinstance(at_ms, bool)
+                or not 0 <= at_ms <= duration):
+            _issue(issues, f"{base}.at_ms",
+                   f"{typ} vereist een geldig at_ms")
+        didactic(item, base)
+        if typ == "drag":
+            target = item.get("target")
+            if not (isinstance(target, str) and target in entity_ids):
+                _issue(issues, f"{base}.target",
+                       "moet verwijzen naar een bestaande entity")
+            param = item.get("param")
+            if not (isinstance(param, str) and param in editable):
+                _issue(issues, f"{base}.param",
+                       "moet verwijzen naar een bewerkbare parameter "
+                       "(zonder expr)")
+            axis = item.get("axis", "y")
+            if axis not in INTERACTION_AXES:
+                _issue(issues, f"{base}.axis",
+                       f"moet een van {sorted(INTERACTION_AXES)} zijn")
+            mode = item.get("mode", "absolute")
+            if mode not in INTERACTION_MODES:
+                _issue(issues, f"{base}.mode",
+                       f"moet een van {sorted(INTERACTION_MODES)} zijn")
+            scale = item.get("scale")
+            if scale is not None:
+                if isinstance(scale, (int, float)) and not isinstance(
+                        scale, bool) and math.isfinite(scale):
+                    pass
+                elif isinstance(scale, str) and scale.strip() \
+                        and len(scale) <= 200:
+                    try:
+                        from core.math_visualizer import parse_expr
+                        probe = re.sub(
+                            r"[A-Za-z_][A-Za-z0-9_]*",
+                            lambda m: "1" if m.group(0)
+                            not in _BINDING_BUILTINS else m.group(0),
+                            scale)
+                        parse_expr(probe)
+                    except Exception:
+                        _issue(issues, f"{base}.scale",
+                               "is niet veilig parseerbaar")
+                else:
+                    _issue(issues, f"{base}.scale",
+                           "moet een eindig getal of expr-string zijn")
+        elif typ == "construct":
+            _validate_construct(item, base, issues, entity_types)
+        else:
+            prompt = item.get("prompt")
+            if not (isinstance(prompt, str) and prompt.strip()
+                    and len(prompt) <= 300):
+                _issue(issues, f"{base}.prompt",
+                       "is verplicht (max 300 tekens)")
+            choices = item.get("choices")
+            if not isinstance(choices, list) \
+                    or not 2 <= len(choices) <= 6:
+                _issue(issues, f"{base}.choices",
+                       "moet een lijst van 2 tot 6 keuzes zijn")
+                choices = []
+            correct_count = 0
+            choice_ids: set[str] = set()
+            for ci, choice in enumerate(choices):
+                cpath = f"{base}.choices[{ci}]"
+                if not isinstance(choice, dict):
+                    _issue(issues, cpath, "moet een object zijn")
+                    continue
+                for key in choice:
+                    if key not in ("id", "label", "correct", "feedback",
+                                   "effect"):
+                        _issue(issues, f"{cpath}.{key}",
+                               "parameter is niet toegestaan")
+                cid = choice.get("id")
+                if not (isinstance(cid, str) and cid.strip()
+                        and len(cid) <= 64):
+                    _issue(issues, f"{cpath}.id",
+                           "is verplicht en moet een niet-lege "
+                           "string zijn")
+                elif cid in choice_ids:
+                    _issue(issues, f"{cpath}.id", f"duplicaat {cid!r}")
+                else:
+                    choice_ids.add(cid)
+                if not (isinstance(choice.get("label"), str)
+                        and choice["label"].strip()
+                        and len(choice["label"]) <= 160):
+                    _issue(issues, f"{cpath}.label",
+                           "is verplicht (max 160 tekens)")
+                if "correct" in choice and not isinstance(
+                        choice["correct"], bool):
+                    _issue(issues, f"{cpath}.correct", "moet boolean zijn")
+                if choice.get("correct") is True:
+                    correct_count += 1
+                if "feedback" in choice and not (
+                        isinstance(choice["feedback"], str)
+                        and choice["feedback"].strip()
+                        and len(choice["feedback"]) <= 300):
+                    _issue(issues, f"{cpath}.feedback",
+                           "moet een niet-lege string zijn")
+                if "effect" in choice:
+                    _validate_interaction_effect(
+                        choice["effect"], cpath, editable, parameters,
+                        duration, issues)
+            if typ == "predict" and correct_count != 1:
+                _issue(issues, f"{base}.choices",
+                       "predict vereist precies één correcte keuze")
+            if typ == "choice" and correct_count > 1:
+                _issue(issues, f"{base}.choices",
+                       "choice mag maximaal één correct-antwoord hebben")
+
+
+def _validate_construct(item: dict[str, Any], base: str,
+                        issues: list[AnimationIssue],
+                        entity_types: dict[str, Any]) -> None:
+    """WP-23 declaratieve constructie-interactie.
+
+    ``steps`` is een geordende lijst building-instructies;
+    ``check``-constraints refereren alleen aan al bestaande
+    ankerpunten/-segmenten, '@new' of produkten van EERDERE
+    stappen — nooit aan latere of zichzelf (behalve '@new').
+    Alles blijft declaratieve JSON: geen code, geen callbacks.
+    """
+    point_refs = {eid for eid, t in entity_types.items()
+                  if t == "point"}
+    seg_refs = {eid for eid, t in entity_types.items()
+                if t in _SEGMENT_ENTITY_TYPES}
+    # '@new' is alleen zinvol als de stap zélf een element
+    # produceert — punt-ref voor place_*, segment-ref voor connect.
+    def check_ref_ok(ref: Any, kind: str) -> bool:
+        if not isinstance(ref, str) or not ref.strip() \
+                or len(ref) > 64:
+            return False
+        if kind == "point":
+            return ref in point_refs
+        return ref in seg_refs
+
+    bounds = item.get("bounds")
+    if bounds is not None:
+        if not isinstance(bounds, dict) \
+                or set(bounds) - {"xmin", "xmax", "ymin", "ymax"}:
+            _issue(issues, f"{base}.bounds",
+                   "moet {xmin,xmax,ymin,ymax} zijn")
+        else:
+            nums = [bounds.get(k) for k in
+                    ("xmin", "xmax", "ymin", "ymax")]
+            if not all(_is_number(n) for n in nums) \
+                    or not nums[0] < nums[1] or not nums[2] < nums[3]:
+                _issue(issues, f"{base}.bounds",
+                       "vereist xmin<xmax en ymin<ymax")
+    prompt = item.get("prompt")
+    if prompt is not None and not (
+            isinstance(prompt, str) and len(prompt) <= 300):
+        _issue(issues, f"{base}.prompt",
+               "moet een string van max 300 tekens zijn")
+    sf = item.get("success_feedback")
+    if sf is not None and not (
+            isinstance(sf, str) and sf.strip() and len(sf) <= 300):
+        _issue(issues, f"{base}.success_feedback",
+               "moet een niet-lege string zijn (max 300)")
+    steps = item.get("steps")
+    if not isinstance(steps, list) or not 1 <= len(steps) <= 8:
+        _issue(issues, f"{base}.steps",
+               "moet een lijst van 1 tot 8 stappen zijn")
+        steps = []
+    step_ids: set[str] = set()
+    all_seg_refs = set(seg_refs)
+    for si, step in enumerate(steps):
+        sp = f"{base}.steps[{si}]"
+        if not isinstance(step, dict):
+            _issue(issues, sp, "moet een object zijn")
+            continue
+        for key in step:
+            if key not in CONSTRUCT_STEP_FIELDS:
+                _issue(issues, f"{sp}.{key}",
+                       "parameter is niet toegestaan")
+        sid = step.get("id")
+        if not isinstance(sid, str) or not sid.strip() \
+                or len(sid) > 32:
+            _issue(issues, f"{sp}.id",
+                   "is verplicht en moet een niet-lege string zijn")
+        elif sid in step_ids:
+            _issue(issues, f"{sp}.id", f"duplicaat {sid!r}")
+        else:
+            step_ids.add(sid)
+        action = step.get("action")
+        if action not in CONSTRUCT_ACTIONS:
+            _issue(issues, f"{sp}.action",
+                   f"moet een van {sorted(CONSTRUCT_ACTIONS)} zijn")
+            continue
+        instr = step.get("instruction")
+        if not (isinstance(instr, str) and instr.strip()
+                and len(instr) <= 300):
+            _issue(issues, f"{sp}.instruction",
+                   "is verplicht (max 300 tekens)")
+        if "label" in step and not (
+                isinstance(step["label"], str)
+                and len(step["label"]) <= 8):
+            _issue(issues, f"{sp}.label",
+                   "moet een string van max 8 tekens zijn")
+        if "repeats" in step:
+            if action != "place_on" or not isinstance(
+                    step["repeats"], int) \
+                    or isinstance(step["repeats"], bool) \
+                    or not 1 <= step["repeats"] <= 5:
+                _issue(issues, f"{sp}.repeats",
+                       "alleen place_on, geheel getal 1-5")
+        if "snap_tol" in step and (not _is_number(step["snap_tol"])
+                                   or not 4 <= step["snap_tol"] <= 160):
+            _issue(issues, f"{sp}.snap_tol",
+                   "moet een getal tussen 4 en 160 zijn (scherm-px)")
+        # WP-23B: declaratieve visuele helpers — extenducs de
+        # getekende lijn, show_parts splitst een segment,
+        # measure toont live afstanden, draggable maakt het punt
+        # verplaatsbaar, right_angle_* markeert de 90°-hoek.
+        if "extend" in step and (action != "connect"
+                                 or step["extend"] is not True):
+            _issue(issues, f"{sp}.extend",
+                   "alleen connect; waarde moet true zijn")
+        sparts = step.get("show_parts")
+        if sparts is not None:
+            if action != "place_point" \
+                    or not isinstance(sparts, str) \
+                    or sparts not in seg_refs:
+                _issue(issues, f"{sp}.show_parts",
+                       "alleen place_point; moet verwijzen naar "
+                       "een bestaand segment")
+        meas = step.get("measure")
+        if meas is not None:
+            if action not in ("place_point", "place_on") \
+                    or not isinstance(meas, list) \
+                    or not 1 <= len(meas) <= 3 \
+                    or not all(isinstance(r, str) for r in meas):
+                _issue(issues, f"{sp}.measure",
+                       "alleen place_point/place_on; lijst van "
+                       "1-3 punt-ref(s)")
+            else:
+                for ri, ref in enumerate(meas):
+                    if ref == "@new" or ref not in point_refs:
+                        _issue(issues, f"{sp}.measure[{ri}]",
+                               "onbekende of nog niet gedefinieerde "
+                               "punt-ref")
+        if "draggable" in step and (action not in
+                ("place_point", "place_on")
+                or not isinstance(step["draggable"], bool)):
+            _issue(issues, f"{sp}.draggable",
+                   "alleen place_point/place_on; boolean")
+        ra, rw = step.get("right_angle_at"), step.get("right_angle_with")
+        if (ra is None) != (rw is None):
+            _issue(issues, f"{sp}.right_angle_at",
+                   "right_angle_at en right_angle_with horen "
+                   "samen")
+        elif ra is not None:
+            if action != "connect":
+                _issue(issues, f"{sp}.right_angle_at",
+                       "alleen connect")
+            else:
+                if not isinstance(ra, str) or ra not in point_refs:
+                    _issue(issues, f"{sp}.right_angle_at",
+                           "onbekende punt-ref")
+                if not isinstance(rw, str) or rw not in seg_refs:
+                    _issue(issues, f"{sp}.right_angle_with",
+                           "onbekende segment-ref")
+        fb = step.get("feedback")
+        if fb is not None:
+            if not isinstance(fb, dict) \
+                    or set(fb) - {"success", "fail"}:
+                _issue(issues, f"{sp}.feedback",
+                       "moet een object met success/fail zijn")
+            else:
+                for fk, fv in fb.items():
+                    if not (isinstance(fv, str) and fv.strip()
+                            and len(fv) <= 300):
+                        _issue(issues, f"{sp}.feedback.{fk}",
+                               "moet een niet-lege string zijn")
+        # '@new' mag alleen usadoor de stap zelf; andere refs moeten
+        # al gedefinieerd zijn (ankers of eerdere stap-producten).
+        produces_point = action in ("place_point", "place_on")
+        produces_seg = action == "connect"
+
+        def ref_ok(ref: Any, kind: str) -> bool:
+            if ref == "@new":
+                return (kind == "point" and produces_point) \
+                    or (kind == "segment" and produces_seg)
+            return check_ref_ok(ref, kind)
+
+        check = step.get("check")
+        if check is not None:
+            if not isinstance(check, dict) \
+                    or set(check) - CONSTRUCT_CHECK_FIELDS:
+                _issue(issues, f"{sp}.check",
+                       f"moet een object met keys uit "
+                       f"{sorted(CONSTRUCT_CHECK_FIELDS)} zijn")
+            else:
+                kind = check.get("kind")
+                if kind not in CONSTRUCT_CHECK_KINDS:
+                    _issue(issues, f"{sp}.check.kind",
+                           f"onbekende constraint {kind!r}")
+                else:
+                    pts = check.get("points")
+                    need_pts = {"midpoint": 3, "equidistant": 3,
+                                "on_segment": 1, "not_on_segment": 1}
+                    if kind in need_pts:
+                        if not isinstance(pts, list) \
+                                or len(pts) != need_pts[kind]:
+                            _issue(issues, f"{sp}.check.points",
+                                   f"{kind} vereist exact "
+                                   f"{need_pts[kind]} punt-ref(s)")
+                        else:
+                            for ri, ref in enumerate(pts):
+                                if not ref_ok(ref, "point"):
+                                    _issue(issues,
+                                           f"{sp}.check.points[{ri}]",
+                                           "onbekende of nog niet "
+                                           "gedefinieerde punt-ref")
+                    for seg_key in ("segment", "segment2"):
+                        ref = check.get(seg_key)
+                        if kind in ("perpendicular", "parallel") \
+                                or seg_key == "segment":
+                            if ref is None:
+                                if kind in ("perpendicular",
+                                            "parallel") \
+                                        or kind in ("on_segment",
+                                                    "not_on_segment"):
+                                    _issue(issues,
+                                           f"{sp}.check.{seg_key}",
+                                           "is verplicht")
+                                continue
+                            if not ref_ok(ref, "segment"):
+                                _issue(issues,
+                                       f"{sp}.check.{seg_key}",
+                                       "onbekende of nog niet "
+                                       "gedefinieerde segment-ref")
+                    if kind not in ("perpendicular", "parallel") \
+                            and "segment2" in check:
+                        _issue(issues, f"{sp}.check.segment2",
+                               "alleen relevant bij perpendicular/"
+                               "parallel")
+                    if kind in ("perpendicular", "parallel"):
+                        if check.get("segment2") is None:
+                            _issue(issues, f"{sp}.check.segment2",
+                                   "is verplicht")
+                        tol_d = check.get("tol_deg")
+                        if not _is_number(tol_d) \
+                                or not 0 < tol_d <= 45:
+                            _issue(issues, f"{sp}.check.tol_deg",
+                                   "vereist getal in (0,45]")
+                    else:
+                        tol = check.get("tol")
+                        if tol is not None and (not _is_number(tol)
+                                                or not 0 <= tol <= 50):
+                            _issue(issues, f"{sp}.check.tol",
+                                   "moet een getal in [0,50] zijn")
+        # must_include: alleen connect, alleen punt-refs van EERDER.
+        mi = step.get("must_include")
+        if mi is not None:
+            if action != "connect" or not isinstance(mi, list) \
+                    or not 1 <= len(mi) <= 4 \
+                    or not all(isinstance(r, str) for r in mi):
+                _issue(issues, f"{sp}.must_include",
+                       "alleen connect; lijst van 1-4 punt-refs")
+            else:
+                for ri, ref in enumerate(mi):
+                    if ref == "@new" or ref not in point_refs:
+                        _issue(issues, f"{sp}.must_include[{ri}]",
+                               "onbekende punt-ref")
+        # place_on vereist een concreet doel-segment uit eerder.
+        if action == "place_on":
+            tgt = step.get("target")
+            if not (isinstance(tgt, str) and tgt in seg_refs):
+                _issue(issues, f"{sp}.target",
+                       "moet verwijzen naar een bestaand segment")
+        # Registreer producten van deze stap voor latere refs.
+        if action == "place_point" and isinstance(sid, str):
+            point_refs.add(sid)
+        if produces_seg and isinstance(sid, str):
+            all_seg_refs.add(f"seg_{sid}")
+            seg_refs.add(f"seg_{sid}")
+            # 'extend' produceert de doortrokken lijn als
+            # 'full_seg_<id>' — geldig doel voor place_on.
+            if step.get("extend") is True:
+                seg_refs.add(f"full_seg_{sid}")
+                all_seg_refs.add(f"full_seg_{sid}")
+    # reveal: optionele ghost-ter vergelijking, bv.
+    # {"type":"perp_bisector","segment":"segAB"}.
+    rev = item.get("reveal")
+    if rev is not None:
+        if not isinstance(rev, dict) or set(rev) - {"type", "segment"} \
+                or rev.get("type") != "perp_bisector" \
+                or not (isinstance(rev.get("segment"), str)
+                        and rev["segment"] in all_seg_refs):
+            _issue(issues, f"{base}.reveal",
+                   "moet {type:'perp_bisector',segment:<seg-ref>} zijn")
+
+
+def _validate_interaction_effect(effect: Any, path: str,
+                                 editable: set[str], parameters: dict,
+                                 duration: int,
+                                 issues: list[AnimationIssue]) -> None:
+    if not isinstance(effect, dict) or not effect:
+        _issue(issues, f"{path}.effect", "moet een niet-lege object zijn")
+        return
+    for key in effect:
+        if key not in ("set_param", "seek"):
+            _issue(issues, f"{path}.effect.{key}",
+                   "parameter is niet toegestaan")
+    set_param = effect.get("set_param")
+    if set_param is not None:
+        if not isinstance(set_param, dict) or not set_param \
+                or len(set_param) > 8:
+            _issue(issues, f"{path}.effect.set_param",
+                   "moet een object met 1-8 parameters zijn")
+        else:
+            for name, value in set_param.items():
+                if name not in editable:
+                    _issue(issues, f"{path}.effect.set_param.{name}",
+                           "parameter bestaat niet of is afgeleid")
+                elif not (_is_number(value)):
+                    _issue(issues,
+                           f"{path}.effect.set_param.{name}",
+                           "moet een eindig getal zijn")
+    seek = effect.get("seek")
+    if seek is not None and (not isinstance(seek, int)
+                             or isinstance(seek, bool)
+                             or not 0 <= seek <= duration):
+        _issue(issues, f"{path}.effect.seek",
+               f"moet een geheel getal tussen 0 en {duration} zijn")
+
+
 def validate_animation_spec(spec: Any) -> list[AnimationIssue]:
     """Return all structural problems; never evaluates user supplied content."""
     issues: list[AnimationIssue] = []
@@ -377,6 +891,7 @@ def validate_animation_spec(spec: Any) -> list[AnimationIssue]:
         _issue(issues, "provenance", "moet een object zijn")
     elif provenance.get("source") not in PROVENANCE_SOURCES:
         _issue(issues, "provenance.source", f"moet een van {sorted(PROVENANCE_SOURCES)} zijn")
+    _validate_interactions(spec, issues)
     return issues
 
 

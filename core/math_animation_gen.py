@@ -386,7 +386,61 @@ Vereiste velden:
             "entities": [{"id","type","position"|"points","visible":false,...}]}
 - "timeline": [{"at_ms","action","target",...}] met actions
   show/hide/highlight; targets moeten entity-id's zijn.
+  Echte beweging (WP-12): gebruik "set"/"morph" met
+  "duration_ms" + "interpolation" (linear|ease_in|ease_out|
+  ease_in_out) op entity's, of target "@param:<naam>" om een
+  parameter continu te tweenen — alle '{expr}'-bindings
+  herberekenen dan live. "to" kan {"value": "@user"} zijn om
+  terug te keren naar de ingestelde parameterwaarde.
 - "math": {}, "provenance": {"source": "local_ai"}
+- "didactics" (optioneel maar aanbevolen, NL): {"goal": "leerdoel",
+  "conclusion": "afsluitende conclusie", "audience": "doelgroep",
+  "modes": ["demonstratie"|"ontdekking"|"begeleid"|"toepassing"],
+  "student_role": "wat de leerling doet", "arc": ["fase", ...],
+  "interactions": ["interactie", ...],
+  "misconceptions": ["verwachte denkfout", ...],
+  "theories": ["cognitive_load"|"multimedia"|"variation"|"scaffolding"|
+               "retrieval"],
+  "scenes": [{"title","at_ms","role","stage"}]}. Vul alleen in wat
+  de animatie werkelijk doet — verzin geen scenes of interacties
+  die de spec niet ondersteunt.
+- "didactics.reasoning" (intern, NL): {"goal", "prerequisites",
+  "hard_step", "abstract_relation", "visual_discovery",
+  "student_reasoning", "strategy", "proof_of_understanding"} —
+  denk NA over wat een leerling moet ontdekken voordat je de
+  scenes ontwerpt.
+- "didactics.outcome" (WP-19/20, NL): {"weten": [...],
+  "begrijpen": [...], "toepassen": [...], "claimed_level":
+  "weten"|"begrijpen"|"toepassen"} — claimed_level mag ALLEEN
+  het hoogste niveau dat de spec structureel draagt;
+  "toepassen" vereist een transfer-vraag én bewerkbare
+  parameters of "@user"-returns.
+- "didactics.student_view": {"sees", "discovers", "question",
+  "better_after"} — wat de leerling ziet, ontdekt, welke
+  vraag beantwoordt hij na afloop, wat kan hij beter.
+- "didactics.route": {"startpunt", "leerprobleem", "ontdekking",
+  "verklaring", "verankering", "toepassing", "eindconclusie"}.
+- "didactics.assessment": {"herkenning": [...], "redenering":
+  [...], "transfer": [...]} — transfer-vragen gebruiken een
+  NIEUWE situatie of andere getallen dan de animatie.
+- Per scene in didactics.scenes: "learning_purpose",
+  "student_question", "expected_discovery", "visual_evidence",
+  "takeaway" — de animatie moet die ontdekking echt zichtbaar
+  maken.
+
+Didactische ontwerpregels (WP-17 — evidence-informed):
+- Beperk gelijktijdig zichtbare tekst: één korte titel/labels
+  per scène; formules pas als de visuele relatie betekenis
+  heeft (Mayer: visualisatie draagt de uitleg).
+- Bouw op via Bruner-stadia: scenes krijgen "stage" uit
+  {"concreet","verkennen","schematich","abstract","zelfstandig"}.
+- Retrieval practice: bouw ten minste één denkprikkel in —
+  een kort label als "Denk na: ..." of "Voorspel: ..." dat
+  vóór de uitleg verschijnt (en mag worden verborgen).
+- Variation: waar mogelijk twee parametrische voorbeelden
+  (@param:-set events) i.p.v. één statische figuur.
+- Ieder timeline-moment heeft één didactische functie;
+  herhaal geen informatie in tekst, labels én formules.
 
 Entity-types: point, segment, line, circle, polygon, curve, label,
 formula, vector, area, axes, arrow, plane. Gebruik voor tekst de
@@ -421,14 +475,82 @@ def ai_animation_spec(message: str, *, chat_fn=None) -> dict | None:
                 break
         if not raw:
             return None
-        m = _JSON_RE.search(raw)
-        if not m:
-            return None
         import json as _json
-        spec = _json.loads(m.group(0))
-        clean = validate_or_raise(spec)
-        clean.setdefault("provenance", {})["source"] = "local_ai"
-        return validate_or_raise(clean)
+
+        def _parse_and_gate(raw_text, prompt_text):
+            m = _JSON_RE.search(raw_text or "")
+            if not m:
+                return None, None, None
+            spec = _json.loads(m.group(0))
+            clean = validate_or_raise(spec)
+            clean.setdefault("provenance", {})["source"] = "local_ai"
+            clean = validate_or_raise(clean)
+            from core import math_animation_designs as _d
+            dscore = _d.didactic_score(clean)
+            clean["provenance"]["didactic_score"] = dscore["score"]
+            clean["provenance"]["didactic_label"] = dscore["label"]
+            # WP-20: de leeruitkomst-gate geldt voor AI-specs net
+            # zo hard als voor catalogus-designs — een hoge
+            # didactic_score mag een ontbrekend of overdreven
+            # leerdoel nooit verbergen.
+            og = _d.outcome_gate(clean)
+            clean["provenance"]["outcome_gate"] = {
+                "ok": og["ok"],
+                "errors": list(og["errors"])[:4],
+                "warnings": list(og["warnings"])[:4],
+                "honest_level": og.get("honest_level")}
+            return clean, dscore, og
+
+        clean, dscore, og = _parse_and_gate(raw, prompt)
+        if clean is None or dscore is None:
+            return None
+        # WP-18 §5 / WP-20 — kritische self-review: een matige
+        # spec én een spec die de leeruitkomst-gate niet haalt
+        # krijgen EXACT één gerichte verbeterpoging met feedback
+        # over de zwakke punten. Geen eindeloze cycli; de
+        # fallback is de gevalideerde spec zelf of None.
+        gate_failed = og is not None and not og["ok"]
+        if (40 <= dscore["score"] < 70) or gate_failed:
+            weak = [r[1:] for r in dscore["rationale"]
+                    if r.startswith("-")][:4]
+            if gate_failed:
+                weak += ["leeruitkomst-gate: " + e
+                         for e in og["errors"][:3]]
+            critique = (
+                "\n\nJe vorige spec scoorde didactisch matig "
+                f"({dscore['score']}/100"
+                + (" en haalde de leeruitkomst-gate niet"
+                   if gate_failed else "")
+                + "). Zwakke punten: "
+                + "; ".join(weak)
+                + ". Verbeter: echte parametrische beweging "
+                  "(@param:-set met duration_ms), ten minste één "
+                  "denkprikkel-label, scene-stadia "
+                  "(concreet→zelfstandig), een learning_outcome "
+                  "met eerlijke claimed_level, een volledige "
+                  "A–G-route en minimale tekst. "
+                  "Antwoord opnieuw ALLEEN met JSON.")
+            try:
+                raw2 = chat_fn(prompt + critique, timeout=30.0,
+                               max_output_tokens=2500,
+                               temperature=0.1)
+            except Exception:
+                raw2 = None
+            clean2, dscore2, og2 = _parse_and_gate(raw2, prompt)
+            if clean2 is not None and dscore2 is not None:
+                better = dscore2["score"] > dscore["score"]
+                if gate_failed and og2 is not None and og2["ok"]:
+                    better = better or dscore2["score"] >= 40
+                if better:
+                    clean2["provenance"]["self_review"] = (
+                        f"verbeterd van {dscore['score']} naar "
+                        f"{dscore2['score']} na self-critique")
+                    clean, dscore, og = clean2, dscore2, og2
+        # definitieve acceptatie: score én leeruitkomst-gate.
+        if dscore["score"] < 40 or (
+                og is not None and not og["ok"]):
+            return None
+        return clean
     except Exception:
         return None
 
@@ -553,10 +675,41 @@ def preview_text(build: AnimationBuild) -> str:
     ]
     if build.topic:
         lines.append(f"Onderwerp: {build.topic}")
+    did = (build.spec or {}).get("didactics") or {}
+    # WP-19 §4 — leerbelofte in leerlingentaal, vóór de
+    # presentatielaag: wat je leert, wat je ontdekt, wat je
+    # na afloop zelf kunt.
+    try:
+        from core import math_animation_designs as _loe
+        lo = _loe.learning_outcome(build.spec)
+        sv = did.get("student_view") or {}
+        promise_bits = []
+        if sv.get("discovers"):
+            promise_bits.append(
+                f"Je ontdekt: {sv['discovers']}")
+        if sv.get("better_after"):
+            promise_bits.append(
+                f"Na afloop kun je: {sv['better_after']}")
+        if sv.get("question"):
+            promise_bits.append(
+                f"Centrale vraag: {sv['question']}")
+        if lo.get("toepassen"):
+            promise_bits.append(
+                "Je oefent: " + "; ".join(
+                    str(t) for t in lo["toepassen"][:2]))
+        if promise_bits:
+            lines.append("Leerbelofte — " + " · ".join(
+                promise_bits))
+        if lo.get("honest_level"):
+            lines.append(
+                f"Niveau: {lo['honest_level']}"
+                + (" (ondersteund door deze animatie)"
+                   if not lo.get("overclaim") else ""))
+    except Exception:
+        pass
     # ANIMATION_08A: didactische pitch — wat de animatie laat zien,
     # hoe ze zich ontwikkelt en welke interactie er is. Geen
     # technis che samenvatting met alleen aantallen.
-    did = (build.spec or {}).get("didactics") or {}
     goal = did.get("goal")
     if goal:
         lines.append(f"Leerdoel: {goal}")
@@ -577,17 +730,43 @@ def preview_text(build: AnimationBuild) -> str:
     inter = did.get("interactions") or []
     if inter:
         lines.append("Interactie: " + "; ".join(str(s) for s in inter))
-    role = did.get("student_role")
-    if role:
-        lines.append(f"Leerlingen: {role}")
+    # WP-19: ``student_role`` staat niet meer apart in de pitch —
+    # de Leerbelofte dekt dezelfde informatie in leerlingentaal.
     concl = did.get("conclusion")
     if concl:
         lines.append(f"Conclusie: {concl}")
-    # WP-09: didactische check — eerlijke waarschuwingen i.p.v.
-    # "volledig didactisch uitgewerkt" claimen.
+    # WP-09/WP-17: didactische check + evidence-informed score —
+    # eerlijke labels i.p.v. "volledig didactisch uitgewerkt"
+    # claimen. Een technische PASS is geen didactische PAS.
     try:
         from core import math_animation_designs as _d
         rep = _d.didactic_report(build.spec)
+        dsc = _d.didactic_score(build.spec)
+        lines.append(f"Didactische score: {dsc['score']}/100 "
+                     f"({dsc['label']})")
+        trev = _d.teacher_review(build.spec)
+        lines.append(f"Docentbeoordeling: {trev['total']}/100 "
+                     f"({trev['verdict']})")
+        og = _d.outcome_gate(build.spec)
+        if not og["ok"]:
+            lines.append("Leeruitkomst-gate: ONVOLLEDIG — "
+                         + "; ".join(og["errors"][:3]))
+        elif og["warnings"]:
+            lines.append("Leeruitkomst-gate: "
+                         + "; ".join(og["warnings"][:3]))
+        # WP-21 — eerlijke driedeling: wat is nagerekend,
+        # wat is alleen gecontroleerd, wat is niet te bewijzen.
+        mchk = og.get("math") or {}
+        n_proven = len(mchk.get("proven") or [])
+        n_unver = len(mchk.get("unverifiable") or [])
+        if mchk.get("errors"):
+            lines.append("Wiskundige check: FOUT — "
+                         + "; ".join(mchk["errors"][:2]))
+        elif n_proven or n_unver:
+            lines.append(
+                f"Wiskundige check: {n_proven} onderdeel(en) "
+                f"nagerekend; {n_unver} tekstclaim(s) niet "
+                "machinaal te bewijzen")
         if rep.get("errors"):
             lines.append("Didactische check: ONVOLLEDIG — "
                          + "; ".join(rep["errors"]))

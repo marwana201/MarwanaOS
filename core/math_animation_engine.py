@@ -156,22 +156,25 @@ class AnimationEngine:
     def _is_derived(defn: dict[str, Any]) -> bool:
         return isinstance(defn.get("expr"), str) and bool(defn["expr"].strip())
 
-    def _apply_derived(self) -> None:
+    def _apply_derived(self, params: dict[str, float] | None = None
+                       ) -> None:
         """Herbereken afgeleide parameters (``expr``) tot stabiel.
 
         Maximaal 4 passes dekken ketens als c=f(a), d=g(c); cycli
-        convergeren niet maar worden daarom bounded."""
+        convergeren niet maar worden daarom bounded. ``params``
+        maak een lokale mapping mogelijk (timeline-tweens)."""
+        params = self.parameters if params is None else params
         for _ in range(4):
             changed = False
             for name, defn in self._param_defs.items():
                 if not self._is_derived(defn):
                     continue
-                value = _eval_expr(defn["expr"], self.parameters)
+                value = _eval_expr(defn["expr"], params)
                 if value is None:
                     continue
                 new = self._clamp(defn, round(value, 2))
-                if self.parameters.get(name) != new:
-                    self.parameters[name] = new
+                if params.get(name) != new:
+                    params[name] = new
                     changed = True
             if not changed:
                 break
@@ -195,30 +198,34 @@ class AnimationEngine:
         return dict(self.parameters)
 
     # ------------------------------------------------- binding --
-    def _bind(self, value: Any) -> Any:
+    def _bind(self, value: Any,
+              params: dict[str, float] | None = None) -> Any:
         """Spiegel van animationDynamics.bind(): ``{expr}`` als
         volledige string wordt numeriek, ``{name}`` in tekst
         interpoleert."""
+        params = self.parameters if params is None else params
         if isinstance(value, str):
             whole = _BINDING_WHOLE.fullmatch(value)
             if whole:
-                result = _eval_expr(whole.group(1), self.parameters)
+                result = _eval_expr(whole.group(1), params)
                 if result is not None:
                     return result
             return _BINDING_PART.sub(
-                lambda m: (_fmt_param(self.parameters[m.group(1)])
-                           if m.group(1) in self.parameters
+                lambda m: (_fmt_param(params[m.group(1)])
+                           if m.group(1) in params
                            else m.group(0)),
                 value)
         if isinstance(value, list):
-            return [self._bind(v) for v in value]
+            return [self._bind(v, params) for v in value]
         if isinstance(value, dict):
-            return {k: self._bind(v) for k, v in value.items()}
+            return {k: self._bind(v, params) for k, v in value.items()}
         return value
 
-    def _resolve_entities(self, entities: dict[str, dict[str, Any]]
+    def _resolve_entities(self, entities: dict[str, dict[str, Any]],
+                          params: dict[str, float] | None = None
                           ) -> dict[str, dict[str, Any]]:
-        return {eid: self._bind(e) for eid, e in entities.items()}
+        return {eid: self._bind(e, params)
+                for eid, e in entities.items()}
 
     def _normalized_time(self, time_ms: int | float) -> int:
         if not isinstance(time_ms, (int, float)) or isinstance(time_ms, bool) or not math.isfinite(time_ms):
@@ -231,9 +238,45 @@ class AnimationEngine:
         entities = copy.deepcopy(self._initial)
         camera: dict[str, Any] = {}
         self._apply_derived()
+        # WP-12: @param:-events tweenen parameters over
+        # duration_ms (spiegel van de JS-runtime). De tween werkt
+        # op een LOCAL Mapping — ``self.parameters`` (de
+        # slider-toestand) blijft onaangeroerd.
+        params = dict(self.parameters)
         for event in self._events:
             at = event["at_ms"]
             if at > now: break
+            target_name = event.get("target")
+            if isinstance(target_name, str) and target_name.startswith("@param:"):
+                name = target_name[7:]
+                if event["action"] in {"set", "morph"}:
+                    defn = self._param_defs.get(name)
+                    raw = event.get("to")
+                    to_raw = raw.get("value") if isinstance(raw, dict) else raw
+                    # "@user" = de persistent ingestelde waarde
+                    # (slider/definitie), niet de timeline-stand.
+                    if to_raw == "@user":
+                        to_val = self.parameters.get(name)
+                    elif defn is not None and isinstance(
+                            to_raw, (int, float)) \
+                            and not isinstance(to_raw, bool) \
+                            and math.isfinite(to_raw):
+                        to_val = self._clamp(defn, float(to_raw))
+                    else:
+                        continue
+                    if to_val is None:
+                        continue
+                    dur = event.get("duration_ms") or 0
+                    end = at + dur
+                    if dur > 0 and now < end:
+                        start = params.get(name, to_val)
+                        ratio = _ease(event.get("interpolation", "linear"),
+                                      (now - at) / dur)
+                        params[name] = self._clamp(
+                            defn, start + (to_val - start) * ratio)
+                    else:
+                        params[name] = to_val
+                continue
             target = camera if event["action"] == "camera" else entities[event["target"]]
             action, end = event["action"], at + event.get("duration_ms", 0)
             if action in {"show", "create"}: target["visible"] = True
@@ -247,8 +290,9 @@ class AnimationEngine:
                 else:
                     ratio = _ease(event.get("interpolation", "linear"), (now - at) / (end - at))
                     target.update(_blend(target, after, ratio))
-        return SceneState(now, self._resolve_entities(entities), camera,
-                          self.parameter_values())
+        self._apply_derived(params)
+        return SceneState(now, self._resolve_entities(entities, params),
+                          camera, params)
 
 
 class PlaybackController:

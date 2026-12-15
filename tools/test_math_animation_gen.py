@@ -141,10 +141,12 @@ def test_pythagoras_geometry_is_correct():
         p, q = sq_c[i], sq_c[(i + 1) % 4]
         side = ((q[0]-p[0])**2 + (q[1]-p[1])**2) ** .5
         assert abs(side - 13) < 1e-9, (p, q, side)
-    # timeline events verwijzen alleen naar bestaande entity-id's
+    # timeline events verwijzen naar entity-id's of @param:-targets
     ids = set(entities)
     for ev in spec["timeline"]:
-        assert ev["target"] in ids, ev
+        tgt = ev["target"]
+        assert tgt in ids or (isinstance(tgt, str)
+                              and tgt.startswith("@param:")), ev
         assert 0 <= ev["at_ms"] <= spec["duration_ms"]
     assert spec["duration_ms"] > 0
 
@@ -365,14 +367,77 @@ def _spec_json():
         "duration_ms": 4000, "loop": False,
         "scene": {"coordinate_system": {"xmin": -5, "xmax": 5,
                                         "ymin": -5, "ymax": 5},
-                  "parameters": {},
+                  "parameters": {"k": {"min": 0, "max": 2,
+                                       "value": 1, "step": 0.1}},
                   "entities": [
                       {"id": "p1", "type": "point",
                        "position": {"x": 0, "y": 0},
+                       "visible": False},
+                      {"id": "t1", "type": "label",
+                       "expression": "Denk na: wat verandert?",
+                       "position": {"x": 0, "y": 2},
                        "visible": False}]},
-        "timeline": [{"at_ms": 0, "action": "show",
-                      "target": "p1"}],
-        "math": {}, "provenance": {"source": "local_ai"}})
+        "timeline": [
+            {"at_ms": 0, "action": "show", "target": "p1"},
+            {"at_ms": 500, "action": "show", "target": "t1"},
+            {"at_ms": 1000, "action": "set", "target": "@param:k",
+             "to": {"value": 2}, "duration_ms": 1500},
+            {"at_ms": 3000, "action": "hide", "target": "t1"}],
+        "math": {}, "provenance": {"source": "local_ai"},
+        "didactics": {
+            "goal": "leerling ziet een parametrische verandering",
+            "conclusion": "k bepaalt de doorschaal",
+            "modes": ["demonstratie", "toepassing"],
+            "misconceptions": ["k is een afstand i.p.v. factor"],
+            "theories": ["variation", "scaffolding"],
+            "outcome": {
+                "weten": ["k is een parameter"],
+                "begrijpen": ["k bepaalt de doorschaal"],
+                "toepassen": [],
+                "claimed_level": "weten"},
+            "student_view": {
+                "sees": "een figuur dat meeschaalt",
+                "discovers": "k bepaalt de doorschaal",
+                "question": "wat doet k?",
+                "better_after": "ik kan k zelf instellen"},
+            "route": {
+                "startpunt": "leerling kent een figuur",
+                "leerprobleem": "wat is k?",
+                "ontdekking": "figuur schaalt met k",
+                "verklaring": "k is de factor",
+                "verankering": "notatie k",
+                "toepassing": "zelf k instellen",
+                "eindconclusie": "k bepaalt de doorschaal"},
+            "assessment": {
+                "herkenning": [{"question": "wat is k?",
+                                "expected_understanding": "een factor",
+                                "common_wrong_answer": "een lengte",
+                                "feedback": "k schaalt",
+                                "learning_outcome_id": "weten"}],
+                "redenering": [{"question": "waarom verandert "
+                                "de grootte?",
+                                "expected_understanding": "k is de "
+                                "factor",
+                                "common_wrong_answer": "door een "
+                                "verschuiving",
+                                "feedback": "k vermenigvuldigt",
+                                "learning_outcome_id": "begrijpen"}],
+                "transfer": []},
+            "scenes": [{"title": "a", "at_ms": 0, "role": "intro",
+                        "stage": "concreet",
+                        "learning_purpose": "situatie tonen",
+                        "takeaway": "k is de factor"},
+                       {"title": "b", "at_ms": 1000, "role": "ontdek",
+                        "stage": "verkennen",
+                        "learning_purpose": "verandering tonen"},
+                       {"title": "c", "at_ms": 3000, "role": "sluit",
+                        "stage": "zelfstandig",
+                        "learning_purpose": "conclusie"}],
+            "reasoning": {
+                "goal": "g", "prerequisites": "p",
+                "hard_step": "h", "abstract_relation": "a",
+                "visual_discovery": "v", "student_reasoning": "s",
+                "strategy": "st", "proof_of_understanding": "u"}}})
 
 
 def test_ai_spec_valid_json_accepted():
@@ -381,6 +446,66 @@ def test_ai_spec_valid_json_accepted():
     assert spec is not None
     assert spec["id"] == "anim_test1"
     assert spec["provenance"]["source"] == "local_ai"
+    assert spec["provenance"]["didactic_score"] >= 40
+
+
+def test_ai_spec_didactically_weak_rejected():
+    """WP-17: technisch valide maar didactisch lege AI-spec
+    wordt geweigerd — geen nepbdidactische kwaliteit."""
+    import json
+    weak = json.dumps({
+        "format": "MarwanaMathAnimation", "schema_version": 1,
+        "id": "anim_weak", "title_key": "math_animation.weak",
+        "duration_ms": 2000, "loop": False,
+        "scene": {"coordinate_system": {"xmin": -5, "xmax": 5,
+                                        "ymin": -5, "ymax": 5},
+                  "parameters": {},
+                  "entities": [{"id": "p1", "type": "point",
+                                "position": {"x": 0, "y": 0},
+                                "visible": False}]},
+        "timeline": [{"at_ms": 0, "action": "show",
+                      "target": "p1"}],
+        "math": {}, "provenance": {"source": "local_ai"}})
+    assert mag.ai_animation_spec(
+        "animatie", chat_fn=lambda *a, **kw: weak) is None
+
+
+def test_ai_spec_outcome_gate_enforced():
+    """WP-20: een spec die didactisch scoort maar geen
+    learning_outcome heeft, mag de AI-laag NIET passeren —
+    de outcome-gate is niet omzeilbaar."""
+    import json
+    spec = json.loads(_spec_json())
+    del spec["didactics"]["outcome"]
+    del spec["didactics"]["route"]
+    del spec["didactics"]["student_view"]
+    # chat_fn geeft steeds dezelfde (onvolledige) spec terug —
+    # de self-review kan hem niet repareren.
+    assert mag.ai_animation_spec(
+        "animatie", chat_fn=lambda *a, **kw: json.dumps(spec)
+    ) is None
+
+
+def test_ai_spec_overclaim_rejected():
+    """WP-20: claimed_level='toepassen' zonder transfer-ondersteuning
+    is een hard outcome-gate-fout → afwijzing."""
+    import json
+    spec = json.loads(_spec_json())
+    spec["didactics"]["outcome"]["claimed_level"] = "toepassen"
+    spec["didactics"]["outcome"]["toepassen"] = ["een nieuwe opgave"]
+    assert mag.ai_animation_spec(
+        "animatie", chat_fn=lambda *a, **kw: json.dumps(spec)
+    ) is None
+
+
+def test_ai_spec_gate_provenance_recorded():
+    """De outcome-gate-uitslag staat in de provenance — de
+    pitch kan hem tonen zonder herberekening."""
+    spec = mag.ai_animation_spec(
+        "animatie over iets", chat_fn=lambda *a, **kw: _spec_json())
+    assert spec is not None
+    og = spec["provenance"]["outcome_gate"]
+    assert og["ok"] is True and og["honest_level"]
 
 
 def test_ai_spec_invalid_json_rejected():
@@ -477,8 +602,9 @@ def test_patch_duration_scales_timeline():
     assert new["duration_ms"] == 20000
     assert all(ev["at_ms"] <= 20000 for ev in new["timeline"])
     assert "seconden" in note or "Duur" in note
-    # origineel onaangeroerd
-    assert spec["duration_ms"] == 9000
+    # origineel onaangeroerd (duur is spec-afhankelijk —
+    # WP-16 areas-design is 13400ms)
+    assert spec["duration_ms"] != 20000
 
 
 def test_patch_color_targets():
