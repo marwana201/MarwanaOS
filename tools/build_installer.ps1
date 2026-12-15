@@ -27,7 +27,19 @@ if ($Arch -eq 'arm64' -and $Iscc -match 'Inno Setup 6\\') {
     throw "ARM64 installers require Inno Setup 6.3+ (arm64 architecture support)."
 }
 
-$Script = if ($Arch -eq 'arm64') { ".\installer\MarwanaOS-arm64.iss" } else { ".\installer\MarwanaOS.iss" }
+# WP-REL-04B: tracked .iss-bestanden zijn templates — hun AppVersion is
+# die van de laatste handmatige build. De canonieke bron is version.json;
+# we renderen een geinjecteerde script naar installer/*.rendered.iss
+# (zelfde map ⇒ relatieve Source/OutputDir-paden blijven geldig).
+$version = (Get-Content ".\version.json" -Raw | ConvertFrom-Json).version
+$Template = if ($Arch -eq 'arm64') { ".\installer\MarwanaOS-arm64.iss" } else { ".\installer\MarwanaOS.iss" }
+$Rendered = ".\installer\MarwanaOS-$Arch.rendered.iss"
+$env:REL_VERSION = $version
+$env:REL_TEMPLATE = $Template
+$env:REL_OUT = $Rendered
+python -c "import os,sys; from core.installer_script import render_installer_script, validate_rendered_script; v=os.environ['REL_VERSION']; out=render_installer_script(v, template_path=os.environ['REL_TEMPLATE'], output_path=os.environ['REL_OUT']); probs=validate_rendered_script(out, v); [print('ISSUE:',p) for p in probs]; sys.exit(1 if probs else 0)"
+if ($LASTEXITCODE -ne 0) { throw "Installer version render/validate failed for $version" }
+$Script = $Rendered
 
 if (-not (Test-Path ".\dist\MarwanaOS\MarwanaOS.exe")) {
     throw "PyInstaller build missing. Run .\tools\build_release.ps1 first (for $Arch)."

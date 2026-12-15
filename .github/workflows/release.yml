@@ -132,11 +132,27 @@ jobs:
           if (-not $iscc) { throw "Inno Setup compiler not found after install." }
           "ISCC_PATH=$($iscc.Source)" | Out-File -FilePath $env:GITHUB_ENV -Append
 
+      - name: Render installer script from canonical version.json
+        # WP-REL-04B: de getrackte installer/*.iss zijn TEMPLATEs —
+        # CI mag ze nooit literal compileren (hun #define AppVersion
+        # is de versie van de laatste handmatige build, bv. beta.5).
+        # version.json is de enige bron; render_installer_script
+        # substitueert AppVersion/AppVersionNumeric en
+        # validate_rendered_script laat de build expliciet falen bij
+        # elke mismatch.
+        shell: pwsh
+        run: |
+          $version = (Get-Content version.json -Raw | ConvertFrom-Json).version
+          $env:REL_VERSION = $version
+          python -c "import os,sys; from core.installer_script import render_installer_script, validate_rendered_script; v=os.environ['REL_VERSION']; out=render_installer_script(v, output_path='installer/MarwanaOS.rendered.iss'); probs=validate_rendered_script(out, v); [print('ISSUE:',p) for p in probs]; sys.exit(1 if probs else 0)"
+          if ($LASTEXITCODE -ne 0) { throw "Rendered installer version mismatch vs version.json ($version)." }
+          Write-Host "Rendered installer/MarwanaOS.rendered.iss for version $version"
+
       - name: Build Inno Setup installer
         shell: pwsh
         run: |
           $iscc = if ($env:ISCC_PATH) { $env:ISCC_PATH } else { (Get-Command ISCC.exe).Source }
-          & $iscc installer/MarwanaOS.iss
+          & $iscc installer/MarwanaOS.rendered.iss
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup compile failed." }
 
       - name: Generate SHA-256 checksums for all artifacts

@@ -43,6 +43,9 @@ test_import.py
 # docs/release/ holds the audit trail and IS tracked)
 /release/
 installer/output/
+# Version-injected installer scripts (rendered from version.json;
+# tracked installer/*.iss are templates — WP-REL-04B)
+installer/*.rendered.iss
 *.zip
 *.sha256
 
