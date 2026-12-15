@@ -174,7 +174,10 @@ def test_start_failure_never_writes_config(monkeypatch):
 
 
 def test_start_is_idempotent_across_calls(monkeypatch):
-    """Repeated successful opens re-read config; nothing accumulates."""
+    """WP-UNIFIED-APP-EXPERIENCE-01: herhaalde opens hergebruiken de
+    draaiende workspace (focus), er spawn nooit een tweede child —
+    subprocess-vensters staan niet in OPEN_WINDOWS, dus zonder deze
+    guard werd elke activate_app een duplicaat."""
     import core.config as cc
     monkeypatch.setattr(cc, "load_config", lambda: {})
     procs = []
@@ -188,9 +191,13 @@ def test_start_is_idempotent_across_calls(monkeypatch):
     monkeypatch.setattr(sp, "Popen", fake_popen)
     monkeypatch.setattr(launcher, "webview2_runtime_present",
                         lambda: True)
+    focused = []
+    monkeypatch.setattr(launcher, "_focus_workspace",
+                        lambda proc: focused.append(proc) or True)
     assert launcher.start_web_workspace(app=None) is procs[0]
-    assert launcher.start_web_workspace(app=None) is procs[1]
-    assert len(procs) == 2                     # two clean spawns
+    assert launcher.start_web_workspace(app=None) is procs[0]
+    assert len(procs) == 1                     # single instance
+    assert focused == [procs[0]]               # tweede call = focus
 
 
 # ------------------------------------------------------------------
