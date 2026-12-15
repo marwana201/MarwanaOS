@@ -1214,6 +1214,165 @@ def shell_owner_hwnd() -> int:
     return _SHELL_HWND
 
 
+# ---------------------------------------------------------------------------
+# Gedeelde werkgebied-geometrie voor native (pywebview) app-vensters
+# ---------------------------------------------------------------------------
+# Whiteboard en MarwanAI draaien als subprocess met een eigen Win32-venster.
+# ``maximize()`` vult hooguit het Windows-werkgebied (rcWork) — het dekt de
+# interne MarwanaOS-taakbalk. Dit blok is de éne geometriebron: de shell
+# meet zijn échte werkgebied (monitor rcWork, onderrand op de bovenkant van
+# de gemeten interne taakbalk) en geeft hem aan de children mee via
+# ``MARWANA_WORK_RECT`` (spawn) en ``/<app>_geometry`` (live pushes).
+
+_geometry_sinks: dict[str, tuple[int, str]] = {}
+_geometry_pushed: dict[str, tuple[int, int, int, int]] = {}
+_geometry_next_try: dict[str, float] = {}
+_geometry_app = None  # laatste app-context voor rect-berekening
+_foreign_fs = False   # foreign OS-fullscreen venster owns het scherm
+
+
+def app_work_rect_phys(app=None) -> tuple[int, int, int, int] | None:
+    """Fysiek-pixel rect ``(x, y, w, h)`` die native app-vensters exact
+    moeten vullen: het monitor-werkgebied (rcWork — de Windows-taakbalk
+    blijft vrij) met de onderrand op de bovenkant van de interne
+    MarwanaOS-taakbalk.
+
+    Returns None als de taakbalk niet betrouwbaar gemeten kan worden —
+    beter geen rect doorgeven dan een gok op de taakbalkhoogte (de WP
+    eist exacte uitlijning, geen aannames). De caller valt dan terug op
+    het klassieke maximize-gedrag tot een push de echte rect levert.
+    """
+    try:
+        mon = primary_monitor_geometry(app)
+        left = mon.work_left if mon.work_left is not None else mon.left
+        top = mon.work_top if mon.work_top is not None else mon.top
+        right = left + mon.work_width
+        bottom = top + mon.work_height
+        # Interne taakbalk: echte HWND/widget-rect van de desktop-taakbalk
+        # (acrylic capsule of solid frame — beide meten fysiek).
+        tb_top = None
+        desktop = getattr(app, "desktop", None)
+        fn = getattr(desktop, "taskbar_phys_rect", None)
+        if callable(fn):
+            try:
+                r = fn()
+                if r and len(r) >= 4:
+                    _x, ty, tw, th = (int(v) for v in r[:4])
+                    if tw > 0 and th > 0 and ty > top:
+                        tb_top = ty
+            except Exception:
+                tb_top = None
+        if tb_top is None:
+            return None
+        bottom = min(bottom, tb_top)
+        w, h = right - left, bottom - top
+        if w < 200 or h < 200:
+            return None
+        return (int(left), int(top), int(w), int(h))
+    except Exception:
+        return None
+
+
+def work_rect_env(app=None) -> str | None:
+    """``MARWANA_WORK_RECT``-waarde ``"x,y,w,h"`` of None."""
+    global _geometry_app
+    if app is not None:
+        _geometry_app = app
+    elif _geometry_app is not None:
+        app = _geometry_app
+    rect = app_work_rect_phys(app)
+    return ",".join(str(v) for v in rect) if rect else None
+
+
+def register_geometry_sink(key: str, port: int | None,
+                           path: str) -> None:
+    """Registreer een native app-host die geometrie-pushes kan ontvangen.
+
+    ``key`` identificeert de app ("whiteboard" / "marwanai") zodat een
+    herstart met een nieuwe poort de oude registratic vervangt. De
+    pushed-state wordt gereset zodat de volgende ``push_work_rect`` de
+    rect opnieuw aanbiedt — een verse host kent de rect nog niet.
+    """
+    if port:
+        _geometry_sinks[key] = (int(port), path)
+        _geometry_pushed.pop(key, None)
+        _geometry_next_try.pop(key, None)
+
+
+def set_foreign_fullscreen(active: bool) -> None:
+    """Gedeelde fullscreenstatus voor de geometriebron (WP-03).
+
+    De desktop-taskbar-poll (_poll_fullscreen_taskbar →
+    _foreign_fullscreen_active) detecteert of een venster uit een
+    ánder proces (Whiteboard/MarwanAI F11, browser, game) het scherm
+    fullscreen bedekt — hetzelfde signaal dat de interne taakbalk
+    verbergt. Zolang dat zo is mag de werkgebied-rect niet gepusht
+    worden: een fullscreen-venster mag nooit naar de kleinere
+    werkgebied-rect snapsen. De child zelf bewaakt '_fs_on' als
+    tweede verdedigingslinie.
+    """
+    global _foreign_fs
+    _foreign_fs = bool(active)
+
+
+def foreign_fullscreen_active() -> bool:
+    return _foreign_fs
+
+
+def push_work_rect(app=None) -> bool:
+    """POST de actuele werkgebied-rect naar alle geregistreerde
+    native-app-hosts. Per sink gededupliceerd op rect-wijziging;
+    netwerkfouten worden stil geswallowd (de hosts falen elegant terug
+    op hun eigen fallback)."""
+    global _geometry_app
+    if _foreign_fs:
+        return False
+    if app is not None:
+        _geometry_app = app
+    elif _geometry_app is not None:
+        app = _geometry_app
+    if not _geometry_sinks:
+        return False
+    rect = app_work_rect_phys(app)
+    if rect is None:
+        return False
+    import time as _time
+    now = _time.monotonic()
+    sent = False
+    for key, (port, path) in list(_geometry_sinks.items()):
+        if _geometry_pushed.get(key) == rect:
+            continue
+        if _geometry_next_try.get(key, 0.0) > now:
+            continue
+        try:
+            import json
+            import urllib.request
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}{path}",
+                data=json.dumps({"rect": list(rect)}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST")
+            # Korte timeout: push draait op de Tk-thread (1s relayout-
+            # poll); een hangende host mag de desktop niet seconds laten
+            # stallen. Mislukt → retry over ~4s, niet elke poll.
+            urllib.request.urlopen(req, timeout=0.75).read()
+            _geometry_pushed[key] = rect
+            _geometry_next_try.pop(key, None)
+            sent = True
+        except Exception:
+            _geometry_next_try[key] = now + 4.0
+    return sent
+
+
+def reset_geometry_for_tests() -> None:
+    global _geometry_app, _foreign_fs
+    _geometry_sinks.clear()
+    _geometry_pushed.clear()
+    _geometry_next_try.clear()
+    _geometry_app = None
+    _foreign_fs = False
+
+
 def close_all_managed_windows() -> None:
     """Run every open window's own WM_DELETE_WINDOW handler.
 

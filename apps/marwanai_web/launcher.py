@@ -362,6 +362,15 @@ def start_web_workspace(app=None):
                 env["MARWANA_OWNER_HWND"] = str(owner)
         except Exception:
             pass
+        # Exact werkgebied-rect (monitor-werkgebied minus interne
+        # taakbalk) → child positioneert erop i.p.v. te maximaliseren.
+        try:
+            from core.window_manager import work_rect_env
+            wr = work_rect_env(app)
+            if wr:
+                env["MARWANA_WORK_RECT"] = wr
+        except Exception:
+            pass
         try:
             proc = subprocess.Popen(
                 _spawn_cmd(), cwd=str(REPO), env=env,
@@ -413,6 +422,17 @@ def start_web_workspace(app=None):
                 _workspace_port = int(port_line.split()[1])
             except Exception:
                 _workspace_port = None
+            # De web-host is de geometry-sink: '/__mwai_geometry'
+            # receiving exacte rect-pushes; direct één push meegeven
+            # voor het geval env bij spawn ontbrak.
+            try:
+                from core.window_manager import (
+                    push_work_rect, register_geometry_sink)
+                register_geometry_sink(
+                    "marwanai", _workspace_port, "/__mwai_geometry")
+                push_work_rect(app)
+            except Exception:
+                pass
             return proc
         # FAIL: kill partial startup, restore clean state
         _last_error = (
@@ -454,3 +474,8 @@ def reset_for_tests():
     _workspace_proc = None
     _workspace_port = None
     _launch_busy = False
+    try:
+        from core.window_manager import reset_geometry_for_tests
+        reset_geometry_for_tests()
+    except Exception:
+        pass

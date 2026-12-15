@@ -156,7 +156,13 @@ class MarwanaOS(ctk.CTk):
                     and state not in ("withdrawn", "iconic")
                     and self.desktop is not None):
                 twin = getattr(self.desktop, "_taskbar_win", None)
-                if twin is not None:
+                # WP-04: tijdens foreign-fullscreen-suppressie is de twin
+                # bewust Win32-hidden (ShowWindow SW_HIDE) — de heal mag
+                # 'm dan NIET deiconify'en, dat zou de capsule boven het
+                # fullscreen-venster terugzetten. raise_taskbar() is al
+                # guarded; deiconify() hier niet.
+                if twin is not None and not getattr(
+                        self.desktop, "_taskbar_suppressed", False):
                     try:
                         if not twin.winfo_exists():
                             pass

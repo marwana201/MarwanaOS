@@ -15,6 +15,15 @@ window.addEventListener('error', e =>
   window.__ws_errors.push(String(e.message)))
 window.addEventListener('unhandledrejection', e =>
   window.__ws_errors.push('rej:' + String(e.reason)))
+
+// F11 → host-venster fullscreen/restore (zelfde contract als de
+// whiteboard's /__wb_fullscreen). De route bestaat alleen in de
+// pywebview-host; in een gewone browser is dit een no-op-fetch.
+window.addEventListener('keydown', e => {
+  if (e.key !== 'F11') return
+  e.preventDefault()
+  try { fetch('/__mwai_fullscreen', { method: 'POST' }) } catch {}
+})
 const state = {
   view: 'chat',            // 'chat' | 'library'
   sessions: [],

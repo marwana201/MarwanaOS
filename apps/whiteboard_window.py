@@ -12,6 +12,9 @@ localhost-endpoints:
     GET  /__wb_lesson_result?request_id=…  resultaat ophalen
     GET  /__wb_state    laatste door de webapp gepushte docstate
     POST /__wb_state_report  webapp → docstate (G4.7.4 read-back)
+    POST /__wb_geometry  {"rect":[x,y,w,h]} — exact werkgebied-rect
+                        (fysieke px) van de shell; venster positioneert
+                        zich daarop i.p.v. te maximaliseren
 
 De webapp (whiteboard/app) pollt /__wb_pending elke ~800 ms en roept
 App.insertExternal() aan — zo werken inserts ook als het venster al
@@ -153,6 +156,83 @@ def _apply_owner_from_env() -> None:
         pass
 
 
+# --- Werkgebied-geometrie (WP-UNIFIED-APP-EXPERIENCE-02) -----------------
+# De parent(shell) berekent de exacte rect van het MarwanaOS-werkgebied —
+# monitor-werkgebied met de onderrand op de interne taakbalk — en geeft
+# 'm mee via MARWANA_WORK_RECT (spawn) of POST /__wb_geometry (live).
+# Toegepast met SetWindowPos in físico pixels; géén maximize(), want dat
+# de interne taakbalk overlapt.
+_work_rect_lock = threading.Lock()
+_work_rect = None  # (x, y, w, h) in fysieke pixels
+
+
+def _parse_rect_env():
+    raw = os.environ.get("MARWANA_WORK_RECT") or ""
+    try:
+        parts = [int(v) for v in raw.split(",")]
+        if len(parts) == 4 and parts[2] > 100 and parts[3] > 100:
+            return tuple(parts)
+    except Exception:
+        pass
+    return None
+
+
+def _set_work_rect(rect) -> None:
+    global _work_rect
+    with _work_rect_lock:
+        _work_rect = tuple(int(v) for v in rect) if rect else None
+
+
+def _current_work_rect():
+    with _work_rect_lock:
+        return _work_rect
+
+
+def _apply_frame_once() -> bool:
+    """Zet de eigen HWND op de werkgebied-rect (SetWindowPos, fysieke
+    pixels — DPI-onafhankelijk). NOACTIVATE|NOZORDER: geen focus- of
+    z-order-neveneffecten. True bij succes."""
+    global _fs_on
+    if _fs_on:
+        # OS-fullscreen (F11/⛶): een geometrie-push mag het venster
+        # nooit terugsnappen naar het kleinere werkgebied.
+        return False
+    rect = _current_work_rect()
+    if not rect:
+        return False
+    hwnd = _own_hwnd()
+    if not hwnd:
+        return False
+    try:
+        import ctypes
+        u32 = ctypes.windll.user32
+        x, y, w, h = rect
+        return bool(u32.SetWindowPos(hwnd, 0, x, y, w, h,
+                                     0x0010 | 0x0004))
+    except Exception:
+        return False
+
+
+def _apply_frame_with_retry(timeout: float = 10.0) -> bool:
+    """Poll tot de HWND bestaat (WebView2 realiseert laat) en pas de
+    rect dan toe. Wordt ook vanuit /__wb_show en /__wb_geometry gebruikt."""
+    if _current_work_rect() is None:
+        return False
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if _apply_frame_once():
+            return True
+        time.sleep(0.2)
+    return False
+
+
+def _apply_frame_from_env() -> None:
+    """Startup-pad: env-rect-loving toepassen zodra de HWND bestaat."""
+    if _parse_rect_env() is None:
+        return
+    _apply_frame_with_retry(60)
+
+
 def _monitor_rect(hwnd):
     """Volledige monitor-bounds (incl. taskbar) van het scherm van hwnd."""
     try:
@@ -216,6 +296,10 @@ def _toggle_os_fullscreen() -> None:
             _fs_on = False
             if _win is not None:
                 _win.toggle_fullscreen()
+            # pywebview's restore keert terug naar de geometrie van
+            # vóór de fullscreen-toggle (vaak de aanmaak-size) — dwing
+            # direct de actuele werkgebied-rect af (WP-02/03).
+            _apply_frame_with_retry(5)
     except Exception:
         pass
 
@@ -636,6 +720,28 @@ class _Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         global _shown_once
+        if self.path == "/__wb_geometry":
+            # Live werkgebied-update van de shell (rect wijzigde na
+            # spawn, of warmup-host had geen env). Sla op en pas direct
+            # toe — de HWND kan nog niet bestaan, dan retry't de helper.
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                data = json.loads(self.rfile.read(n) or b"{}")
+                rect = data.get("rect") if isinstance(data, dict) else None
+                ok = (isinstance(rect, list) and len(rect) == 4
+                      and all(isinstance(v, int) for v in rect)
+                      and rect[2] > 100 and rect[3] > 100)
+            except Exception:
+                ok = False
+            if ok:
+                _set_work_rect(rect)
+                threading.Thread(target=_apply_frame_with_retry,
+                                 args=(8,), daemon=True).start()
+                self.send_response(204)
+            else:
+                self.send_response(400)
+            self.end_headers()
+            return
         if self.path == "/__wb_shutdown":
             # Graceful stop requested by the parent shell: close the
             # pywebview window so webview.start() returns and main()
@@ -684,14 +790,19 @@ class _Handler(SimpleHTTPRequestHandler):
                             pass
                     _win.show()
                     if not _shown_once:
-                        # Open als regulier app-venster: gemaximaliseerd
-                        # in het werkgebied → de MarwanaOS-taskbar blijft
-                        # zichtbaar. Pas bij F11/⛶ (/__wb_fullscreen)
-                        # gaat het venster écht fullscreen over alles.
-                        _win.maximize()
+                        # Open als regulier app-venster op het exacte
+                        # MarwanaOS-werkgebied (onderrand op de interne
+                        # taakbalk). Zonder rect: maximize in het
+                        # Windows-werkgebied als fallback. Pas bij
+                        # F11/⛶ (/__wb_fullscreen) échte fullscreen.
                         _shown_once = True
+                        if not _apply_frame_with_retry(5):
+                            _win.maximize()
                     else:
                         _win.restore()
+                        # Herstel na minimaliseren/sleep: rect opnieuw
+                        # afdwingen zodat het venster niet afdrijft.
+                        _apply_frame_with_retry(3)
                     # Herstel-pad: zal een eventuele fullscreen/topmost
                     # state opruimen zodat het venster niet TOPMOST
                     # blijft hangen na een show-cycle.
@@ -1196,6 +1307,8 @@ def main() -> None:
         _win_ready.set()
     threading.Thread(target=_mark_ready, daemon=True).start()
     threading.Thread(target=_apply_owner_from_env, daemon=True).start()
+    _set_work_rect(_parse_rect_env())
+    threading.Thread(target=_apply_frame_from_env, daemon=True).start()
 
     def _parent_watchdog():
         """Exit when the spawning MarwanaOS process is gone.
@@ -1205,7 +1318,7 @@ def main() -> None:
         an orphaned MarwanaOS-Whiteboard.exe behind.
         """
         # MARWANA_PARENT_PID: de spawnende shell-expliciet meegegeven —
-        # overleeft .venv/python-shim-lagen whereby getppid() de shim
+        # overleeft .venv/python-shim-lagen waarbij getppid() de shim
         # teruggeeft die even lang leeft als de interpreter zelf.
         try:
             ppid = int(os.environ.get("MARWANA_PARENT_PID") or 0)

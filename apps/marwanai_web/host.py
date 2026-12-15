@@ -261,6 +261,34 @@ def make_handler():
             self._send(404)
 
         def do_POST(self):
+            if self.path == "/__mwai_geometry":
+                # Live werkgebied-update van de shell — zelfde contract
+                # als /__wb_geometry in apps.whiteboard_window.
+                try:
+                    n = int(self.headers.get("Content-Length") or 0)
+                    data = json.loads(self.rfile.read(n) or b"{}")
+                    rect = (data.get("rect")
+                            if isinstance(data, dict) else None)
+                    ok = (isinstance(rect, list) and len(rect) == 4
+                          and all(isinstance(v, int) for v in rect)
+                          and rect[2] > 100 and rect[3] > 100)
+                except Exception:
+                    ok = False
+                if ok:
+                    _set_work_rect(rect)
+                    threading.Thread(target=_apply_frame_with_retry,
+                                     args=(8,), daemon=True).start()
+                    self._send(204)
+                else:
+                    self._send(400)
+                return
+            if self.path == "/__mwai_fullscreen":
+                # F11/⛶ vanuit de webapp: echte OS-fullscreen over álles
+                # (zelfde contract als whiteboard's /__wb_fullscreen).
+                threading.Thread(target=_toggle_os_fullscreen,
+                                 daemon=True).start()
+                self._send(204)
+                return
             self._send(404)
     return Handler
 
@@ -293,6 +321,143 @@ def _report_handshake(win, port: int):
         print("MWAIREADY fail:bridge-timeout", flush=True)
 
     threading.Thread(target=_probe, daemon=True).start()
+
+
+# --- Werkgebied-geometrie (WP-UNIFIED-APP-EXPERIENCE-02) -----------------
+# Zelfde contract als apps.whiteboard_window: de shell geeft de exacte
+# werkgebied-rect mee via MARWANA_WORK_RECT (spawn) of POST
+# /__mwai_geometry (live). Toegepast met SetWindowPos in fysieke pixels;
+# géén maximize() — dat overlapt de interne MarwanaOS-taakbalk.
+_work_rect_lock = threading.Lock()
+_work_rect = None  # (x, y, w, h) in fysieke pixels
+
+
+def _parse_rect_env():
+    raw = os.environ.get("MARWANA_WORK_RECT") or ""
+    try:
+        parts = [int(v) for v in raw.split(",")]
+        if len(parts) == 4 and parts[2] > 100 and parts[3] > 100:
+            return tuple(parts)
+    except Exception:
+        pass
+    return None
+
+
+def _set_work_rect(rect) -> None:
+    global _work_rect
+    with _work_rect_lock:
+        _work_rect = tuple(int(v) for v in rect) if rect else None
+
+
+def _current_work_rect():
+    with _work_rect_lock:
+        return _work_rect
+
+
+def _apply_frame_once() -> bool:
+    """Zet de eigen HWND op de werkgebied-rect (SetWindowPos, fysieke
+    pixels). NOACTIVATE|NOZORDER: geen focus- of z-order-neveneffecten."""
+    global _fs_on
+    if _fs_on:
+        # OS-fullscreen (F11): geometrie-pushes mogen nooit terugsnappen.
+        return False
+    rect = _current_work_rect()
+    if not rect:
+        return False
+    hwnd = _own_hwnd()
+    if not hwnd:
+        return False
+    try:
+        import ctypes
+        u32 = ctypes.windll.user32
+        x, y, w, h = rect
+        return bool(u32.SetWindowPos(hwnd, 0, x, y, w, h,
+                                     0x0010 | 0x0004))
+    except Exception:
+        return False
+
+
+def _apply_frame_with_retry(timeout: float = 10.0) -> bool:
+    if _current_work_rect() is None:
+        return False
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if _apply_frame_once():
+            return True
+        time.sleep(0.2)
+    return False
+
+
+def _apply_frame_from_env() -> None:
+    if _parse_rect_env() is None:
+        return
+    _apply_frame_with_retry(60)
+
+
+# --- OS-fullscreen (F11) — zelfde patroon als apps.whiteboard_window ---
+_fs_on = False
+_win_ref = None  # pywebview Window voor toggle_fullscreen()
+
+
+def _monitor_rect(hwnd):
+    """Volledige monitor-bounds (incl. taakbalken) van het scherm van hwnd."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+
+        class MONITORINFO(ctypes.Structure):
+            _fields_ = [
+                ("cbSize", wintypes.DWORD),
+                ("rcMonitor", wintypes.RECT),
+                ("rcWork", wintypes.RECT),
+                ("dwFlags", wintypes.DWORD),
+            ]
+
+        hmon = user32.MonitorFromWindow(hwnd, 2)  # MONITOR_DEFAULTTONEAREST
+        if not hmon:
+            return None
+        mi = MONITORINFO()
+        mi.cbSize = ctypes.sizeof(MONITORINFO)
+        if not user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+            return None
+        r = mi.rcMonitor
+        return r.left, r.top, r.right - r.left, r.bottom - r.top
+    except Exception:
+        return None
+
+
+def _toggle_os_fullscreen() -> None:
+    """Echte fullscreen: dek de volledige monitor (incl. beide
+    taakbalken). pywebview's toggle_fullscreen zet WindowState=Maximized
+    — Windows begrenst dat tot het werkgebied, dus forceren we de
+    Win32-rect naar de monitor en TOPMOST voor de animatieduur. Exit:
+    NOTOPMOST + restore + herkrachting van de werkgebied-rect."""
+    global _fs_on
+    try:
+        import ctypes
+        user32 = ctypes.windll.user32
+        hwnd = _own_hwnd()
+        if hwnd is None:
+            return
+        if not _fs_on:
+            if _win_ref is not None:
+                _win_ref.toggle_fullscreen()
+            time.sleep(0.3)  # borderless+maximize laten landen
+            rect = _monitor_rect(hwnd)
+            if rect:
+                x, y, w, h = rect
+                user32.SetWindowPos(hwnd, -1, x, y, w, h, 0x0040)
+            _fs_on = True
+        else:
+            user32.SetWindowPos(hwnd, -2, 0, 0, 0, 0,
+                                0x0001 | 0x0002 | 0x0040)
+            _fs_on = False
+            if _win_ref is not None:
+                _win_ref.toggle_fullscreen()
+            _apply_frame_with_retry(5)
+    except Exception:
+        pass
 
 
 def _own_hwnd():
@@ -375,14 +540,20 @@ def open_marwanai_web(app=None, width: int = 1280,
         WIN_TITLE, f"http://127.0.0.1:{port}/",
         width=width, height=height, js_api=host, text_select=True)
     host.bind_window(win)
+    global _win_ref
+    _win_ref = win
     threading.Thread(target=_apply_owner_from_env, daemon=True).start()
+    _set_work_rect(_parse_rect_env())
+    threading.Thread(target=_apply_frame_from_env, daemon=True).start()
 
     def _maximize_when_shown():
-        # Zelfde gedrag als andere fullscreen_start-apps: gemaximaliseerd
-        # in het werkgebied (taskbar blijft zichtbaar).
+        # Exact werkgebied-rect als de shell die meegaf (onderrand op de
+        # interne taakbalk); anders klassiek maximizen in het
+        # Windows-werkgebied. Geen marquee-ander dan andere apps.
         try:
             win.events.shown.wait(30)
-            win.maximize()
+            if not _apply_frame_with_retry(5):
+                win.maximize()
             _apply_owner_once()   # HWND bestaat hier zeker
         except Exception:
             pass
@@ -508,6 +679,16 @@ def workspace_main():
     ``--marwanai-web`` route). Runs webview.start() on THIS process's
     main thread — pywebview cannot start on a worker thread — and
     reports MWAIPORT/MWAIREADY on stdout for the parent launcher."""
+    # DPI-awareness VÓÓR pywebview (die zelf alleen system-aware zet):
+    # de shell-rect via MARWANA_WORK_RECT/__mwai_geometry is in FYSIEKE
+    # pixels; PER_MONITOR_AWARE_V2 geeft exact die eenheid, ook op
+    # multi-DPI-monitoren. Inline ctypes — geen core-afhankelijkheid.
+    try:
+        import ctypes as _ct
+        _u = _ct.WinDLL("user32")
+        _u.SetProcessDpiAwarenessContext(_ct.c_void_p(-4))
+    except Exception:
+        pass
     import webview
     win = open_marwanai_web(handshake_report=True)
     # R4g acceptance driver — only active when MARWANAI_ACCEPT_OUT is

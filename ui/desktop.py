@@ -1962,6 +1962,35 @@ class Desktop:
             rect = ctypes.wintypes.RECT()
             if not u32.GetWindowRect(hwnd, ctypes.byref(rect)):
                 return False
+            # Meet tegen de monitor waar het venster écht op staat
+            # (MonitorFromWindow), niet tegen de primairemetrics —
+            # GetSystemMetrics(0/1) dekt alleen scherm 1 en breekt
+            # fullscreen-detectie op secundaire monitoren. De
+            # taakbalk-capsule leeft op de primaire monitor, dus pas
+            # suppressen als díe monitor volledig bedekt is.
+            try:
+                class _MONITORINFO(ctypes.Structure):
+                    _fields_ = [
+                        ("cbSize", ctypes.wintypes.DWORD),
+                        ("rcMonitor", ctypes.wintypes.RECT),
+                        ("rcWork", ctypes.wintypes.RECT),
+                        ("dwFlags", ctypes.wintypes.DWORD),
+                    ]
+                hmon = u32.MonitorFromWindow(hwnd, 2)  # DEFAULTTONEAREST
+                mi = _MONITORINFO()
+                mi.cbSize = ctypes.sizeof(_MONITORINFO)
+                if hmon and u32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+                    if not (mi.dwFlags & 1):  # MONITORINFOF_PRIMARY
+                        return False
+                    m = mi.rcMonitor
+                else:
+                    m = None
+            except Exception:
+                m = None
+            if m is not None:
+                return (rect.left <= m.left + 2 and rect.top <= m.top + 2
+                        and rect.right >= m.right - 2
+                        and rect.bottom >= m.bottom - 2)
             sw = u32.GetSystemMetrics(0)
             sh = u32.GetSystemMetrics(1)
             return (rect.left <= 2 and rect.top <= 2
@@ -1986,24 +2015,44 @@ class Desktop:
             pass
         try:
             win = getattr(self, "_taskbar_win", None)
-            suppressed = (win is not None
-                          and self._foreign_fullscreen_active())
-            if suppressed != getattr(self, "_taskbar_suppressed", False):
-                self._taskbar_suppressed = suppressed
-                if suppressed:
-                    try:
+            foreign = self._foreign_fullscreen_active()
+            suppressed = (win is not None and foreign)
+            # Gedeelde fullscreenstatus (WP-03): dezelfde detector die de
+            # taakbalk verbergt informeert de geometriebron — er wordt
+            # geen werkgebied-rect gepusht terwijl een foreign
+            # fullscreen-venster het scherm bedekt. Ook zonder acrylic-
+            # twin (solid fallback) blijft de flag correct.
+            try:
+                from core.window_manager import set_foreign_fullscreen
+                set_foreign_fullscreen(bool(foreign))
+            except Exception:
+                pass
+            was_suppressed = getattr(self, "_taskbar_suppressed", False)
+            self._taskbar_suppressed = suppressed
+            if suppressed:
+                # Idempotent her-verberg: ShowWindow(SW_HIDE) is een
+                # Win32-state die Tk's wm-state niet bijhoudt — élke
+                # heal/deiconify/raise van een andere pad (shell-
+                # watchdog, layout-polls) kan de capsule stilletjes
+                # terugZETTEN zonder dat 'suppressed' verandert. Daarom
+                # elke poll IsWindowVisible checken en bij Need opnieuw
+                # verbergen i.p.v. alleen op de False→True-transitie.
+                try:
+                    if self.taskbar_win_visible():
                         import ctypes
                         u32 = ctypes.windll.user32
                         hwnd = u32.GetAncestor(int(win.winfo_id()), 2) \
                             or int(win.winfo_id())
                         u32.ShowWindow(hwnd, 0)  # SW_HIDE
-                    except Exception:
-                        pass
-                else:
-                    # raise_taskbar() re-maps via deiconify +
-                    # SWP_SHOWWINDOW — the same path owner-withdraw
-                    # cycles already use.
-                    self.raise_taskbar()
+                except Exception:
+                    pass
+            elif was_suppressed:
+                # raise_taskbar() re-maps via deiconify +
+                # SWP_SHOWWINDOW — the same path owner-withdraw
+                # cycles already use. Alleen op de True→False-transitie:
+                # elke raise is Win32-churn die niet nodig is zolang de
+                # suppressie aanstaat.
+                self.raise_taskbar()
         except Exception:
             pass
         try:
@@ -2174,7 +2223,12 @@ class Desktop:
         # is DPI-aware or not); set_physical_geometry measures the real
         # HWND rect and absorbs Tk's unit mapping, so no scale factor is
         # hardcoded and no double-scaling can occur.
-        if self._taskbar_acrylic and self._taskbar_win is not None:
+        # WP-04: tijdens foreign-fullscreen-suppressie is de twin Win32-
+        # hidden — geen geometrie-churn op een onzichtbaar venster (en
+        # geom()-calls op een hidden twin kunnen de hide terugdraaien).
+        # De 1s-reschedule en push_work_rect hieronder lopen gewoon door.
+        if (self._taskbar_acrylic and self._taskbar_win is not None
+                and not getattr(self, "_taskbar_suppressed", False)):
             try:
                 from core.display_geometry import primary_monitor_geometry
                 mon = primary_monitor_geometry(self.frame)
@@ -2264,6 +2318,14 @@ class Desktop:
                     1000, self._layout_taskbar)
             except Exception:
                 pass
+            # Native app-vensters (Whiteboard/MarwanAI) vullen exact dit
+            # werkgebied — push bij elke relayout; de helper dedupliceert
+            # op rect-wijziging dus de 1s-poll is cheap.
+            try:
+                from core.window_manager import push_work_rect
+                push_work_rect(self.master)
+            except Exception:
+                pass
             return
 
         margin_px = min(200, max(24, (w - 320) // 2)) if w > 0 else 200
@@ -2275,6 +2337,14 @@ class Desktop:
                                y=-my, relwidth=rw, anchor="sw")
         else:
             self.taskbar.place(relx=0, rely=1, anchor="sw", relwidth=1)
+        # Solid-pad: zelfde werkgebied-push als de acrylic-tak
+        # (daar hierboven, voor de return). Configure-events dekken
+        # hier resize/DPI; de acrylic-tak pollt daarnaast 1s.
+        try:
+            from core.window_manager import push_work_rect
+            push_work_rect(self.master)
+        except Exception:
+            pass
 
     def _show_desktop(self) -> None:
         """Hide the whole shell — the same withdraw path as Alt+A."""

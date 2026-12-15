@@ -233,6 +233,11 @@ def deliver_lesson(payload: dict, timeout: float = 30.0,
     if not post_lesson(port, rid, payload):
         return {"ok": False, "error": "lespayload_geweigerd"}
     # show the window so the user sees the result land
+    try:
+        from core.window_manager import push_work_rect
+        push_work_rect()   # cached app-context; warmup-host kan dit nodig hebben
+    except Exception:
+        pass
     _post(port, "/__wb_show")
     res = get_lesson_result(port, rid, timeout=timeout)
     if res is None:
@@ -640,6 +645,17 @@ def _ensure_host(app=None) -> int | None:
                     env["MARWANA_OWNER_HWND"] = str(owner)
             except Exception:
                 pass
+            # Gedeeld werkgebied: exacte rect (monitor-werkgebied minus
+            # interne taakbalk) → child zet zijn venster erop i.p.v.
+            # maximize() dat de taakbalk overlapt. None = taakbalk nog
+            # niet gemeten → child valt terug op maximize tot de push.
+            try:
+                from core.window_manager import work_rect_env
+                wr = work_rect_env(app)
+                if wr:
+                    env["MARWANA_WORK_RECT"] = wr
+            except Exception:
+                pass
             try:
                 proc = subprocess.Popen(
                     _host_cmd(),
@@ -674,6 +690,14 @@ def _ensure_host(app=None) -> int | None:
                     pass
                 return None
             _proc, _port = proc, port
+            # De host kan geometrie-pushes ontvangen (rect kan wijzigen
+            # na spawn: warmup zonder app, resolutie-/taakbalkwijziging).
+            try:
+                from core.window_manager import register_geometry_sink
+                register_geometry_sink("whiteboard", port,
+                                       "/__wb_geometry")
+            except Exception:
+                pass
             return port
         finally:
             _spawn_busy = False
@@ -1154,6 +1178,11 @@ def open_shared_document(app=None, doc: dict | None = None,
                 "detail": "Whiteboard-host niet beschikbaar."}
     # toon het venster zodat de doc zichtbaar opent
     try:
+        from core.window_manager import push_work_rect
+        push_work_rect(app)
+    except Exception:
+        pass
+    try:
         _post(port, "/__wb_show")
     except Exception:
         pass
@@ -1225,7 +1254,16 @@ def open_whiteboard(app=None, path: str | None = None,
     if port and objects:
         _post_items(port, list(objects))
     if port and mode == "pywebview":
-        _post(port, "/__wb_show")  # hidden venster tonen + maximaliseren
+        # Werkgebied-rect pushen vóór show: de warmup-host startte zonder
+        # app-context (geen env-rect) en rects kunnen na spawn wijzigen.
+        # De child past 'm direct toe; show valt terug op maximize als
+        # er (nog) geen rect is.
+        try:
+            from core.window_manager import push_work_rect
+            push_work_rect(app)
+        except Exception:
+            pass
+        _post(port, "/__wb_show")  # hidden venster tonen + positioneren
     if port and mode == "browser":
         # browser heeft geen 'reuse'-concept: elke open opent een tab.
         # Items gaan via dezelfde queue; de tab pakt ze bij de poll.
