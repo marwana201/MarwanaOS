@@ -73,7 +73,8 @@ class DisplayWatcher:
             return
         self._stop.clear()
         self._thread = threading.Thread(
-            target=self._run, name="display-guard-watcher", daemon=True)
+            target=self._run_guarded, name="display-guard-watcher",
+            daemon=True)
         self._thread.start()
 
     def stop(self, timeout: float = 3.0) -> None:
@@ -142,6 +143,19 @@ class DisplayWatcher:
         if self._failing:
             self._failing = False
             events.publish_detection_recovered()
+
+    def _run_guarded(self) -> None:
+        """Top-level crash guard — a dead watcher must be loud, not silent.
+
+        Without this an unexpected exception would kill the thread and
+        display.* events would stop flowing with no trace, leaving
+        consumers on a stale context. The runtime can respawn the
+        watcher on the next acquire().
+        """
+        try:
+            self._run()
+        except Exception as exc:
+            _log.exception("watcher loop terminated unexpectedly: %s", exc)
 
     def _run(self) -> None:
         # Prime the baseline without emitting a change event.

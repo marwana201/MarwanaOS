@@ -173,6 +173,8 @@ class DisplayTopology:
             key = ident.hardware_key or ident.device_path or m.name
             parts.append(
                 f"{key}|{m.left},{m.top},{m.width}x{m.height}|"
+                f"{m.work_left},{m.work_top},"
+                f"{m.work_width}x{m.work_height}|"
                 f"{m.mode.width}x{m.mode.height}@{m.mode.refresh_hz}|"
                 f"{int(m.is_primary)}"
             )

@@ -163,10 +163,14 @@ class _PATH_INFO(ctypes.Structure):
 
 
 class _MODE_INFO(ctypes.Structure):
-    """Opaque buffer — we never interpret mode entries in 1.1.
+    """Opaque buffer — we never interpret mode entries.
 
     Sized generously so QueryDisplayConfig can write real entries
     without overflowing; only the path array is consumed.
+    sizeof(_MODE_INFO) == 272 on Win64; the real
+    DISPLAYCONFIG_MODE_INFO is ~72–96 bytes across Windows versions,
+    so this stays safely larger. Only the path array is consumed —
+    mode entries are never read back.
     """
     _fields_ = [("infoType", wintypes.DWORD), ("id", wintypes.DWORD),
                 ("adapterId", _LUID), ("_union", ctypes.c_byte * 256)]
@@ -515,9 +519,11 @@ def detect() -> DisplayTopology:
             ccd_by_device[gdi_name] = path
 
     monitors: list[MonitorInfo] = []
+    monitor_paths: list[dict[str, Any] | None] = []
     for index, g in enumerate(gdi):
         device = g["device"]
         path = ccd_by_device.get(device)
+        monitor_paths.append(path)
         target = None
         if path is not None:
             try:
@@ -540,9 +546,14 @@ def detect() -> DisplayTopology:
                                          "displayport_embedded",
                                          "udi_embedded")))
 
+        # Read each Win32 value ONCE per detection round — the
+        # availability map and the MonitorInfo fields share them.
+        dpi = _get_monitor_dpi(g["hmonitor"])
+        refresh_hz = _refresh_hz(path)
+
         availability = {
-            "dpi": Availability.VALUE.value if _get_monitor_dpi(g["hmonitor"]) else Availability.NOT_AVAILABLE.value,
-            "refresh_rate": Availability.VALUE.value if _refresh_hz(path) else Availability.NOT_AVAILABLE.value,
+            "dpi": Availability.VALUE.value if dpi else Availability.NOT_AVAILABLE.value,
+            "refresh_rate": Availability.VALUE.value if refresh_hz else Availability.NOT_AVAILABLE.value,
             "edid": Availability.VALUE.value if target and (target.get("edid_product_code") or target.get("friendly_name")) else Availability.NOT_AVAILABLE.value,
             "ccd_path": Availability.VALUE.value if path else Availability.NOT_SUPPORTED.value,
         }
@@ -555,11 +566,11 @@ def detect() -> DisplayTopology:
             width=g["width"], height=g["height"],
             work_left=g["work_left"], work_top=g["work_top"],
             work_width=g["work_width"], work_height=g["work_height"],
-            dpi=_get_monitor_dpi(g["hmonitor"]),
+            dpi=dpi,
             mode=DisplayModeInfo(
                 width=g["width"] if g["width"] else None,
                 height=g["height"] if g["height"] else None,
-                refresh_hz=_refresh_hz(path),
+                refresh_hz=refresh_hz,
             ),
             rotation=(path or {}).get("rotation"),
             scaling=(path or {}).get("scaling"),
@@ -569,12 +580,47 @@ def detect() -> DisplayTopology:
             availability=availability,
         ))
 
+    # Topology kind from *evidence* — never from the monitor count
+    # alone. A single monitor is not automatically "internal" (a
+    # lone beamer is external), and clone vs extend is only provable
+    # when every GDI monitor maps to a CCD path.
+    active_paths = [p for p in paths if p.get("target_available")]
+    active_targets = {p["target_id"] for p in active_paths}
+    active_sources = {
+        (p["source_adapter_low"], p["source_adapter_high"],
+         p["source_id"]) for p in active_paths}
+    all_mapped = bool(monitors) and all(
+        p is not None for p in monitor_paths)
+
     topology_kind = TopologyKind.UNKNOWN
-    active_targets = {p["target_id"] for p in paths if p.get("target_available")}
-    if len(active_targets) > 1:
-        topology_kind = TopologyKind.EXTEND
-    elif len(gdi) == 1:
-        topology_kind = TopologyKind.INTERNAL
+    if len(monitors) > 1:
+        if (paths and all_mapped and len(active_targets) == 1
+                and len(active_sources) > 1):
+            # Multiple sources feeding ONE target = clone mode.
+            topology_kind = TopologyKind.CLONE
+        elif len(active_targets) > 1:
+            topology_kind = TopologyKind.EXTEND
+        # Partial CCD mapping cannot prove clone vs extend → UNKNOWN.
+    elif len(monitors) == 1:
+        m = monitors[0]
+        if m.classification == DeviceClass.INTERNAL:
+            topology_kind = TopologyKind.INTERNAL
+        elif m.classification in (DeviceClass.EXTERNAL,
+                                  DeviceClass.PROJECTOR,
+                                  DeviceClass.INTERACTIVE_DISPLAY):
+            topology_kind = TopologyKind.EXTERNAL
+        else:
+            # Unclassified: fall back to the raw connector technology.
+            p = monitor_paths[0] if monitor_paths else None
+            tech = _OUTPUT_TECHNOLOGY.get(
+                (p or {}).get("output_technology", -1))
+            if tech in ("internal", "lvds", "displayport_embedded",
+                        "udi_embedded"):
+                topology_kind = TopologyKind.INTERNAL
+            elif tech in ("hdmi", "displayport_external", "dvi",
+                          "hd15", "indirect_wired",
+                          "indirect_virtual", "miracast"):
+                topology_kind = TopologyKind.EXTERNAL
 
     return DisplayTopology(
         monitors=tuple(monitors),

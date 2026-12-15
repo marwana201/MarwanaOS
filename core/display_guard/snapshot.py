@@ -12,6 +12,7 @@ command. Nothing here modifies display settings.
 """
 from __future__ import annotations
 
+import enum
 import json
 import uuid
 from datetime import datetime, timezone
@@ -37,9 +38,21 @@ except Exception:  # pragma: no cover
 HISTORY_LIMIT = 20
 
 
+class SaveStatus(enum.IntEnum):
+    """Outcome of ``save_snapshot`` — three explicit states (Fase 3).
+
+    IntEnum so legacy ``if save_snapshot(...)`` / ``assertTrue(...)``
+    callers keep working: FAILED is falsy, FULL and PARTIAL truthy.
+    """
+
+    FAILED = 0    # latest.json could not be written — nothing persisted
+    PARTIAL = 1   # latest.json written, history append/prune failed
+    FULL = 2      # latest.json + history written and pruned
+
+
 def _base_dir() -> Path:
-    from core.config import APP_DATA_DIR
-    return Path(APP_DATA_DIR) / "display_guard"
+    from core.config import data_root
+    return Path(data_root()) / "display_guard"
 
 
 def snapshots_dir() -> Path:
@@ -107,20 +120,37 @@ def snapshot_is_valid(data: Any) -> bool:
 
 
 def save_snapshot(snapshot: DisplaySnapshot,
-                  history_limit: int | None = None) -> bool:
-    """Persist latest.json + append to bounded history. Atomic writes."""
-    payload = snapshot.to_dict()
-    if not write_json(latest_path(), payload):
-        return False
+                  history_limit: int | None = None) -> SaveStatus:
+    """Persist latest.json + append to bounded history. Atomic writes.
 
-    hist = history_dir()
-    hist.mkdir(parents=True, exist_ok=True)
-    target = hist / f"{snapshot.snapshot_id}.json"
-    if not write_json(target, payload):
-        _log.warning("history write failed for %s", target)
+    Returns a ``SaveStatus``: ``latest.json`` is the authoritative
+    record consumers read; the history ring is archival. A history
+    failure therefore yields PARTIAL, not FAILED — the newest snapshot
+    is still usable. FAILED means latest.json itself could not be
+    written (permissions, disk full, ...).
+    """
+    payload = snapshot.to_dict()
+    try:
+        if not write_json(latest_path(), payload):
+            return SaveStatus.FAILED
+    except OSError as exc:
+        _log.warning("latest snapshot write failed: %s", exc)
+        return SaveStatus.FAILED
+
+    full = True
+    try:
+        hist = history_dir()
+        hist.mkdir(parents=True, exist_ok=True)
+        target = hist / f"{snapshot.snapshot_id}.json"
+        if not write_json(target, payload):
+            _log.warning("history write failed for %s", target)
+            full = False
+    except OSError as exc:
+        _log.warning("history write failed: %s", exc)
+        full = False
 
     _prune_history(history_limit)
-    return True
+    return SaveStatus.FULL if full else SaveStatus.PARTIAL
 
 
 def _prune_history(history_limit: int | None = None) -> None:
@@ -150,30 +180,52 @@ def latest_summary() -> dict[str, Any] | None:
     }
 
 
-def load_latest() -> DisplaySnapshot | None:
-    """Load latest.json; returns None on missing/corrupt/unsupported."""
-    data = read_json(latest_path())
+def _load_snapshot_file(path: Path) -> DisplaySnapshot | None:
+    """Read + validate one snapshot file; quarantine when unusable.
+
+    A file that exists but fails validation is moved aside via
+    ``quarantine_corrupt`` so corrupt data cannot linger forever and
+    mask later writes. Missing files simply return None.
+    """
+    if not path.is_file():
+        return None
+    data = read_json(path)
     if not snapshot_is_valid(data):
+        _log.warning("snapshot file %s invalid — quarantining", path)
+        quarantine_corrupt(path)
         return None
     return _from_dict(data)
 
 
+def load_latest() -> DisplaySnapshot | None:
+    """Load latest.json; returns None on missing/corrupt/unsupported."""
+    return _load_snapshot_file(latest_path())
+
+
+def _created_key(snap_obj: DisplaySnapshot, mtime: float) -> tuple:
+    """Sort key: ISO created_at desc, mtime as tiebreak."""
+    return (snap_obj.created_at or "", mtime)
+
+
 def list_history(limit: int | None = None) -> list[DisplaySnapshot]:
-    """Return recent snapshots, newest first."""
+    """Return recent snapshots, newest first (created_at order)."""
     limit = limit if limit and limit > 0 else HISTORY_LIMIT
-    out: list[DisplaySnapshot] = []
+    entries: list[tuple[DisplaySnapshot, float]] = []
     try:
-        files = sorted(history_dir().glob("*.json"),
-                       key=lambda p: p.stat().st_mtime, reverse=True)
+        files = list(history_dir().glob("*.json"))
     except OSError:
-        return out
-    for path in files[:limit]:
-        data = read_json(path)
-        if snapshot_is_valid(data):
-            snap = _from_dict(data)
-            if snap:
-                out.append(snap)
-    return out
+        return []
+    for path in files:
+        snap_obj = _load_snapshot_file(path)
+        if snap_obj is None:
+            continue
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            mtime = 0.0
+        entries.append((snap_obj, mtime))
+    entries.sort(key=lambda e: _created_key(e[0], e[1]), reverse=True)
+    return [s for s, _ in entries[:limit]]
 
 
 def _from_dict(data: dict[str, Any]) -> DisplaySnapshot | None:
@@ -257,22 +309,82 @@ def _monitor_from_dict(m: dict[str, Any]) -> Any:
     )
 
 
+def assess_snapshot(snapshot: DisplaySnapshot | None,
+                    live_topology: DisplayTopology | None = None
+                    ) -> dict[str, Any]:
+    """Classify a snapshot's usability — assessment only, never apply.
+
+    Distinguishes (Fase 3 / Deliverable D):
+    - ``valid``     — structurally sound, schema-compatible record
+    - ``usable``    — valid AND describes at least one monitor
+    - ``restorable``— usable AND every monitor carries geometry plus an
+                      addressable identity (hardware_key or device_path)
+    - ``stale``     — vs ``live_topology``: "current" | "partial" |
+                      "stale" | "unknown" (no live comparison made)
+
+    A snapshot is evidence; nothing here applies or schedules a restore.
+    """
+    result: dict[str, Any] = {
+        "valid": False, "usable": False, "restorable": False,
+        "stale": "unknown", "reasons": [],
+    }
+    if snapshot is None:
+        result["reasons"].append("missing_or_corrupt")
+        return result
+    if getattr(snapshot, "schema_version", None) != SCHEMA_VERSION:
+        result["reasons"].append("unsupported_schema")
+        return result
+    result["valid"] = True
+
+    monitors = list(getattr(snapshot.topology, "monitors", ()) or ())
+    if not monitors:
+        result["reasons"].append("empty_topology")
+        return result
+    result["usable"] = True
+
+    restorable = True
+    for m in monitors:
+        if not (m.width and m.height):
+            restorable = False
+            result["reasons"].append(f"missing_geometry:{m.name}")
+        ident = getattr(m, "identity", None)
+        key = (getattr(ident, "hardware_key", None)
+               or getattr(m, "device_path", None))
+        if not key:
+            restorable = False
+            result["reasons"].append(f"no_addressable_identity:{m.name}")
+    result["restorable"] = restorable
+
+    if live_topology is not None:
+        snap_keys = {((m.identity.hardware_key if m.identity else None)
+                      or m.device_path or m.name) for m in monitors}
+        live_keys = {((m.identity.hardware_key if m.identity else None)
+                      or m.device_path or m.name)
+                     for m in (live_topology.monitors or ())}
+        if not live_keys:
+            result["stale"] = "unknown"
+        elif snap_keys == live_keys:
+            result["stale"] = "current"
+        elif snap_keys & live_keys:
+            result["stale"] = "partial"
+        else:
+            result["stale"] = "stale"
+    return result
+
+
 def load_snapshot_by_id(snapshot_id: str) -> DisplaySnapshot | None:
     """Load a specific history snapshot by id."""
     safe = "".join(c for c in snapshot_id if c.isalnum() or c in "-_")
     if not safe:
         return None
-    data = read_json(history_dir() / f"{safe}.json")
-    if not snapshot_is_valid(data):
-        return None
-    return _from_dict(data)
+    return _load_snapshot_file(history_dir() / f"{safe}.json")
 
 
 def quarantine_corrupt(path: Path) -> Path | None:
     """Move an unreadable JSON file aside instead of deleting it."""
     try:
         target = Path(path)
-        if not target.exists():
+        if not target.is_file():
             return None
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         dest = target.with_name(f"{target.stem}.corrupt-{stamp}{target.suffix}")

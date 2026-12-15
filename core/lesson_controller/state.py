@@ -74,6 +74,8 @@ class LessonController:
         self._combined = None
         self._combined_fp = ""
         self._combined_sub = None
+        # Fase 2/beta.6 — shared display watcher hold (lesson-bound)
+        self._dg_watcher_held = False
 
     # ---------------------------------------------------------------
     # Fase 2.2 — display context + recommendations (read-only)
@@ -87,7 +89,62 @@ class LessonController:
                 lambda: DisplayContextAdapter())
             self._display_adapter = factory()
             self._subscribe_combined_source()
+            # Fase 2/beta.6: display intelligence is now actually in
+            # use — if a lesson is already running, the shared
+            # watcher must feed display.* events for it.
+            if self.snapshot().mode != LessonMode.IDLE:
+                self._acquire_display_watcher()
         return self._display_adapter
+
+    # ---------------------------------------------------------------
+    # Fase 2/beta.6 — lesson-bound shared display watcher
+    # ---------------------------------------------------------------
+
+    def _acquire_display_watcher(self) -> None:
+        """Hold the shared DisplayWatcher while a lesson runs.
+
+        The watcher is the ONLY producer of display.* events; without
+        it the DisplayContextAdapter can never see topology changes.
+        Reference-counted in core.display_guard.runtime — the Display
+        Guard app may hold it simultaneously.
+        """
+        if self._dg_watcher_held or self._closed:
+            return
+        try:
+            from core.display_guard import runtime as dg_runtime
+            dg_runtime.acquire()
+            self._dg_watcher_held = True
+        except Exception as exc:
+            _log.debug("display watcher acquire failed: %s", exc)
+
+    def _release_display_watcher(self) -> None:
+        if not self._dg_watcher_held:
+            return
+        self._dg_watcher_held = False
+        try:
+            from core.display_guard import runtime as dg_runtime
+            dg_runtime.release()
+        except Exception as exc:
+            _log.debug("display watcher release failed: %s", exc)
+
+    def _sync_display_watcher(self, prev_mode, new_mode) -> None:
+        """Start/stop the shared watcher on lesson lifecycle edges.
+
+        Only acts when the display adapter exists — pure lifecycle
+        use without display intelligence must not spin up detection.
+        """
+        if prev_mode == new_mode or self._display_adapter is None:
+            return
+        if new_mode == LessonMode.IDLE:
+            self._release_display_watcher()
+        elif prev_mode == LessonMode.IDLE:
+            self._acquire_display_watcher()
+            # Fresh topology for the new lesson — deferred, the
+            # transition itself never blocks on Windows detection.
+            try:
+                self._display_adapter.schedule_refresh()
+            except Exception:
+                pass
 
     def _subscribe_combined_source(self) -> None:
         """One-shot subscription so async display refreshes also update
@@ -359,6 +416,7 @@ class LessonController:
                 adapter.shutdown()
             except Exception:
                 pass
+        self._release_display_watcher()
 
     @property
     def closed(self) -> bool:
@@ -613,6 +671,7 @@ class LessonController:
                 _log.debug("on_commit failed: %s", exc)
         self._publish_events(events, previous, new_state)
         self._refresh_combined()
+        self._sync_display_watcher(previous.mode, new_state.mode)
         return result
 
     def _reject(self, name: str, state: LessonState,

@@ -17,11 +17,23 @@ import json
 from pathlib import Path
 from typing import Any
 
-from core.config import APP_DATA_DIR
+from core.config import data_root
 from core.storage import atomic_write, read_json
 
-CONFIG_PATH = Path(APP_DATA_DIR) / "display_guard.json"
 LEGACY_CONFIG_PATH = Path.home() / "MarwanaOS_DisplayGuard.json"
+
+
+def _config_path() -> Path:
+    return Path(data_root()) / "display_guard.json"
+
+
+def __getattr__(name: str):
+    # ``CONFIG_PATH`` stays import-compatible but resolves against the
+    # ACTIVE data root on every access, so sandboxed/test profiles that
+    # switch MARWANAOS_DATA_DIR after import still isolate correctly.
+    if name == "CONFIG_PATH":
+        return _config_path()
+    raise AttributeError(name)
 
 CONFIG_SCHEMA_VERSION = 1
 
@@ -46,7 +58,7 @@ DEFAULT_ENGINE_CONFIG: dict[str, Any] = {
 
 def load_raw() -> dict[str, Any]:
     """Load the whole config dict (legacy fallback aware)."""
-    path = CONFIG_PATH if CONFIG_PATH.exists() else LEGACY_CONFIG_PATH
+    path = _config_path() if _config_path().exists() else LEGACY_CONFIG_PATH
     if not path.exists():
         return {}
     data = read_json(path)
@@ -80,7 +92,7 @@ def save_engine_config(engine: dict[str, Any]) -> bool:
     raw.setdefault("config_schema_version", CONFIG_SCHEMA_VERSION)
     try:
         return atomic_write(
-            CONFIG_PATH,
+            _config_path(),
             json.dumps(raw, indent=4, ensure_ascii=False))
     except Exception:
         return False
