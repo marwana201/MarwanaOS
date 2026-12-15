@@ -2,6 +2,13 @@
 
 Used by CI so a single hanging test fails fast instead of consuming the
 whole job timeout. Exit code is non-zero if any test fails or times out.
+
+WP-REL-04B: de .venv/python-shim kan bij CreateProcess van de échte
+interpreter transient falen ("Unable to create process ... Only part of
+a ReadProcessMemory or WriteProcessMemory request was completed.",
+exit 101) — het testproces is dan NOOIT gestart. exclusively die
+gerichte fout krijgt een kleine retry; alle andere fouten lopen
+ongewijzigd door.
 """
 
 import os
@@ -12,6 +19,91 @@ from pathlib import Path
 
 TEST_DIR = Path(__file__).resolve().parent
 TIMEOUT_SECONDS = 180
+
+# Uitsluitend de transient Windows spawn-fout: shim CreateProcess faalt
+# voordat het testproces bestaat. Beide markers zijn vereist — zo kan
+# een test die zelf subprocess-fouten test nooit per ongeluk matchen.
+SPAWN_ERROR_MARKERS = (
+    "Unable to create process",
+    "ReadProcessMemory or WriteProcessMemory",
+)
+MAX_SPAWN_ATTEMPTS = 3          # 1 initieel + 2 retries
+SPAWN_RETRY_DELAY = 1.0         # seconden, begrensd
+
+
+def _is_transient_spawn_failure(returncode: int, stderr_text: str) -> bool:
+    """True alleen voor de exacte shim-CreateProcess-fout: niet-nul
+    exit én beide Windows-foutmarkers in stderr."""
+    if returncode == 0 or not stderr_text:
+        return False
+    return all(marker in stderr_text for marker in SPAWN_ERROR_MARKERS)
+
+
+def _replay_stderr(text) -> None:
+    """Schrijf gecaptureerde child-stderr door naar onze eigen stderr,
+    zodat unittest-output en faulthandler-dumps in de CI-log blijven."""
+    if not text:
+        return
+    try:
+        sys.stderr.write(text)
+        if not text.endswith("\n"):
+            sys.stderr.write("\n")
+        sys.stderr.flush()
+    except Exception:
+        pass
+
+
+def _spawn_command(test: Path) -> list:
+    # Wrap each test so faulthandler dumps all thread stacks shortly
+    # before the hard timeout — this pinpoints hangs in CI logs.
+    wrapper = (
+        "import faulthandler, runpy, sys;"
+        f"sys.path.insert(0, {str(TEST_DIR)!r});"
+        f"faulthandler.dump_traceback_later({TIMEOUT_SECONDS - 30}, exit=True);"
+        f"sys.argv=[{str(test)!r}];"
+        f"runpy.run_path({str(test)!r}, run_name='__main__')"
+    )
+    return [sys.executable, "-c", wrapper]
+
+
+def _run_one(test: Path, env: dict):
+    """Draai één testscript. Retourneert ``(returncode, elapsed,
+    attempts)``; ``returncode`` is ``None`` bij timeout.
+
+    Retry UITSLUITEND bij _is_transient_spawn_failure; bij elke
+    poging wordt de stderr van die poging bewaard en alleen de
+    allerlaatste wordt afgespeeld (geen duplicaat-foutregels)."""
+    start = time.monotonic()
+    last_stderr = ""
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            result = subprocess.run(
+                _spawn_command(test),
+                cwd=TEST_DIR.parent,
+                env=env,
+                timeout=TIMEOUT_SECONDS,
+                stdout=None,                 # stdout blijft live
+                stderr=subprocess.PIPE,      # detectie vereist capture
+                text=True,
+                errors="replace",
+            )
+        except subprocess.TimeoutExpired as exc:
+            _replay_stderr(getattr(exc, "stderr", None) or last_stderr)
+            return None, time.monotonic() - start, attempt
+        last_stderr = result.stderr or ""
+        rc = result.returncode
+        if (rc == 0
+                or not _is_transient_spawn_failure(rc, last_stderr)
+                or attempt >= MAX_SPAWN_ATTEMPTS):
+            break
+        print(f"   spawn-fout: transient CreateProcess-fout "
+              f"(poging {attempt}/{MAX_SPAWN_ATTEMPTS}) — "
+              f"retry over {SPAWN_RETRY_DELAY}s", flush=True)
+        time.sleep(SPAWN_RETRY_DELAY)
+    _replay_stderr(last_stderr)
+    return rc, time.monotonic() - start, attempt
 
 
 def main() -> int:
@@ -29,33 +121,17 @@ def main() -> int:
     failed = []
     for test in tests:
         print(f"== {test.name}", flush=True)
-        start = time.monotonic()
-        # Wrap each test so faulthandler dumps all thread stacks shortly
-        # before the hard timeout — this pinpoints hangs in CI logs.
-        wrapper = (
-            "import faulthandler, runpy, sys;"
-            f"sys.path.insert(0, {str(TEST_DIR)!r});"
-            f"faulthandler.dump_traceback_later({TIMEOUT_SECONDS - 30}, exit=True);"
-            f"sys.argv=[{str(test)!r}];"
-            f"runpy.run_path({str(test)!r}, run_name='__main__')"
-        )
-        try:
-            result = subprocess.run(
-                [sys.executable, "-c", wrapper],
-                cwd=TEST_DIR.parent,
-                env=env,
-                timeout=TIMEOUT_SECONDS,
-                capture_output=False,
-            )
-            elapsed = time.monotonic() - start
-            if result.returncode != 0:
-                failed.append(f"{test.name} (exit {result.returncode})")
-                print(f"   FAILED after {elapsed:.1f}s", flush=True)
-            else:
-                print(f"   ok ({elapsed:.1f}s)", flush=True)
-        except subprocess.TimeoutExpired:
+        rc, elapsed, attempts = _run_one(test, env)
+        note = f" ({attempts} pogingen)" if attempts > 1 else ""
+        if rc is None:
             failed.append(f"{test.name} (timeout {TIMEOUT_SECONDS}s)")
-            print(f"   TIMEOUT after {TIMEOUT_SECONDS}s", flush=True)
+            print(f"   TIMEOUT after {TIMEOUT_SECONDS:.0f}s{note}",
+                  flush=True)
+        elif rc != 0:
+            failed.append(f"{test.name} (exit {rc})")
+            print(f"   FAILED after {elapsed:.1f}s{note}", flush=True)
+        else:
+            print(f"   ok ({elapsed:.1f}s){note}", flush=True)
 
     print("-" * 60)
     if failed:
