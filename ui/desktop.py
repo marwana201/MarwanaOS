@@ -28,7 +28,8 @@ from core.notification_service import (
     notification_service,
 )
 from core.window_manager import go_home, set_taskbar
-from ui import glass
+from ui import a11y, glass
+from core.i18n import tr
 from ui.design import (
     ACCENT, BG_ALT, BG_DEEPEST, BORDER, DANGER, MUTED, PANEL, PANEL_ACTIVE,
     PANEL_HOVER, SUCCESS, TEXT, WARNING, animated_hover, font, style_scroll,
@@ -860,6 +861,11 @@ class Desktop:
         clock_frame.pack(side="right", padx=(0, 4), pady=9)
         # Battery glyph only appears when psutil can actually read one —
         # desktops without a battery simply never show the label.
+        # Virtual-desktop indicator ("▦ 1/2") — hidden unless the COM
+        # probe actually returns desktop info.
+        self.workspace_label = ctk.CTkLabel(
+            clock_frame, text="", font=font("micro"), text_color=MUTED)
+        self.workspace_label.pack(side="left", padx=(0, 8))
         self.battery_label = ctk.CTkLabel(
             clock_frame, text="", font=font("micro"), text_color=MUTED)
         self.battery_label.pack(side="left", padx=(0, 8))
@@ -872,6 +878,13 @@ class Desktop:
             _lbl.configure(cursor="hand2")
             _lbl.bind("<Button-1>", lambda _e: self.toggle_clock_panel())
         self._clock_win = None
+        # "Les nu"-banner — placed top-center by _tick_lesson_banner when a
+        # lesson is running or starts within 30 minutes.
+        self._lesson_banner = ctk.CTkLabel(
+            self.frame, text="", font=font("small", "bold"),
+            text_color=ACCENT, fg_color=PANEL, corner_radius=12,
+            border_width=1, border_color=BORDER)
+        self._lesson_banner._marwana_no_ctx = True
         self._tick_clock()
         self._fs_tb_job = self.master.after(800, self._poll_fullscreen_taskbar)
         self._render_taskbar_pins()
@@ -906,6 +919,8 @@ class Desktop:
                 self.date_label.configure(text=now.strftime("%d %b"))
             self._tick_greeting(now)
             self._tick_battery()
+            self._tick_workspace()
+            self._tick_lesson_banner(now)
         except Exception:
             pass
         try:
@@ -1021,6 +1036,69 @@ class Desktop:
                 mins = int((secsleft % 3600) // 60)
                 text += f" · {hours}u{mins:02d}m" if hours else f" · {mins}m"
             self.battery_label.configure(text=text, text_color=color)
+        except Exception:
+            pass
+
+    def _tick_workspace(self) -> None:
+        """Virtual-desktop indicator — only visible when the COM probe works."""
+        try:
+            lbl = getattr(self, "workspace_label", None)
+            if lbl is None or not lbl.winfo_exists():
+                return
+            from core.windows_desktops import desktops
+            info = desktops()
+            if info is None:
+                lbl.configure(text="")
+                return
+            cur, total = info
+            lbl.configure(text=f"▦ {cur}/{total}" if total > 1 else "")
+        except Exception:
+            pass
+
+    def _tick_lesson_banner(self, now=None) -> None:
+        """'Les nu'-banner: top-center label when a lesson starts soon.
+
+        Reads the same calendar.json the agenda surfaces use; shows the
+        next event starting within 30 minutes (or currently running).
+        """
+        try:
+            lbl = getattr(self, "_lesson_banner", None)
+            if lbl is None or not lbl.winfo_exists():
+                return
+            from core.data_store import read_json
+            events = read_json("calendar.json", []) or []
+            now = now or datetime.now()
+            today = now.strftime("%Y-%m-%d")
+            soonest, soonest_delta = None, None
+            for e in events:
+                if not isinstance(e, dict) or e.get("date") != today:
+                    continue
+                tstr = str(e.get("time", ""))
+                try:
+                    hh, mm = (int(p) for p in tstr.split(":")[:2])
+                except Exception:
+                    continue
+                delta = (hh * 60 + mm) - (now.hour * 60 + now.minute)
+                # -60..30 min window: running now or starting within 30 min.
+                if -60 <= delta <= 30 and (soonest_delta is None
+                                           or delta < soonest_delta):
+                    soonest, soonest_delta = e, delta
+            if soonest is None:
+                lbl.place_forget()
+                return
+            title = str(soonest.get("title", "") or "Les").strip()
+            if soonest_delta <= 0:
+                text = f"● {title} — bezig"
+                color = ACCENT
+            elif soonest_delta <= 30:
+                text = f"● {title} — over {soonest_delta} min"
+                color = WARNING if soonest_delta <= 10 else ACCENT
+            else:
+                lbl.place_forget()
+                return
+            lbl.configure(text=text, text_color=color)
+            if not lbl.winfo_ismapped():
+                lbl.place(relx=0.5, y=14, anchor="n")
         except Exception:
             pass
 
@@ -1246,7 +1324,7 @@ class Desktop:
             import uuid
             self.toast_manager.show_toast(Notification(
                 id=uuid.uuid4().hex[:12],
-                title="Lesassistent",
+                title=tr("desktop.lesson_assistant"),
                 message=message,
                 source_app="Lesassistent",
                 priority=NotificationPriority.LOW.value,
@@ -1299,7 +1377,7 @@ class Desktop:
         header.pack(fill="x", padx=16, pady=(14, 8))
         titles = ctk.CTkFrame(header, fg_color="transparent")
         titles.pack(side="left")
-        ctk.CTkLabel(titles, text="AGENDA", font=font("micro", "bold", mono=True),
+        ctk.CTkLabel(titles, text=tr("desktop.agenda_header"), font=font("micro", "bold", mono=True),
                      text_color=ACCENT).pack(anchor="w")
         _nl = {0: "maandag", 1: "dinsdag", 2: "woensdag", 3: "donderdag",
                4: "vrijdag", 5: "zaterdag", 6: "zondag"}
@@ -1311,10 +1389,12 @@ class Desktop:
                      text=f"{_nl[_now.weekday()]} {_now.day} "
                           f"{_months[_now.month - 1]}",
                      font=font("micro"), text_color=MUTED).pack(anchor="w")
-        ctk.CTkButton(header, text="✕", width=26, height=22, corner_radius=6,
+        _clock_close = ctk.CTkButton(header, text="✕", width=26, height=22, corner_radius=6,
                       fg_color="transparent", hover_color=PANEL_HOVER,
                       text_color=MUTED, font=font("small"),
-                      command=self.toggle_clock_panel).pack(side="right")
+                      command=self.toggle_clock_panel)
+        a11y.label_icon_button(_clock_close, tr("a11y.close"), tr("a11y.close_tip"))
+        _clock_close.pack(side="right")
 
         body = ctk.CTkScrollableFrame(panel, fg_color="transparent")
         body.pack(fill="both", expand=True, padx=10, pady=(0, 6))
@@ -1340,7 +1420,7 @@ class Desktop:
                          text_color=MUTED).pack(anchor="w", padx=8, pady=(8, 4))
             day_events = _day_events(offset)
             if not day_events:
-                ctk.CTkLabel(body, text="Geen afspraken",
+                ctk.CTkLabel(body, text=tr("desktop.no_appointments"),
                              font=font("small"), text_color=MUTED,
                              anchor="w").pack(anchor="w", padx=10, pady=2)
                 continue
@@ -1350,12 +1430,34 @@ class Desktop:
                 row.pack(fill="x", padx=4, pady=2)
                 ctk.CTkLabel(row, text="▦", font=font("small"),
                              text_color=ACCENT).pack(side="left", padx=(8, 6), pady=6)
-
+                tstr = str(ev.get("time", "") or "")
+                # Δ-time for today's events: "over 15 min" / "nu" /
+                # "gestart" — quiet relative hint next to the clock time.
+                delta_txt = ""
+                if offset == 0 and tstr:
+                    try:
+                        hh, mm = (int(p) for p in tstr.split(":")[:2])
+                        delta = (hh * 60 + mm) - \
+                            (_now.hour * 60 + _now.minute)
+                        if delta > 0:
+                            delta_txt = f"over {delta} min"
+                        elif delta == 0:
+                            delta_txt = "nu"
+                        elif delta > -60:
+                            delta_txt = "gestart"
+                    except Exception:
+                        pass
+                ctk.CTkLabel(row,
+                             text=(f"{tstr} · {delta_txt}" if delta_txt
+                                   else (tstr or "—")),
+                             font=font("micro", mono=True),
+                             text_color=ACCENT if delta_txt else MUTED,
+                             anchor="w").pack(side="left", padx=(0, 6), pady=6)
                 ctk.CTkLabel(row, text=str(ev.get("title", "Afspraak")),
                              font=font("small"), text_color=TEXT,
                              anchor="w").pack(side="left", fill="x", expand=True, padx=2, pady=6)
 
-        ctk.CTkButton(panel, text="Open agenda", height=32, corner_radius=10,
+        ctk.CTkButton(panel, text=tr("desktop.open_agenda"), height=32, corner_radius=10,
                       fg_color=PANEL_ACTIVE, hover_color=PANEL_HOVER,
                       border_width=1, border_color=BORDER, text_color=TEXT,
                       font=font("small", "bold"),
@@ -1701,6 +1803,19 @@ class Desktop:
                          command=self.master._open_settings)
         menu.add_command(label="Open vensters",
                          command=self.toggle_window_overview)
+        # Classroom UX 3.3 — presentation/focus environments.
+        _pm_state = self.presentation_mode_state()
+        _pm_mark = "✓ " if _pm_state != "normal" else "   "
+        menu.add_command(
+            label=_pm_mark + "Presentatiemodus",
+            command=self.toggle_presentation_mode)
+        menu.add_command(
+            label=("✓ " if _pm_state == "focus" else "   ")
+                   + "Focusmodus",
+            command=self.toggle_focus_mode)
+        if _pm_state != "normal":
+            menu.add_command(label="Kaart af — normale bureaublad",
+                             command=self.exit_presentation_mode)
         menu.add_command(label="Meldingen",
                          command=self.toggle_notification_center)
         # Taskbar 8.2/8.3 — glass effect + transparency presets (same
@@ -2349,6 +2464,104 @@ class Desktop:
         if opening:
             self._close_sibling_panels("overview")
         wo.toggle()
+
+    # ========================================================
+    # PRESENTATION & FOCUS MODE (Classroom UX 3.3)
+    # ========================================================
+
+    def _pm(self):
+        """Presentation-mode controller (lazy import)."""
+        try:
+            from core.presentation_mode import get_controller
+            return get_controller()
+        except Exception:
+            return None
+
+    def _pm_wire_hooks(self, pm) -> None:
+        """Wire widget/taskbar hide-show callbacks once."""
+        if getattr(self, "_pm_hooks_wired", False):
+            return
+        self._pm_hooks_wired = True
+
+        def _hide_widgets():
+            if self.surface is None:
+                return False
+            return pm.hide_all_widgets(
+                self.surface.instances,
+                render=self.surface.render_all)
+
+        def _show_widgets():
+            if self.surface is None:
+                return False
+            return pm.show_all_widgets(
+                self.surface.instances,
+                render=self.surface.render_all)
+
+        pm.set_widget_hooks(_hide_widgets, _show_widgets)
+        # Taskbar hide is opt-in only (acrylic twin is fragile) —
+        # hook registered but enter() defaults hide_taskbar=False.
+        def _hide_taskbar():
+            try:
+                self.taskbar.pack_forget()
+                return True
+            except Exception:
+                return False
+
+        def _show_taskbar():
+            try:
+                self._layout_taskbar()
+                return True
+            except Exception:
+                return False
+
+        pm.set_taskbar_hooks(_hide_taskbar, _show_taskbar)
+
+    def toggle_presentation_mode(self) -> None:
+        """Enter/exit Presentation Mode.
+
+        Target = currently active managed window (the app the
+        teacher is looking at). Non-target windows keep running —
+        z-order keeps the maximized target on top; minimizing
+        others is opt-in via minimize_others=False default.
+        """
+        pm = self._pm()
+        if pm is None:
+            return
+        self._pm_wire_hooks(pm)
+        if pm.is_presentation:
+            pm.exit()
+            return
+        # Switch from FOCUS → PRESENTATION exits focus first
+        # (controller handles mode-switch internally).
+        target = None
+        try:
+            from core.window_manager import _active_window
+            target = _active_window()
+        except Exception:
+            pass
+        pm.enter("presentation", target_window=target,
+                 minimize_others=False, hide_widgets=True,
+                 hide_taskbar=False)
+
+    def toggle_focus_mode(self) -> None:
+        """Enter/exit Focus Mode — chrome reduction, windows stay."""
+        pm = self._pm()
+        if pm is None:
+            return
+        self._pm_wire_hooks(pm)
+        pm.toggle("focus", hide_widgets=True)
+
+    def exit_presentation_mode(self) -> None:
+        """Explicit exit — always returns to NORMAL."""
+        pm = self._pm()
+        if pm is not None and pm.is_active:
+            pm.exit()
+
+    def presentation_mode_state(self) -> str:
+        """Current mode string for menu labels."""
+        pm = self._pm()
+        return pm.mode.value if pm is not None else "normal"
+
 
     # ========================================================
     # START MENU

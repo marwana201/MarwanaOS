@@ -11,7 +11,8 @@ from core.window_manager import (
     OPEN_WINDOWS, _activate_window, _window_alive, close_managed_window,
     minimize_window, restore_window,
 )
-from ui import glass
+from ui import a11y, glass
+from core.i18n import tr
 from ui.design import (
     ACCENT, BG, BORDER, MUTED, PANEL, PANEL_ACTIVE, PANEL_HOVER, TEXT,
     font, primary, section_label, style_scroll,
@@ -48,10 +49,12 @@ class WindowOverview:
         ctk.CTkLabel(header, text="OPEN VENSTERS",
                      font=font("micro", "bold", mono=True),
                      text_color=ACCENT).pack(side="left")
-        ctk.CTkButton(header, text="✕", width=28, height=24, corner_radius=6,
+        _wo_close = ctk.CTkButton(header, text="✕", width=28, height=24, corner_radius=6,
                       fg_color="transparent", hover_color=PANEL_HOVER,
                       text_color=MUTED, font=font("small"),
-                      command=self.close).pack(side="right")
+                      command=self.close)
+        a11y.label_icon_button(_wo_close, tr("a11y.close"), tr("a11y.close_tip"))
+        _wo_close.pack(side="right")
 
         scroll = ctk.CTkScrollableFrame(panel, fg_color="transparent")
         style_scroll(scroll)
@@ -60,10 +63,13 @@ class WindowOverview:
         self._sel = 0
         self._render(scroll)
 
-        panel.bind("<Escape>", lambda _e: self.close())
-        panel.bind("<Up>", self._nav)
-        panel.bind("<Down>", self._nav)
-        panel.bind("<Return>", self._activate_selected)
+        # Bind on the toplevel, not the glass panel: CTkFrame.bind proxies
+        # to a focusless canvas, so these keys never fired. The toplevel is
+        # in every descendant's bindtags.
+        self._win.bind("<Escape>", lambda _e: self.close())
+        self._win.bind("<Up>", self._nav)
+        self._win.bind("<Down>", self._nav)
+        self._win.bind("<Return>", self._activate_selected)
 
         # Centered on the monitor, clamped inside bounds and shifted up
         # when it would cover the taskbar — physical px via the shared
@@ -228,6 +234,74 @@ class WindowOverview:
                 height=26, width=52, fg_color="#3A2230", hover_color="#4A2A3C",
                 text_color="#FF9B9B").pack(side="right", padx=3)
 
+        # Drag-to-move: pulling a card moves the real window with the
+        # cursor (like PowerToys FancyZones-lite). Minimized windows
+        # have no on-screen geometry — they stay click-only.
+        if not minimized:
+            self._bind_card_drag(card, window)
+
+    def _bind_card_drag(self, card, window):
+        """Bind drag on the card and its non-button descendants."""
+        state = {"start": None, "moved": False, "orig": None}
+
+        def _press(event):
+            state["start"] = (event.x_root, event.y_root)
+            state["moved"] = False
+            state["orig"] = None
+
+        def _motion(event):
+            st = state["start"]
+            if st is None:
+                return
+            dx, dy = event.x_root - st[0], event.y_root - st[1]
+            if not state["moved"] and abs(dx) + abs(dy) < 6:
+                return
+            state["moved"] = True
+            try:
+                if str(window.state()) == "iconic":
+                    return
+                if state["orig"] is None:
+                    state["orig"] = (window.winfo_rootx(),
+                                     window.winfo_rooty())
+                ox, oy = state["orig"]
+                w, h = window.winfo_width(), window.winfo_height()
+                nx = max(0, min(window.winfo_screenwidth() - w, ox + dx))
+                ny = max(0, min(window.winfo_screenheight() - h, oy + dy))
+                window.geometry(f"{w}x{h}+{nx}+{ny}")
+                try:
+                    window.lift()
+                except Exception:
+                    pass
+            except Exception:
+                pass
+
+        def _release(event):
+            state["start"] = None
+            moved = state["moved"]
+            state["moved"] = False
+            state["orig"] = None
+            if not moved:
+                # Plain click on the card body = focus the window.
+                try:
+                    _activate_window(window)
+                except Exception:
+                    pass
+                self.close()
+
+        def walk(widget):
+            try:
+                if isinstance(widget, ctk.CTkButton):
+                    return  # buttons keep their own click behavior
+                widget.bind("<Button-1>", _press)
+                widget.bind("<B1-Motion>", _motion)
+                widget.bind("<ButtonRelease-1>", _release)
+            except Exception:
+                pass
+            for child in widget.winfo_children():
+                walk(child)
+
+        walk(card)
+
     def _act(self, window, fn):
         try:
             fn(window)
@@ -243,11 +317,13 @@ class WindowOverview:
                 ctk.CTkLabel(header, text="OPEN VENSTERS",
                              font=font("micro", "bold", mono=True),
                              text_color=ACCENT).pack(side="left")
-                ctk.CTkButton(header, text="✕", width=28, height=24,
+                _wo_close2 = ctk.CTkButton(header, text="✕", width=28, height=24,
                               corner_radius=6, fg_color="transparent",
                               hover_color=PANEL_HOVER, text_color=MUTED,
                               font=font("small"),
-                              command=self.close).pack(side="right")
+                              command=self.close)
+                a11y.label_icon_button(_wo_close2, tr("a11y.close"), tr("a11y.close_tip"))
+                _wo_close2.pack(side="right")
                 scroll = ctk.CTkScrollableFrame(self.panel, fg_color="transparent")
                 style_scroll(scroll)
                 scroll.pack(fill="both", expand=True, padx=12, pady=(0, 12))

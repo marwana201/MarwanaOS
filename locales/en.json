@@ -456,6 +456,8 @@
  "dl.lesson_status_desc": "Current lesson and quick lesson actions",
  "dl.math_access": "Calculator",
  "dl.math_access_desc": "Quick access to Calculator",
+ "dl.ai_access": "MarwanAI",
+ "dl.ai_access_desc": "Quick access to MarwanAI",
  "dl.math_ref": "Math reference",
  "dl.math_ref_desc": "Compact overview of math formulas",
  "dl.notes_access": "Notes",

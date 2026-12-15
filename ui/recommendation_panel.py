@@ -179,8 +179,10 @@ class RecommendationPanel:
             self._body = ctk.CTkFrame(panel, fg_color="transparent")
             self._body.pack(fill="both", expand=True,
                             padx=12, pady=10)
-            panel.bind("<Escape>",
-                       lambda _e: self._close_taskbar())
+            # Toplevel bind: panel is a CTkFrame whose bind() proxies to a
+            # focusless canvas — key events never reach it.
+            win.bind("<Escape>",
+                     lambda _e: self._close_taskbar())
         finally:
             self._creating = False
         # No focus steal: overrideredirect toplevels receive clicks

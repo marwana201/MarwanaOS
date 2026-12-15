@@ -456,6 +456,8 @@
  "dl.lesson_status_desc": "Huidige les en snelle les-acties",
  "dl.math_access": "Rekenmachine",
  "dl.math_access_desc": "Snelle toegang tot de Rekenmachine",
+ "dl.ai_access": "MarwanAI",
+ "dl.ai_access_desc": "Snelle toegang tot MarwanAI",
  "dl.math_ref": "Rekenreferentie",
  "dl.math_ref_desc": "Compact overzicht van rekenformules",
  "dl.notes_access": "Notities",

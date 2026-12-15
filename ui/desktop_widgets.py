@@ -12,11 +12,14 @@ from datetime import datetime
 from core.config import load_config
 from core.desktop_layout import (
     add_widget, configure_widget, default_layout, load_saved_layout,
-    move_widget, persist_layout, remove_widget, reset_widget_config,
+    move_widget, persist_layout, remove_widget, rename_widget,
+    reset_widget_config,
     resize_widget, set_widget_visible, starter_layout, validate_layout,
     widget_def,
 )
-from ui import glass
+from ui import a11y, glass
+from ui.dialogs import open_dialog
+from core.i18n import tr
 from ui.design import (
     ACCENT, BG, BG_DEEPEST, BORDER, DANGER, MUTED, PANEL, PANEL_ACTIVE,
     PANEL_HOVER, TEXT,
@@ -223,6 +226,13 @@ class DesktopSurface:
             self._persist()
         return ok
 
+    def rename(self, iid, label) -> bool:
+        ok = rename_widget(self.instances, iid, label)
+        if ok:
+            self.refresh_widget(iid)
+            self._persist()
+        return ok
+
     def reset_config(self, iid) -> bool:
         ok = reset_widget_config(self.instances, iid)
         if ok:
@@ -383,15 +393,16 @@ class WidgetFrame:
             hdr = ctk.CTkFrame(self.frame, fg_color=PANEL_ACTIVE, corner_radius=0,
                                height=24)
             hdr.pack(side="top", fill="x")
-            ctk.CTkLabel(hdr, text=f"⠿  {self.defn.name if self.defn else self.inst['wid']}",
+            ctk.CTkLabel(hdr, text=f"⠿  {self.display_name()}",
                          font=font("micro", "bold"), text_color=ACCENT).pack(
                 side="left", padx=8)
             if self.defn and self.defn.removable:
-                ctk.CTkButton(hdr, text="✕", width=22, height=18, corner_radius=5,
+                _rm = ctk.CTkButton(hdr, text="✕", width=22, height=18, corner_radius=5,
                               fg_color="transparent", hover_color="#5A2A33",
                               text_color=MUTED, font=font("micro"),
-                              command=lambda: self.surface.remove(self.iid)
-                              ).pack(side="right", padx=4, pady=3)
+                              command=lambda: self.surface.remove(self.iid))
+                a11y.label_icon_button(_rm, tr("a11y.remove_widget"))
+                _rm.pack(side="right", padx=4, pady=3)
             self._edit_header = hdr
             self._bind_drag(hdr)
             if self.defn and self.defn.resizable:
@@ -522,13 +533,10 @@ class WidgetFrame:
         walk(self.frame)
 
     def _on_widget_rc(self, event):
-        if self.surface.editing:
-            self._widget_menu(event)
-        else:
-            try:
-                self.surface.desktop._desktop_context_menu(event, force=True)
-            except Exception:
-                pass
+        # Widgets get their own menu in both modes — right-click on a
+        # desktop "icon" offers rename/remove directly (the generic
+        # desktop menu stays reachable via empty wallpaper).
+        self._widget_menu(event)
 
     def _widget_menu(self, event):
         from tkinter import Menu
@@ -540,6 +548,10 @@ class WidgetFrame:
                 pass
         menu = Menu(self.frame, tearoff=False)
         defn = self.defn
+        # Rename — display label stored in cfg, falls back to defn.name.
+        menu.add_command(
+            label="Hernoemen…",
+            command=lambda: self._rename())
         if defn and defn.configurable:
             if self.inst["wid"] == "clock":
                 hour24 = self.inst["cfg"].get("hour24", True)
@@ -548,11 +560,11 @@ class WidgetFrame:
                     command=lambda: self.surface.configure(self.iid, hour24=not hour24))
                 show_date = self.inst["cfg"].get("show_date", True)
                 menu.add_command(
-                    label="Datum verbergen" if show_date else "Datum tonen",
+                    label=tr("dw.hide_date") if show_date else tr("dw.show_date"),
                     command=lambda: self.surface.configure(self.iid, show_date=not show_date))
         if defn and defn.removable:
             menu.add_separator()
-            menu.add_command(label="Widget verwijderen",
+            menu.add_command(label=tr("dw.remove_widget"),
                              command=lambda: self.surface.remove(self.iid))
         menu.add_command(label="Info",
                          command=lambda: self._show_info())
@@ -573,6 +585,21 @@ class WidgetFrame:
         except Exception:
             pass
 
+    def display_name(self) -> str:
+        return (self.inst.get("label")
+                or (self.defn.name if self.defn else self.inst["wid"]))
+
+    def _rename(self):
+        from tkinter import simpledialog
+        try:
+            name = simpledialog.askstring(
+                tr("dw.rename_widget"), tr("dw.name_label"),
+                initialvalue=self.display_name(), parent=self.frame)
+        except Exception:
+            return
+        if name is not None:
+            self.surface.rename(self.iid, name.strip() or None)
+
     def _destroy_wctx(self, menu) -> None:
         try:
             menu.destroy()
@@ -585,11 +612,10 @@ class WidgetFrame:
         defn = self.defn
         text = (f"{defn.name}\n{defn.description}\nCategorie: {defn.category}"
                 if defn else self.inst["wid"])
-        win = ctk.CTkToplevel(self.frame)
-        win.title("Widget-info")
-        win.geometry("340x160")
+        win = open_dialog(self.frame, title="Widget-info",
+                          geometry="340x160", modal=False,
+                          escape_closes=True, resizable=True)
         win.configure(fg_color=BG)
-        win.transient(self.surface.desktop.master)
         ctk.CTkLabel(win, text=text, font=font("body"), text_color=TEXT,
                      justify="left", wraplength=300).pack(padx=20, pady=20)
 
@@ -628,15 +654,22 @@ def _tick_clock(wf, _count):
 def _build_agenda(wf: WidgetFrame):
     pad = wf._pad()
     section_label(pad, "Vandaag", text_color=MUTED).pack(anchor="w", pady=(0, 6))
-    box = ctk.CTkScrollableFrame(pad, fg_color="transparent", height=10)
-    style_scroll(box)
+    box = ctk.CTkFrame(pad, fg_color="transparent")
     box.pack(fill="both", expand=True)
     wf._agenda_box = box
     _TICKS["agenda"] = (_tick_agenda, 60)
     _tick_agenda(wf, 0)
+    try:
+        primary(pad, tr("dw.open_agenda"),
+                lambda: wf.surface.desktop._open_calendar_app(),
+                height=28).pack(fill="x", pady=(6, 0))
+    except Exception:
+        pass
 
 
 def _tick_agenda(wf, _count):
+    """Mini-agenda: the next 3 upcoming events (today + tomorrow) with
+    a quiet Δ-time hint ("over 15 min" / "nu" / "gestart")."""
     from core.data_store import read_json
     box = wf._agenda_box
     for child in box.winfo_children():
@@ -645,41 +678,68 @@ def _tick_agenda(wf, _count):
         events = read_json("calendar.json", []) or []
     except Exception:
         events = []
-    today = datetime.now().date()
-    # Compact upcoming overview: today + tomorrow, soonest first.
-    days = [(today, "Vandaag"), (today.fromordinal(today.toordinal() + 1),
-                                 "Morgen")]
-    shown = 0
-    for day, label in days:
+    now = datetime.now()
+    today = now.date()
+    # Flatten today+tomorrow into (sort_key, day_label, event) tuples.
+    upcoming = []
+    for offset, label in ((0, "Vandaag"), (1, "Morgen")):
+        day = today.fromordinal(today.toordinal() + offset)
         key = day.isoformat()
-        todays = [e for e in events
-                  if isinstance(e, dict) and e.get("date") == key]
-        todays.sort(key=lambda e: str(e.get("time", "")))
-        if not todays:
-            continue
-        section_label(box, label, text_color=MUTED).pack(
-            anchor="w", pady=(6 if shown else 0, 2))
-        for e in todays:
-            if shown >= 8:
-                break
-            title = str(e.get("title", "(")).strip() or "(naamloos)"
-            when = str(e.get("time", ""))
-            # Blueprint 5.0: two-part event row — muted time column,
-            # primary title; no nested card per event.
-            row = ctk.CTkFrame(box, fg_color="transparent")
-            row.pack(fill="x", pady=2)
-            ctk.CTkLabel(row, text=when or "—", width=44,
-                         font=font("small", mono=True),
-                         text_color=MUTED, anchor="w").pack(side="left")
-            ctk.CTkLabel(row, text=title, font=font("small"),
-                         text_color=TEXT, anchor="w",
-                         wraplength=300, justify="left").pack(
-                side="left", fill="x", expand=True)
-            shown += 1
-    if shown == 0:
-        ctk.CTkLabel(box, text="Geen afspraken de komende twee dagen",
+        for e in events:
+            if not isinstance(e, dict) or e.get("date") != key:
+                continue
+            tstr = str(e.get("time", "") or "")
+            try:
+                hh, mm = (int(p) for p in tstr.split(":")[:2])
+            except Exception:
+                hh = mm = -1
+            delta = None
+            if offset == 0 and hh >= 0:
+                delta = (hh * 60 + mm) - (now.hour * 60 + now.minute)
+            sort = (day.toordinal(), hh if hh >= 0 else 24 * 60)
+            upcoming.append((sort, label, e, tstr, delta))
+    upcoming.sort(key=lambda t: t[0])
+    if not upcoming:
+        ctk.CTkLabel(box, text=tr("dw.no_appointments"),
                      font=font("small"), text_color=MUTED).pack(
             anchor="w", pady=6)
+        wf._bind_context()
+        return
+    last_label = None
+    shown = 0
+    for _sort, label, e, tstr, delta in upcoming:
+        if shown >= 3:
+            break
+        if label != last_label:
+            section_label(box, label, text_color=MUTED).pack(
+                anchor="w", pady=(4 if shown else 0, 2))
+            last_label = label
+        title = str(e.get("title", "(")).strip() or "(naamloos)"
+        # Δ-hint: only meaningful for today's events.
+        if delta is not None and delta > 0:
+            hint = (f"over {delta // 60}u{delta % 60:02d}m"
+                    if delta >= 60 else f"over {delta} min")
+            hint_color = ACCENT if delta > 15 else WARNING
+        elif delta == 0:
+            hint, hint_color = "nu", ACCENT
+        elif delta is not None and delta > -60:
+            hint, hint_color = "gestart", MUTED
+        else:
+            hint, hint_color = "", MUTED
+        row = ctk.CTkFrame(box, fg_color="transparent")
+        row.pack(fill="x", pady=2)
+        ctk.CTkLabel(row, text=tstr or "—", width=40,
+                     font=font("small", mono=True),
+                     text_color=MUTED, anchor="w").pack(side="left")
+        ctk.CTkLabel(row, text=title, font=font("small"),
+                     text_color=TEXT, anchor="w",
+                     wraplength=200, justify="left").pack(
+            side="left", fill="x", expand=True, padx=(4, 0))
+        if hint:
+            ctk.CTkLabel(row, text=hint, font=font("micro"),
+                         text_color=hint_color, anchor="e").pack(
+                side="right")
+        shown += 1
     wf._bind_context()
 
 
@@ -716,12 +776,12 @@ def self_launch(wf: WidgetFrame, app_def):
 
 def _build_favorites(wf: WidgetFrame):
     names = load_config().get("favorites", [])
-    _app_buttons(wf, names, "Geen favorieten — markeer apps met ★ in het Startmenu.")
+    _app_buttons(wf, names, tr("dw.no_favorites"))
 
 
 def _build_recents(wf: WidgetFrame):
     names = load_config().get("recent_apps", [])
-    _app_buttons(wf, names, "Nog geen recente applicaties.")
+    _app_buttons(wf, names, tr("dw.no_recents"))
 
 
 def _build_notifications(wf: WidgetFrame):
@@ -752,7 +812,7 @@ def _tick_notifications(wf, _count):
         child.destroy()
     notes = notification_service.get_notifications()[:4]
     if not notes:
-        ctk.CTkLabel(box, text="Geen meldingen", font=font("small"),
+        ctk.CTkLabel(box, text=tr("dw.no_notifications"), font=font("small"),
                      text_color=MUTED).pack(anchor="w", pady=4)
         wf._bind_context()
         return
@@ -809,7 +869,7 @@ def _build_app_launch(wf: WidgetFrame):
     registry = wf.surface.desktop.registry
     app_def = registry.by_name(app_name) if app_name else None
     if app_def is None:
-        ctk.CTkLabel(pad, text="App niet beschikbaar", font=font("small"),
+        ctk.CTkLabel(pad, text=tr("dw.app_unavailable"), font=font("small"),
                      text_color=MUTED, wraplength=220,
                      justify="left").pack(anchor="w", pady=8)
         return
@@ -828,7 +888,7 @@ def _build_app_launch(wf: WidgetFrame):
 # ---------------------------------------------------------------------------
 
 QN_NOTE_ID = "widget:quick_notes"
-QN_TITLE = "Snelle notitie"
+QN_TITLE = tr("dw.quick_note")
 
 
 def _qn_load_body():
@@ -1019,7 +1079,7 @@ def _tick_classroom_timer(wf, _count):
 # ---------------------------------------------------------------------------
 
 _MATH_REF_LINES = (
-    "Procenten        deel / geheel × 100",
+    tr("dw.pct_hint"),
     "Breuken         a/b + c/d = (ad + bc) / bd",
     "Machten         aᵐ · aⁿ = aᵐ⁺ⁿ",
     "Wortels         √(a·b) = √a · √b",
@@ -1056,6 +1116,210 @@ def _fill_math_ref(wf):
             anchor="w", pady=1)
 
 
+# ---------------------------------------------------------------------------
+# Lesson Status — Classroom Home core widget. Read-only view of the public
+# lesson-context facade plus buttons that call real existing contracts:
+# lesson pause/resume through the LessonController singleton, desktop
+# Presentation/Focus modes through core.presentation_mode, and "prepare"
+# through the normal app-launch path (MARWANA CHAT hosts the lesson workflow).
+# Updates are event-driven via subscribe_lifecycle — no polling.
+# ---------------------------------------------------------------------------
+
+_LS_STATUS = {
+    "idle":      ("Geen les actief", MUTED),
+    "preparing": (tr("dw.ls_preparing"), ACCENT),
+    "active":    ("Les actief", ACCENT),
+    "paused":    ("Les gepauzeerd", DANGER),
+    "ending":    (tr("dw.ls_ending"), MUTED),
+}
+_LS_ENV = {
+    "laptop":             "Laptop",
+    "presentation":       "Presentatie",
+    "interactive_board":  tr("dw.ls_board"),
+}
+
+
+def _ls_snapshot_safe():
+    try:
+        from core import lesson_context as lc
+        return lc.snapshot()
+    except Exception:
+        return None
+
+
+def _ls_controller_safe():
+    try:
+        from core.lesson_controller import get_controller
+        return get_controller()
+    except Exception:
+        return None
+
+
+def _ls_mode_safe():
+    try:
+        from core.presentation_mode import get_controller
+        return get_controller()
+    except Exception:
+        return None
+
+
+def _ls_key(snap):
+    if snap is None:
+        return "unavailable"
+    if snap.is_idle:
+        return "idle"
+    if snap.mode == "preparing":
+        return "preparing"
+    if snap.mode == "paused":
+        return "paused"
+    if snap.mode == "ending":
+        return "ending"
+    return "active"
+
+
+def _ls_refresh(wf):
+    body = getattr(wf, "_ls_body", None)
+    if body is None:
+        return
+    for child in body.winfo_children():
+        child.destroy()
+    snap = _ls_snapshot_safe()
+    key = _ls_key(snap)
+    label, color = _LS_STATUS.get(key, (tr("dw.unavailable"), MUTED))
+    ctk.CTkLabel(body, text=label, font=font("body", "bold"),
+                 text_color=color, anchor="w").pack(anchor="w")
+    env = getattr(snap, "environment", None) if snap else None
+    env_label = _LS_ENV.get(env or "")
+    if env_label and key not in ("idle", "unavailable"):
+        ctk.CTkLabel(body, text=f"Omgeving: {env_label}",
+                     font=font("micro"), text_color=MUTED,
+                     anchor="w").pack(anchor="w", pady=(1, 0))
+
+    row = ctk.CTkFrame(body, fg_color="transparent")
+    row.pack(fill="x", pady=(6, 0))
+
+    def _note(msg):
+        getattr(wf, "_ls_note", None) and getattr(wf, "_ls_note").configure(
+            text=msg)
+
+    def _btn(text, cmd, primary_=False):
+        return primary(row, text, cmd, height=26,
+                        fg_color=ACCENT if primary_ else PANEL,
+                        hover_color=PANEL_ACTIVE if not primary_ else None,
+                        text_color=TEXT if not primary_ else BG_DEEPEST,
+                        font=font("micro", "bold"))
+
+    ctl = _ls_controller_safe()
+    pm = _ls_mode_safe()
+
+    if key == "idle":
+        registry = wf.surface.desktop.registry
+        app_def = registry.by_name("MarwanAI") if registry else None
+        if app_def is not None:
+            _btn("Les voorbereiden",
+                 lambda d=app_def: self_launch(wf, d), primary_=True
+                 ).pack(side="left", fill="x", expand=True, padx=(0, 3))
+        else:
+            ctk.CTkLabel(body, text=tr("dw.ls_via_chat"),
+                         font=font("micro"), text_color=MUTED,
+                         anchor="w").pack(anchor="w", pady=(4, 0))
+    elif key == "active" and ctl is not None:
+        _btn("Pauzeren", lambda: _ls_pause(wf, ctl)
+             ).pack(side="left", fill="x", expand=True, padx=(0, 3))
+    elif key == "paused" and ctl is not None:
+        _btn("Hervatten", lambda: _ls_resume(wf, ctl), primary_=True
+             ).pack(side="left", fill="x", expand=True, padx=(0, 3))
+
+    if key in ("active", "paused") and pm is not None:
+        mode_name = pm.mode.value if hasattr(pm.mode, "value") else str(pm.mode)
+        if mode_name in ("normal", ""):
+            _btn("Presentatie", lambda: _ls_enter(wf, pm, "presentation")
+                 ).pack(side="left", fill="x", expand=True, padx=(3, 0))
+            _btn("Focus", lambda: _ls_enter(wf, pm, "focus")
+                 ).pack(side="left", fill="x", expand=True, padx=(3, 0))
+        else:
+            _btn("Desktop", lambda: _ls_exit(wf, pm), primary_=True
+                 ).pack(side="left", fill="x", expand=True, padx=(3, 0))
+
+    wf._ls_note = ctk.CTkLabel(body, text="", font=font("micro"),
+                               text_color=DANGER, anchor="w")
+    wf._ls_note.pack(anchor="w", pady=(2, 0))
+
+
+def _ls_fail(wf, msg):
+    note = getattr(wf, "_ls_note", None)
+    if note is not None:
+        note.configure(text=msg)
+
+
+def _ls_pause(wf, ctl):
+    try:
+        res = ctl.pause_lesson()
+        if not getattr(res, "success", True):
+            _ls_fail(wf, tr("dw.ls_pause_noperm"))
+    except Exception:
+        _ls_fail(wf, tr("dw.ls_pause_fail"))
+
+
+def _ls_resume(wf, ctl):
+    try:
+        res = ctl.resume_lesson()
+        if not getattr(res, "success", True):
+            _ls_fail(wf, tr("dw.ls_resume_noperm"))
+    except Exception:
+        _ls_fail(wf, tr("dw.ls_resume_fail"))
+
+
+def _ls_enter(wf, pm, mode):
+    try:
+        res = pm.enter(mode)
+        if not getattr(res, "ok", False):
+            _ls_fail(wf, f"{mode.capitalize()} niet mogelijk")
+    except Exception:
+        _ls_fail(wf, f"{mode.capitalize()} mislukt")
+
+
+def _ls_exit(wf, pm):
+    try:
+        pm.exit()
+    except Exception:
+        _ls_fail(wf, "Terug naar desktop mislukt")
+
+
+def _build_lesson_status(wf: WidgetFrame):
+    pad = wf._pad()
+    body = ctk.CTkFrame(pad, fg_color="transparent")
+    body.pack(fill="both", expand=True)
+    wf._ls_body = body
+
+    def _on_event(_ev):
+        try:
+            wf.frame.after_idle(lambda: _ls_refresh(wf))
+        except Exception:
+            pass
+
+    try:
+        from core import lesson_context as lc
+        wf._ls_sub = lc.subscribe_lifecycle(_on_event)
+    except Exception:
+        wf._ls_sub = None
+
+    wf._on_destroy = lambda: _ls_unsub(wf)
+    _ls_refresh(wf)
+
+
+def _ls_unsub(wf):
+    sub = getattr(wf, "_ls_sub", None)
+    if sub is None:
+        return
+    try:
+        from core import lesson_context as lc
+        lc.unsubscribe(sub)
+    except Exception:
+        pass
+    wf._ls_sub = None
+
+
 _BUILDERS = {
     "clock": _build_clock,
     "agenda": _build_agenda,
@@ -1065,6 +1329,7 @@ _BUILDERS = {
     "system": _build_system,
     "quick_notes": _build_quick_notes,
     "classroom_timer": _build_classroom_timer,
+    "lesson_status": _build_lesson_status,
     "math_quickref": _build_math_quickref,
     "ai_access": _build_app_launch,
     "notes_access": _build_app_launch,

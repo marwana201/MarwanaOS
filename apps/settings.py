@@ -1365,6 +1365,8 @@ def open_settings(app, page=None):
         notifs_sound = ctk.BooleanVar(value=notif_cfg.get("sound", False))
         notifs_duration = ctk.StringVar(value=str(int(notif_cfg.get("display_duration_seconds", 4.0))))
         notif_history = ctk.BooleanVar(value=notif_cfg.get("keep_history", True))
+        notif_classroom_quiet = ctk.BooleanVar(
+            value=notif_cfg.get("classroom_quiet", True))
         notif_max_history = ctk.StringVar(value=str(notif_cfg.get("max_history", 100)))
         notif_retention = ctk.StringVar(value=str(notif_cfg.get("retention_days", 7)))
         notif_max_visible = ctk.StringVar(value=str(notif_cfg.get("max_visible_toasts", 4)))
@@ -1389,6 +1391,7 @@ def open_settings(app, page=None):
             except ValueError:
                 nc["display_duration_seconds"] = 4.0
             nc["keep_history"] = notif_history.get()
+            nc["classroom_quiet"] = notif_classroom_quiet.get()
             try:
                 nc["max_history"] = max(1, int(notif_max_history.get()))
             except ValueError:
@@ -1417,6 +1420,8 @@ def open_settings(app, page=None):
         switch_row(p, T("show_toasts"), notifs_enabled, save_notif_settings)
         switch_row(p, T("notif_sound"), notifs_sound, save_notif_settings)
         switch_row(p, T("keep_history"), notif_history, save_notif_settings)
+        switch_row(p, T("classroom_quiet"), notif_classroom_quiet,
+                   save_notif_settings)
 
         dur_frame = ctk.CTkFrame(p, fg_color="transparent")
         dur_frame.pack(anchor="w", padx=20, pady=(4, 6))

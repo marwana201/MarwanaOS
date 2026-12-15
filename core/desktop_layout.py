@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import itertools
 import time
+from core.i18n import tr
 from dataclasses import dataclass, field
 
 LAYOUT_VERSION = 1
@@ -201,15 +202,26 @@ _PRESET_SPECS = {
         ("notifications", 0.30, 0.38, None, None),
         ("system",        0.82, 0.05, None, None),
     ],
+    "classroom": [
+        ("clock",         0.04, 0.05, None, None),
+        ("agenda",        0.04, 0.27, None, None),
+        ("lesson_status", 0.30, 0.05, None, None),
+        ("classroom_timer", 0.57, 0.05, None, None),
+        ("math_access",   0.57, 0.45, None, None),
+        ("timer_access",  0.30, 0.45, None, None),
+        ("system",        0.82, 0.27, None, None),
+    ],
 }
 
-PRESET_NAMES = ("clean", "minimal", "starter", "productivity", "teacher")
+PRESET_NAMES = ("clean", "minimal", "starter", "productivity",
+                "teacher", "classroom")
 PRESET_LABELS = {
     "clean":        "Leeg (geen widgets)",
     "minimal":      "Minimaal",
     "starter":      "Starter-set",
     "productivity": "Productiviteit",
     "teacher":      "Docent",
+    "classroom":    "Klaslokaal",
 }
 
 
@@ -232,7 +244,8 @@ def serialize_layout(instances: list[dict]) -> dict:
     return {
         "version": LAYOUT_VERSION,
         "widgets": [
-            {k: inst[k] for k in ("iid", "wid", "x", "y", "w", "h", "cfg", "visible")}
+            {**{k: inst[k] for k in ("iid", "wid", "x", "y", "w", "h", "cfg", "visible")},
+             **({"label": inst["label"]} if inst.get("label") else {})}
             for inst in instances
         ],
     }
@@ -272,6 +285,9 @@ def validate_layout(data) -> list[dict] | None:
             "cfg": _clean_config(defn, raw.get("cfg") or {}),
             "visible": bool(raw.get("visible", True)),
         }
+        _lbl = raw.get("label")
+        if isinstance(_lbl, str) and _lbl.strip():
+            inst["label"] = _lbl.strip()[:80]
         out.append(inst)
     return out
 
@@ -326,6 +342,19 @@ def set_widget_visible(instances: list[dict], iid: str,
     for inst in instances:
         if inst["iid"] == iid:
             inst["visible"] = bool(visible)
+            return True
+    return False
+
+
+def rename_widget(instances: list[dict], iid: str,
+                  label: str | None) -> bool:
+    """Set/clear a user label shown in widget chrome and menus."""
+    for inst in instances:
+        if inst["iid"] == iid:
+            if label and label.strip():
+                inst["label"] = label.strip()[:80]
+            else:
+                inst.pop("label", None)
             return True
     return False
 
@@ -388,53 +417,56 @@ def register_builtin_widgets() -> None:
     if WIDGETS:
         return
     for defn in (
-        WidgetDef("clock", "Tijd & datum", "Live klok en datum",
+        WidgetDef("clock", tr("dl.clock"), tr("dl.clock_desc"),
                   "Essentials", (0.20, 0.13), min_size=(220, 100),
                   configurable=True,
                   config_defaults={"hour24": True, "show_date": True}),
-        WidgetDef("agenda", "Agenda", "Komende afspraken van vandaag en morgen",
+        WidgetDef("agenda", tr("dl.agenda"), tr("dl.agenda_desc"),
                   "Productivity", (0.24, 0.30), min_size=(260, 170), resizable=True,
                   permissions=("local_data",)),
-        WidgetDef("quick_notes", "Snelle notitie", "Klein notitieveld gekoppeld aan Notities",
+        WidgetDef("quick_notes", tr("dl.quick_notes"), tr("dl.quick_notes_desc"),
                   "Productivity", (0.24, 0.24), min_size=(240, 140), resizable=True,
                   permissions=("local_data",)),
-        WidgetDef("classroom_timer", "Les-timer", "Afteltimer voor de les",
+        WidgetDef("classroom_timer", tr("dl.timer"), tr("dl.timer_desc"),
                   "Classroom", (0.22, 0.20), min_size=(220, 130), resizable=True),
-        WidgetDef("math_quickref", "Rekenreferentie", "Compact overzicht van rekenformules",
+        WidgetDef("lesson_status", tr("dl.lesson_status"), tr("dl.lesson_status_desc"),
+                  "Classroom", (0.26, 0.22), min_size=(240, 160), resizable=True,
+                  permissions=("local_data",)),
+        WidgetDef("math_quickref", tr("dl.math_ref"), tr("dl.math_ref_desc"),
                   "Mathematics", (0.24, 0.30), min_size=(240, 160), resizable=True),
-        WidgetDef("favorites", "Favorieten", "Snelkoppelingen naar favoriete apps",
+        WidgetDef("favorites", tr("dl.favorites"), tr("dl.favorites_desc"),
                   "Applications", (0.26, 0.34), min_size=(240, 160), resizable=True,
                   permissions=("local_data", "app_launch")),
-        WidgetDef("notifications", "Notificaties", "Ongelezen meldingen",
+        WidgetDef("notifications", tr("dl.notifications"), tr("dl.notifications_desc"),
                   "System", (0.24, 0.26), min_size=(240, 150), resizable=True,
                   permissions=("local_data",)),
-        WidgetDef("recents", "Recent gebruikt", "Laatst geopende applicaties",
+        WidgetDef("recents", tr("dl.recents"), tr("dl.recents_desc"),
                   "Applications", (0.24, 0.26), min_size=(240, 150), resizable=True,
                   permissions=("local_data", "app_launch")),
-        WidgetDef("system", "Systeem", "CPU- en geheugengebruik",
+        WidgetDef("system", tr("dl.system"), tr("dl.system_desc"),
                   "System", (0.18, 0.17), min_size=(200, 130),
                   permissions=("system_metrics",)),
         # Quick-access launch widgets — explicit buttons only, no
         # background work, no network, no credentials.
-        WidgetDef("ai_access", "MarwanAI", "Snelle toegang tot MarwanAI",
+        WidgetDef("ai_access", tr("dl.ai_access"), tr("dl.ai_access_desc"),
                   "Applications", (0.22, 0.15), min_size=(220, 110),
                   config_defaults={"app": "MarwanAI"},
                   permissions=("app_launch",)),
-        WidgetDef("notes_access", "Notities", "Snelle toegang tot Notities",
+        WidgetDef("notes_access", tr("dl.notes_access"), tr("dl.notes_access_desc"),
                   "Productivity", (0.22, 0.15), min_size=(220, 110),
                   config_defaults={"app": "Notes"},
                   permissions=("app_launch",)),
-        WidgetDef("timer_access", "Les-timer", "Snelle toegang tot de Classroom Timer",
+        WidgetDef("timer_access", tr("dl.timer_access"), tr("dl.timer_access_desc"),
                   "Classroom", (0.22, 0.15), min_size=(220, 110),
                   config_defaults={"app": "Classroom Timer"},
                   permissions=("app_launch",)),
-        WidgetDef("math_access", "Rekenmachine", "Snelle toegang tot de Rekenmachine",
+        WidgetDef("math_access", tr("dl.math_access"), tr("dl.math_access_desc"),
                   "Mathematics", (0.22, 0.15), min_size=(220, 110),
                   config_defaults={"app": "Calculator"},
                   permissions=("app_launch",)),
         # Catalog-only entries: visible in the library so users can see
         # what is coming, but they cannot be added until implemented.
-        WidgetDef("weather", "Weer", "Live weerbericht (vereist een geconfigureerde weerprovider)",
+        WidgetDef("weather", tr("dl.weather"), tr("dl.weather_desc"),
                   "Information", (0.22, 0.18), min_size=(220, 120),
                   status="planned",
                   permissions=("network",)),

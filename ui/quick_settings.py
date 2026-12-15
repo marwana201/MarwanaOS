@@ -15,7 +15,8 @@ from core.config import load_config, save_config
 from core.taskbar_style import (
     DENSITY, clock_24h, density, show_battery, show_date,
 )
-from ui import glass
+from ui import a11y, glass
+from core.i18n import tr
 from ui.design import (
     ACCENT, BG, BORDER, MUTED, PANEL, PANEL_ACTIVE, PANEL_HOVER, TEXT,
     font, list_row, style_scroll,
@@ -33,6 +34,10 @@ def _set_motion_enabled(enabled: bool) -> None:
     try:
         config = load_config()
         config.setdefault("motion", {})["enabled"] = bool(enabled)
+        # VLOEIENDHEID F-01: clear the legacy boot.reduced_motion flag so
+        # an explicit toggle here is not overridden by the merge-time
+        # legacy fold (enabled AND NOT reduced_motion).
+        config.setdefault("boot", {})["reduced_motion"] = False
         save_config(config)
     except Exception:
         pass
@@ -71,13 +76,15 @@ class QuickSettings:
             frame, level="elevated", width=self.WIDTH,
             radius=18, highlight=True)
         panel = self.panel
-        panel.bind("<Escape>", lambda _e: self.close())
+        # Toplevel bind (not panel): CTkFrame.bind targets a focusless
+        # canvas; the toplevel catches keys from any focused descendant.
+        self._win.bind("<Escape>", lambda _e: self.close())
 
         header = ctk.CTkFrame(panel, fg_color="transparent")
         header.pack(fill="x", padx=16, pady=(14, 6))
         titles = ctk.CTkFrame(header, fg_color="transparent")
         titles.pack(side="left")
-        ctk.CTkLabel(titles, text="SNELINSTELLINGEN",
+        ctk.CTkLabel(titles, text=tr("quick_settings.header"),
                      font=font("micro", "bold", mono=True),
                      text_color=ACCENT).pack(anchor="w")
         try:
@@ -94,10 +101,12 @@ class QuickSettings:
                          font=font("micro"), text_color=MUTED).pack(anchor="w")
         except Exception:
             pass
-        ctk.CTkButton(header, text="✕", width=28, height=24, corner_radius=6,
+        _qs_close = ctk.CTkButton(header, text="✕", width=28, height=24, corner_radius=6,
                       fg_color="transparent", hover_color=PANEL_HOVER,
                       text_color=MUTED, font=font("small"),
-                      command=self.close).pack(side="right")
+                      command=self.close)
+        a11y.label_icon_button(_qs_close, tr("a11y.close"), tr("a11y.close_tip"))
+        _qs_close.pack(side="right")
 
         body = ctk.CTkScrollableFrame(panel, fg_color="transparent")
         style_scroll(body)
@@ -113,7 +122,7 @@ class QuickSettings:
             ("✦", "Animaties", self._toggle_motion_tile),
             ("📅", "Datum", lambda: self._toggle_taskbar_tile("show_date", show_date)),
             ("🔋", "Batterij", lambda: self._toggle_taskbar_tile("show_battery", show_battery)),
-            ("🕐", "24-uurs klok", self._toggle_clock_tile),
+            ("🕐", tr("qs.clock_24h"), self._toggle_clock_tile),
         ]
         for i, (icon, title, cmd) in enumerate(specs):
             _tile, state_lbl = self._tile(tiles, i // 2, i % 2, icon, title)
@@ -121,21 +130,22 @@ class QuickSettings:
             self._tile_frames.append(_tile)
             self._tile_states.append(state_lbl)
         self._refresh_tile_states()
+        self._volume_section(body)
 
         self._taskbar_section(body)
 
         self._section(body, "Acties")
-        self._row(body, "Bureaublad aanpassen",
-                  "Widgets verplaatsen, toevoegen of verwijderen",
+        self._row(body, tr("qs.customize_desktop"),
+                  tr("qs.customize_desc"),
                   self.desktop._toggle_edit_mode)
-        self._row(body, "Open vensters",
-                  "Overzicht van alle open applicaties",
+        self._row(body, tr("qs.open_windows"),
+                  tr("qs.open_windows_desc"),
                   self.desktop.toggle_window_overview)
-        self._row(body, "Meldingen",
-                  "Meldingscentrum openen of sluiten",
+        self._row(body, tr("qs.notifications"),
+                  tr("qs.notifications_toggle"),
                   self.desktop.toggle_notification_center)
-        self._row(body, "Personalization",
-                  "Thema, achtergrond en weergave",
+        self._row(body, tr("qs.personalization"),
+                  tr("qs.personalization_desc"),
                   self.desktop.master._open_settings)
 
         # Bottom-right: right edge aligned inside the taskbar's right
@@ -165,6 +175,88 @@ class QuickSettings:
             self.desktop.raise_taskbar()
         except Exception:
             pass
+
+    # ------------------------------------------------------------- volume
+
+    def _volume_section(self, body) -> None:
+        """Windows-style volume row: icon/mute + slider + percent."""
+        try:
+            from core import volume as _vol
+            if not _vol.available():
+                return
+        except Exception:
+            return
+        self._section(body, "Volume")
+        row = ctk.CTkFrame(body, fg_color=PANEL, corner_radius=12,
+                           border_width=1, border_color=BORDER)
+        row.pack(fill="x", pady=3, padx=2)
+
+        self._vol_icon = ctk.CTkButton(
+            row, text="🔊", width=44, height=40, corner_radius=10,
+            fg_color="transparent", hover_color=PANEL_HOVER,
+            text_color=TEXT, font=font("body"),
+            command=self._toggle_mute)
+        self._vol_icon.pack(side="left", padx=(10, 4), pady=8)
+
+        self._vol_slider = ctk.CTkSlider(
+            row, from_=0, to=100, height=22, corner_radius=11,
+            fg_color=PANEL_ACTIVE, progress_color=ACCENT,
+            button_color=TEXT, button_hover_color=ACCENT,
+            command=self._on_volume_drag)
+        self._vol_slider.pack(side="left", fill="x", expand=True,
+                              padx=4, pady=12)
+        self._vol_dragging = False
+        self._vol_slider.bind("<ButtonPress-1>",
+                              lambda _e: setattr(self, "_vol_dragging", True))
+        self._vol_slider.bind("<ButtonRelease-1>",
+                              lambda _e: (setattr(self, "_vol_dragging", False),
+                                          self._refresh_volume()))
+
+        self._vol_pct = ctk.CTkLabel(row, text="", width=44,
+                                     font=font("micro", "bold", mono=True),
+                                     text_color=MUTED)
+        self._vol_pct.pack(side="right", padx=(0, 12))
+        self._refresh_volume()
+
+    def _refresh_volume(self) -> None:
+        try:
+            from core import volume as _vol
+            level = _vol.get_level()
+            muted = _vol.is_muted()
+            if level is None:
+                return
+            pct = int(round(level * 100))
+            if muted is None:
+                muted = pct == 0
+            # Never fight an in-progress drag.
+            if not getattr(self, "_vol_dragging", False):
+                self._vol_slider.set(pct)
+            self._vol_pct.configure(text=f"{pct}%")
+            icon = ("🔇" if muted
+                    else "🔉" if pct < 33
+                    else "🔊" if pct < 66
+                    else "📢")
+            self._vol_icon.configure(text=icon,
+                                     text_color=MUTED if muted else TEXT)
+        except Exception:
+            pass
+
+    def _on_volume_drag(self, value) -> None:
+        try:
+            from core import volume as _vol
+            _vol.set_level(float(value) / 100.0)
+            self._refresh_volume()
+        except Exception:
+            pass
+
+    def _toggle_mute(self) -> None:
+        try:
+            from core import volume as _vol
+            muted = _vol.is_muted()
+            _vol.set_muted(not bool(muted))
+        except Exception:
+            pass
+        self._refresh_volume()
 
     # ------------------------------------------------------- taskbar prefs
 
@@ -213,14 +305,14 @@ class QuickSettings:
                     self._tile_frames, vals, self._tile_states):
                 if boolean:
                     on = bool(val)
-                    lbl.configure(text="AAN" if on else "UIT",
+                    lbl.configure(text=tr("quick_settings.on") if on else tr("quick_settings.off"),
                                   text_color=ACCENT if on else MUTED)
                     tile.configure(
                         border_color=ACCENT if on else BORDER,
                         fg_color=PANEL_ACTIVE if on else PANEL)
                 else:
                     on = bool(val)
-                    lbl.configure(text="24u" if val else "12u",
+                    lbl.configure(text=tr("qs.fmt_24") if val else tr("qs.fmt_12"),
                                   text_color=TEXT)
                     tile.configure(
                         border_color=ACCENT if on else BORDER,
@@ -244,6 +336,8 @@ class QuickSettings:
         if not self.is_open():
             return
         self._refresh_tile_states()
+        if getattr(self, "_vol_slider", None) is not None:
+            self._refresh_volume()
         try:
             self._state_job = self.panel.after(30000, self._tick_states)
         except Exception:
