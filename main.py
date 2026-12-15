@@ -67,6 +67,11 @@ class MarwanaOS(ctk.CTk):
 
         self.desktop_started = False
         self.registry = AppRegistry(self)
+        try:
+            from core.app_lifecycle import register_app_instance
+            register_app_instance(self)
+        except Exception:
+            pass
         # Whiteboard host: warmed ~20s after boot (see _run_startup_checks)
         # so first open is instant; still lazy-spawned on demand if the
         # warmup hasn't landed yet. Job Objects prevent orphans (B1).
@@ -478,6 +483,14 @@ class MarwanaOS(ctk.CTk):
             if self.winfo_ismapped():
                 from core.boot_marker import write_boot_marker
                 write_boot_marker()
+                # Same desktop-ready proof registers one successful boot in
+                # the install/usage history (Phase 1).  Never raises; a
+                # history problem must not affect startup or the marker.
+                try:
+                    from core.install_history import record_boot
+                    record_boot()
+                except Exception:
+                    pass
                 self._boot_marker_fired = True
                 funcid = getattr(self, "_boot_marker_funcid", None)
                 if funcid is not None:
@@ -864,6 +877,7 @@ def main():
         from apps.marwanai_web.host import workspace_main
         workspace_main()
         return
+
     _INSTANCE_MUTEX = _acquire_single_instance()
     if _INSTANCE_MUTEX is None:
         import tkinter as tk

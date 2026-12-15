@@ -1164,6 +1164,56 @@ def set_taskbar(widget: Any) -> None:
     globals()["_taskbar"] = widget
 
 
+_SHELL_HWND: int = 0
+_SHELL_HWND_SEEN: bool = False
+
+
+def shell_owner_hwnd() -> int:
+    """HWND of the MarwanaOS shell top-level window (exact title match).
+
+    Used to hand Win32 ownership (GWLP_HWNDPARENT) to subprocess
+    windows — pywebview hosts such as Whiteboard and MarwanAI cannot
+    call ``register_window`` (they live in their own process), so the
+    parent passes this handle via ``MARWANA_OWNER_HWND`` and the child
+    applies it to its own top-level window. Returns 0 when the shell
+    window cannot be found (non-Windows, tests, early boot)."""
+    global _SHELL_HWND, _SHELL_HWND_SEEN
+    if _SHELL_HWND_SEEN:
+        return _SHELL_HWND
+    try:
+        import ctypes
+        # Frisse DLL-instance: argtypes op windll.user32 zijn globaal
+        # gedeeld en zouden andere EnumWindows-callers kunnen breken.
+        u32 = ctypes.WinDLL("user32")
+        hits: list[int] = []
+        hidden_hits: list[int] = []
+
+        @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p,
+                            ctypes.c_void_p)
+        def _cb(hwnd, _lp):
+            n = u32.GetWindowTextLengthW(hwnd)
+            if n <= 0:
+                return True
+            buf = ctypes.create_unicode_buffer(n + 1)
+            u32.GetWindowTextW(hwnd, buf, n + 1)
+            if buf.value == "MarwanaOS":
+                # De shell kan legitimately onzichtbaar zijn (fullscreen
+                # desktop withdrawn / verborgen state) — ownership vereist
+                # géén zichtbaarheid. Zichtbare match heeft voorrang.
+                (hits if u32.IsWindowVisible(hwnd)
+                 else hidden_hits).append(int(hwnd))
+            return True
+
+        u32.EnumWindows.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        u32.EnumWindows.restype = ctypes.c_bool
+        u32.EnumWindows(ctypes.cast(_cb, ctypes.c_void_p), 0)
+        _SHELL_HWND = (hits or hidden_hits or [0])[0]
+        _SHELL_HWND_SEEN = bool(_SHELL_HWND)
+    except Exception:
+        _SHELL_HWND = 0
+    return _SHELL_HWND
+
+
 def close_all_managed_windows() -> None:
     """Run every open window's own WM_DELETE_WINDOW handler.
 
