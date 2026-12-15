@@ -14,7 +14,7 @@ export function clampParameter (definition, value) { if (!fin(value)) throw new 
 // binding: parameter-namen worden gesubstitueerd en de expressie
 // veilig geevalueerd. "a = {a}" is tekst-interpolatie.
 const WHOLE_BINDING = /^\{([^{}]{1,200})\}$/
-function evalBindingExpr (src, params) {
+export function evalBindingExpr (src, params) {
   const names = [...params.keys()].sort((x, y) => y.length - x.length)
   let s = src
   for (const n of names) s = s.replace(new RegExp(`\\b${n}\\b`, 'g'), String(params.get(n)))

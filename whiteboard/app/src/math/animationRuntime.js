@@ -84,7 +84,7 @@ export class AnimationRuntime {
     const now = this.normalizeTime(time); const entities = new Map([...this.initial].map(([id, e]) => [id, clone(e)])); const camera = {}; const parameters = new Map(this.parameters)
     for (const event of this.spec.timeline) {
       if (event.at_ms > now) break
-      if (typeof event.target === 'string' && event.target.startsWith('@param:')) { const name = event.target.slice(7); if (event.action === 'set' || event.action === 'morph') parameters.set(name, clampParameter(this.parameterDefinitions[name], event.to?.value ?? event.to)); continue }
+      if (typeof event.target === 'string' && event.target.startsWith('@param:')) { const name = event.target.slice(7); if (event.action === 'set' || event.action === 'morph') { const def = this.parameterDefinitions[name]; const rawTo = event.to?.value ?? event.to; const toV = rawTo === '@user' ? this.parameters.get(name) : clampParameter(def, rawTo); const dur = event.duration_ms || 0; const end = event.at_ms + dur; if (dur > 0 && now < end) { const from = parameters.has(name) ? parameters.get(name) : toV; const t = ease(event.interpolation || 'linear', (now - event.at_ms) / dur); parameters.set(name, clampParameter(def, from + (toV - from) * t)) } else parameters.set(name, toV) } continue }
       const target = event.action === 'camera' ? camera : entities.get(event.target)
       const end = event.at_ms + (event.duration_ms || 0)
       if (event.action === 'show' || event.action === 'create') target.visible = true
