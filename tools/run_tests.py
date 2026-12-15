@@ -20,6 +20,13 @@ from pathlib import Path
 TEST_DIR = Path(__file__).resolve().parent
 TIMEOUT_SECONDS = 180
 
+# Uitsluitend headed GUI-testbestanden die structureel langer dan het
+# standaardbudget draaien (standalone gemeten). Geen exit om
+# flaky tests te maskeren — alleen waar de dekking zelf de tijd kost.
+TIMEOUT_OVERRIDES = {
+    "test_math_studio_editor.py": 360,   # 53 echte-CTk-tests, ~210s
+}
+
 # Uitsluitend de transient Windows spawn-fout: shim CreateProcess faalt
 # voordat het testproces bestaat. Beide markers zijn vereist — zo kan
 # een test die zelf subprocess-fouten test nooit per ongeluk matchen.
@@ -53,13 +60,17 @@ def _replay_stderr(text) -> None:
         pass
 
 
-def _spawn_command(test: Path) -> list:
+def _timeout_for(test: Path) -> int:
+    return TIMEOUT_OVERRIDES.get(test.name, TIMEOUT_SECONDS)
+
+
+def _spawn_command(test: Path, budget: int) -> list:
     # Wrap each test so faulthandler dumps all thread stacks shortly
     # before the hard timeout — this pinpoints hangs in CI logs.
     wrapper = (
         "import faulthandler, runpy, sys;"
         f"sys.path.insert(0, {str(TEST_DIR)!r});"
-        f"faulthandler.dump_traceback_later({TIMEOUT_SECONDS - 30}, exit=True);"
+        f"faulthandler.dump_traceback_later({budget - 30}, exit=True);"
         f"sys.argv=[{str(test)!r}];"
         f"runpy.run_path({str(test)!r}, run_name='__main__')"
     )
@@ -76,14 +87,15 @@ def _run_one(test: Path, env: dict):
     start = time.monotonic()
     last_stderr = ""
     attempt = 0
+    budget = _timeout_for(test)
     while True:
         attempt += 1
         try:
             result = subprocess.run(
-                _spawn_command(test),
+                _spawn_command(test, budget),
                 cwd=TEST_DIR.parent,
                 env=env,
-                timeout=TIMEOUT_SECONDS,
+                timeout=budget,
                 stdout=None,                 # stdout blijft live
                 stderr=subprocess.PIPE,      # detectie vereist capture
                 text=True,
@@ -92,6 +104,7 @@ def _run_one(test: Path, env: dict):
         except subprocess.TimeoutExpired as exc:
             _replay_stderr(getattr(exc, "stderr", None) or last_stderr)
             return None, time.monotonic() - start, attempt
+
         last_stderr = result.stderr or ""
         rc = result.returncode
         if (rc == 0
@@ -122,10 +135,11 @@ def main() -> int:
     for test in tests:
         print(f"== {test.name}", flush=True)
         rc, elapsed, attempts = _run_one(test, env)
+        budget = _timeout_for(test)
         note = f" ({attempts} pogingen)" if attempts > 1 else ""
         if rc is None:
-            failed.append(f"{test.name} (timeout {TIMEOUT_SECONDS}s)")
-            print(f"   TIMEOUT after {TIMEOUT_SECONDS:.0f}s{note}",
+            failed.append(f"{test.name} (timeout {budget}s)")
+            print(f"   TIMEOUT after {budget:.0f}s{note}",
                   flush=True)
         elif rc != 0:
             failed.append(f"{test.name} (exit {rc})")
