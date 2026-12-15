@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>GeoGebra Studio</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header id="ggb-bar">
+    <div class="ggb-brand">
+      <span class="ggb-logo" aria-hidden="true">∠</span>
+      <span class="ggb-title">GeoGebra Studio</span>
+    </div>
+
+    <nav id="ggb-apps" class="ggb-group" aria-label="GeoGebra apps"></nav>
+
+    <div class="ggb-group ggb-files">
+      <button id="ggb-new" class="ggb-btn" data-i18n="new">Nieuw</button>
+      <button id="ggb-open" class="ggb-btn" data-i18n="open">Openen</button>
+      <button id="ggb-save" class="ggb-btn ggb-primary" data-i18n="save">Opslaan</button>
+      <button id="ggb-saveas" class="ggb-btn" data-i18n="saveas">Opslaan als…</button>
+      <button id="ggb-import" class="ggb-btn" data-i18n="import">.ggb importeren</button>
+      <input id="ggb-file" type="file" accept=".ggb,.ggs" hidden>
+    </div>
+
+    <div id="ggb-status" class="ggb-status" role="status"></div>
+  </header>
+
+  <main id="ggb-stage">
+    <div id="ggb-element"></div>
+
+    <div id="ggb-offline" class="ggb-overlay" hidden>
+      <div class="ggb-card">
+        <h2 data-i18n="offline_title">GeoGebra is niet bereikbaar</h2>
+        <p data-i18n="offline_body">
+          GeoGebra Studio heeft internet nodig om de officiële GeoGebra-engine te laden.
+          Controleer je verbinding of open geo-gebra.org later opnieuw.
+        </p>
+        <button id="ggb-retry" class="ggb-btn ggb-primary" data-i18n="retry">Opnieuw proberen</button>
+      </div>
+    </div>
+
+    <div id="ggb-loading" class="ggb-overlay">
+      <div class="ggb-card">
+        <div class="ggb-spinner" aria-hidden="true"></div>
+        <p data-i18n="loading">GeoGebra laden…</p>
+      </div>
+    </div>
+  </main>
+
+  <div id="ggb-panel" class="ggb-panel" hidden>
+    <div class="ggb-panel-head">
+      <span data-i18n="open_title">Opgeslagen constructies</span>
+      <button id="ggb-panel-close" class="ggb-btn ggb-mini" aria-label="close">✕</button>
+    </div>
+    <ul id="ggb-filelist" class="ggb-filelist"></ul>
+    <div id="ggb-file-empty" class="ggb-empty" data-i18n="no_files" hidden>Nog geen opgeslagen constructies.</div>
+  </div>
+
+  <div id="ggb-saveas" class="ggb-overlay" hidden>
+    <div class="ggb-card ggb-card-sm">
+      <h3 data-i18n="saveas_title">Opslaan als</h3>
+      <input id="ggb-saveas-name" type="text" spellcheck="false" autocomplete="off">
+      <div class="ggb-card-actions">
+        <button id="ggb-saveas-cancel" class="ggb-btn" data-i18n="cancel">Annuleren</button>
+        <button id="ggb-saveas-ok" class="ggb-btn ggb-primary" data-i18n="save">Opslaan</button>
+      </div>
+    </div>
+  </div>
+
+  <footer id="ggb-foot">
+    <span class="ggb-attrib">GeoGebra® is een handelsmerk van GeoGebra GmbH — <a href="https://www.geogebra.org" target="_blank" rel="noopener noreferrer">geogebra.org</a></span>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

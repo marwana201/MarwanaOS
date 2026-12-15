@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<title>GeoGebra-objecten — deterministische render-QA</title>
+<style>body{margin:0;background:#fff}canvas{display:block}</style>
+</head>
+<body>
+<canvas id="cv" width="1200" height="800"></canvas>
+<pre id="geom"></pre>
+<script type="module">
+// Rendert renderGeoOverlay deterministisch: wit canvas, cam={x:0,y:0,z:1},
+// drie objecten (normaal / met titel / missing) + geometrie-export
+// voor pixel-verificatie.
+import { renderGeoOverlay } from '../src/geogebra.js'
+
+const cv = document.getElementById('cv')
+const ctx = cv.getContext('2d')
+ctx.fillStyle = '#ffffff'
+ctx.fillRect(0, 0, cv.width, cv.height)
+
+const items = [
+  { shapeId: 'g1', entry: { fileId: 'f1', name: 'cirkel.ggb', title: 'Cirkel metDoorsnede', missing: false },
+    shape: { x: 80, y: 120, props: { w: 340, h: 255 } } },
+  { shapeId: 'g2', entry: { fileId: 'f2', name: 'parabool.ggb', title: 'Parabool', missing: false },
+    shape: { x: 480, y: 120, props: { w: 340, h: 255 } } },
+  { shapeId: 'g3', entry: { fileId: 'f3', name: 'weg.ggb', title: 'Ontbrekende constructie', missing: true },
+    shape: { x: 880, y: 120, props: { w: 340, h: 255 } } },
+]
+renderGeoOverlay(ctx, { x: 0, y: 0, z: 1 }, cv.width, cv.height, 1, items)
+
+// geometrie-export voor pixel-checks
+const g = document.getElementById('geom')
+g.textContent = JSON.stringify({
+  objects: items.map((it) => ({
+    id: it.shapeId,
+    x: it.shape.x, y: it.shape.y,
+    w: it.shape.props.w, h: it.shape.props.h,
+    badge: { x: it.shape.x + 4, y: it.shape.y + it.shape.props.h - 20,
+             w: 90, h: 16 },
+    title: { x: it.shape.x, y: it.shape.y + it.shape.props.h + 14 },
+  })),
+}, null, 1)
+window.__geoQA = 'done'
+</script>
+</body>
+</html>

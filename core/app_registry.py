@@ -88,6 +88,7 @@ class AppRegistry:
             AppDefinition("Calendar", "▦", "Local appointments and month view", "Productivity", A("apps.calendar", "open_calendar", "Calendar"), fullscreen_start=True),
             AppDefinition("Calculator", "⌗", "Safe scientific calculator", "Mathematics", A("apps.calculator", "open_calculator", "Calculator")),
             AppDefinition("Math Studio", "∫", "Create worksheets, assessments and answer models", "Mathematics", A("apps.math_studio", "open_math_studio", "Math Studio"), fullscreen_start=True),
+            AppDefinition("GeoGebra Studio", "∠", "Official GeoGebra Calculator Suite — geometry, graphing, CAS, 3D and more", "Mathematics", A("apps.geogebra_studio", "open_geogebra_studio", "GeoGebra Studio"), fullscreen_start=True),
             # "MarwanAI" (het oude Lab-onderzoekscherm) is verwijderd —
             # de lesworkflow leeft in MarwanAI (lesson_flow).
             AppDefinition("MarwanAI", "◉", "Local AI conversations with streaming and mathematics", "Tools", A("apps.marwana_chat", "open_marwana_chat", "MarwanAI"), fullscreen_start=True),

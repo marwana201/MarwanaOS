@@ -45,6 +45,12 @@ import { insertConceptMapAtViewCenter } from './conceptmap/interact.js'
 import { ContextMenu, buildBoardItems, openMathObjectMenu } from './contextmenu.js'
 import { ShareUI } from './share/shareui.js'
 import { t as shareT } from './share/i18n.js'
+import {
+  geoBindPage, geoOverlay, geoOnWindowFocus,
+  geoPickExisting, geoNewInStudio,
+  geoPendingInsert as geoPendingInsertMod,
+  geoExportPayload, geoImportFiles,
+} from './geogebra.js'
 
 // Hex/naam → dichtstbijzijnde QD-palette-naam. De renderer crast op
 // onbekende kleur-id's (theme.colors[id] is undefined), dus QD-records
@@ -313,6 +319,9 @@ class App {
       spacing: page.background?.spacing ?? this.doc.settings.gridSpacing ?? undefined,
       math: { cfg: mc, objects: mathObjects(page) },
       conceptmaps: conceptMaps(page),
+      // GeoGebra-objecten (WP-GEOGEBRA-02): overlay-data voor de
+      // _drawGrid-hook (titel + badge; preview is een image-shape)
+      geogebra: geoOverlay(page, page.store) || undefined,
       pdf: pdfLayerFor(page) || undefined,
     }
   }
@@ -1038,16 +1047,41 @@ class App {
     } catch { /* fullscreen niet toegestaan → negeer */ }
   }
 
+  // ---------- GeoGebra (WP-GEOGEBRA-02) ----------
+  // status-toast voor geo-flows (contextmenu, sync, picker)
+  _geoStatus(msg) { this._toast(msg) }
+  // na geo-wijzigingen: document opslaan + canvas hertekenen
+  _geoChanged({ save = true } = {}) {
+    if (save !== false) this.docStore?.scheduleSave?.()
+    this.qd?.editor?.requestRender?.()
+  }
+  // notify vanuit GeoGebra Studio (via host-queue → drainQueue)
+  async geoPendingInsert(item) { return geoPendingInsertMod(this, item) }
+
   // .mwbd-export (3C.6.5): standalone ZIP-archief met document.json +
   // manifest + alle benodigde archiefafbeeldingen. Strikt: bij één
   // ontbrekende/corrupte blob wordt er géén download gestart.
   async exportDocument() {
     if (!this.docStore.serialize()) return // bump modified_at + null-check
     try {
-      const blob = await buildMwbdArchive(this.doc)
+      // WP-GEOGEBRA-03: gebruikte .ggb's mee in het archief. Ontbreekt
+      // een file op de host of is de host onbereikbaar, dan DEGELIJK
+      // exporteren met expliciete waarschuwing — nooit stil weglaten.
+      let geoFiles = [], geoWarn = null
+      try {
+        const gp = await geoExportPayload(this.doc)
+        geoFiles = gp.files
+        if (gp.missing?.length) {
+          geoWarn = `${gp.missing.length} GeoGebra-bestand(en) ontbraken op de host — objecten worden na import als missing gemarkeerd`
+        }
+      } catch {
+        geoWarn = 'GeoGebra-bestanden konden niet worden opgehaald — constructies reizen niet mee in dit archief'
+      }
+      const blob = await buildMwbdArchive(this.doc, { geogebra: geoFiles })
       const fname = (this.doc.document_name.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').toLowerCase() || 'document') + '.mwbd'
       const how = await this._saveBlob(blob, fname)
       if (how === 'browser') this._toast(`Document geëxporteerd: ${fname}`)
+      if (geoWarn) this._toast(geoWarn)
     } catch (e) {
       alert('Export mislukt: ' + (e.message || e))
     }
@@ -1067,6 +1101,16 @@ class App {
         const result = await readMwbdArchive(file)
         for (const img of result.images) {
           await storeImageBlob(img.hash, img.blob)
+        }
+        // WP-GEOGEBRA-03: .ggb's additief terugzetten in de lokale
+        // GeoGebra-opslag (bestaande files worden niet overschreven);
+        // mislukkingen per-file als toast, document opent altijd.
+        if (Array.isArray(result.geogebra) && result.geogebra.length) {
+          const gi = await geoImportFiles(result.geogebra)
+          if (gi.restored) this._toast(`${gi.restored} GeoGebra-bestand(en) hersteld`)
+          for (const f of gi.failed || []) {
+            this._toast(`GeoGebra-bestand kon niet hersteld worden: ${f.fileId}`)
+          }
         }
         await this.docStore.flush().catch(() => {})
         await this.docStore.replace(result.doc)
@@ -1622,6 +1666,9 @@ class App {
     this.qd.editor.on('tool', () => this._syncMathSelectMode())
     // custom wiskunde-achtergrond: patch _drawGrid van deze editor-instantie
     installBackground(this.qd.editor, () => this._bgFor(page))
+    // GeoGebra-koppeling (WP-GEOGEBRA-02): store-listener voor
+    // duplicaat-detectie + dblclick→Studio + lazy missing/thumb-sync
+    geoBindPage(this, page)
     this.qd.editor.on('camera', () => {
       page.camera = { ...this.qd.editor.camera }
       this.docStore.scheduleSave()
@@ -3988,6 +4035,9 @@ export async function boot() {
   } catch (e) {
     console.warn('ShareUI kon niet starten:', e)
   }
+  // GeoGebra: venster-focus → stale thumbs/missing herchecken
+  // (Studio kan net een constructie hebben opgeslagen)
+  window.addEventListener('focus', () => geoOnWindowFocus(app))
   // live module-handLES voor /__wb_eval-diagnostiek
   window.__wbMath = { mathConfig, setMathConfig }
   // Live-diagnostiek voor de host (/__wb_eval): synchronisch JSON-
@@ -4075,13 +4125,17 @@ export async function boot() {
   // structured result POST terug naar de host.
   const drainQueue = (items) => {
     if (!Array.isArray(items) || !items.length) return
-    const lessons = [], docs = [], normal = []
+    const lessons = [], docs = [], geos = [], normal = []
     for (const it of items) {
       if (it && typeof it === 'object' && !Array.isArray(it) && it.__lesson__) {
         lessons.push(it)
       } else if (it && typeof it === 'object' && !Array.isArray(it)
                  && it.__wb_doc__) {
         docs.push(it)
+      } else if (it && typeof it === 'object' && !Array.isArray(it)
+                 && it.__geogebra__) {
+        // WP-GEOGEBRA-02: Opslaan-melding uit GeoGebra Studio
+        geos.push(it)
       } else if (Array.isArray(it)) {
         normal.push(...it)
       } else {
@@ -4090,6 +4144,9 @@ export async function boot() {
     }
     if (normal.length) {
       try { app.insertExternal(normal) } catch (e) { console.error('wbQueue drain:', e) }
+    }
+    for (const g of geos) {
+      app.geoPendingInsert(g).catch((e) => console.warn('geoPendingInsert:', e))
     }
     for (const job of lessons) {
       const rid = job && job.request_id

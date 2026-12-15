@@ -18,6 +18,7 @@
 import { hitShape } from '../../quickdraw/packages/core/src/index.js'
 import { mathConfig } from './math/index.js'
 import { animationPlaying } from './math/animationObject.js'
+import { geoEntry, geoOpenStudio, geoOpenLive } from './geogebra.js'
 import { t } from './i18n.js'
 
 // ---------- DOM-laag ----------
@@ -215,13 +216,31 @@ function singleItems(app, ed, s) {
     items.push(sep(), cap('whiteboard.ctx.group_type'),
       itm('whiteboard.ctx.edit_text', () => ed._startTextEdit(s.id, 'text'), { key: 'Enter' }))
   } else if (s.type === 'image') {
-    const act = (k) => () => { app.imageTools?.sync(); app.imageTools?._act(k) }
-    items.push(sep(), cap('whiteboard.ctx.group_type'),
-      itmRaw(t('whiteboard.images.crop'), act('crop')),
-      itmRaw(t('whiteboard.images.rotate'), act('rot')),
-      itmRaw(t('whiteboard.images.flip_h'), act('flipH')),
-      itmRaw(t('whiteboard.images.flip_v'), act('flipV')),
-      itmRaw(t('whiteboard.images.replace'), act('replace')))
+    // WP-GEOGEBRA-02: een aan GeoGebra gekoppelde preview is een
+    // sync-geactiveerde asset — bewerken (crop/rotate) zou de
+    // canonieke .ggb-verhouding breken. Toon i.p.v. de Studio-open.
+    const geo = geoEntry(app.active, s.id)
+    if (geo?.fileId) {
+      items.push(sep(), cap('whiteboard.geo.group'),
+        itmRaw(t('whiteboard.geo.open_studio'),
+          () => geoOpenStudio(geo.fileId).then((ok) => {
+            if (!ok) app._geoStatus?.(t('whiteboard.geo.studio_unreachable'), 5000)
+          })),
+        // WP-GEOGEBRA-03: optionele live-modus — Studio dockt naast
+        // het whiteboard; preview-sync is identiek aan regulier gebruik.
+        itmRaw(t('whiteboard.geo.open_live'),
+          () => geoOpenLive(app, geo.fileId).then((ok) => {
+            if (!ok) app._geoStatus?.(t('whiteboard.geo.studio_unreachable'), 5000)
+          })))
+    } else {
+      const act = (k) => () => { app.imageTools?.sync(); app.imageTools?._act(k) }
+      items.push(sep(), cap('whiteboard.ctx.group_type'),
+        itmRaw(t('whiteboard.images.crop'), act('crop')),
+        itmRaw(t('whiteboard.images.rotate'), act('rot')),
+        itmRaw(t('whiteboard.images.flip_h'), act('flipH')),
+        itmRaw(t('whiteboard.images.flip_v'), act('flipV')),
+        itmRaw(t('whiteboard.images.replace'), act('replace')))
+    }
   }
   return items
 }

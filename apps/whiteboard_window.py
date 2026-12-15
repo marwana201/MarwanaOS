@@ -503,6 +503,108 @@ def _check_public_url(url: str) -> dict:
                 "offline": True}
 
 
+# WP-MARWANAOS-GEOGEBRA-02 — GeoGebra-brug.
+# /__wb_geogebra_notify: GeoGebra Studio meld een geslaagde Opslaan;
+# wordt als {__geogebra__}-item op de pending-queue gezet.
+# /__wb_geogebra/<actie>: proxy naar de GeoGebra-host (eigen proces op
+# poort 47833), die hier lazily spawned wordt — zelfde patroon als de
+# whiteboard-host zelf. Zo heeft de webapp altijd een stable origin.
+MAX_GEO_NOTIFY = 8 * 1024 * 1024
+_geo_proc = None
+_geo_port = None
+_geo_lock = threading.Lock()
+
+
+def _geo_host_cmd() -> list:
+    if getattr(sys, "frozen", False):
+        exe = Path(sys.executable).with_name("MarwanaOS-Geogebra.exe")
+        return [str(exe)]
+    return [sys.executable, "-m", "apps.geogebra_window"]
+
+
+def _geo_alive(port: int | None) -> bool:
+    if not port:
+        return False
+    try:
+        with urllib.request.urlopen(
+                f"http://127.0.0.1:{port}/__ggb_version", timeout=2) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+def _geo_read_port(proc, timeout: float = 15.0) -> int | None:
+    result = {}
+
+    def _reader():
+        try:
+            for line in proc.stdout:
+                line = line.strip()
+                if line.startswith("GGBPORT "):
+                    result["port"] = int(line.split()[1])
+                    return
+        except Exception:
+            pass
+
+    t = threading.Thread(target=_reader, daemon=True)
+    t.start()
+    t.join(timeout)
+    return result.get("port")
+
+
+def _geo_ensure() -> int | None:
+    """Start of hergebruik de GeoGebra-host; retourneert de poort."""
+    global _geo_proc, _geo_port
+    with _geo_lock:
+        if _geo_proc is not None and _geo_proc.poll() is None \
+                and _geo_alive(_geo_port):
+            return _geo_port
+        # al draaiende host (vorige sessie) op de voorkeurspoort?
+        if _geo_alive(47833):
+            _geo_proc, _geo_port = None, 47833
+            return 47833
+        _geo_proc, _geo_port = None, None
+    try:
+        proc = subprocess.Popen(
+            _geo_host_cmd(), stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, text=True,
+            cwd=str(Path(__file__).resolve().parents[1]))
+    except Exception:
+        return None
+    port = _geo_read_port(proc)
+    if port is None:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+        return None
+    with _geo_lock:
+        _geo_proc, _geo_port = proc, port
+    return port
+
+
+def _geo_request(method: str, path: str, body: bytes | None = None,
+                 ctype: str | None = None) -> tuple:
+    """Proxy-call naar de GeoGebra-host → (status, content_type, bytes)."""
+    port = _geo_ensure()
+    if port is None:
+        return 503, "application/json", b'{"ok":false,"error":"geogebra_host_onbereikbaar"}'
+    try:
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}{path}", data=body, method=method)
+        if ctype:
+            req.add_header("Content-Type", ctype)
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return r.status, r.headers.get("Content-Type", ""), r.read()
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, e.headers.get("Content-Type", ""), e.read()
+        except Exception:
+            return e.code, "", b""
+    except Exception:
+        return 502, "application/json", b'{"ok":false,"error":"geogebra_onbereikbaar"}'
+
+
 def _drain_oversize_body(handler, n: int,
                          cap: int = 8 * 1024 * 1024) -> None:
     """Discard (bounded) bytes of an oversized request body before
@@ -563,6 +665,26 @@ class _Handler(SimpleHTTPRequestHandler):
                 except Exception:
                     body = b'{"v":0}'
                 _version_cache = (now, body)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path == "/__wb_window_rect":
+            # WP-GEOGEBRA-03 (live-modus): venstergeometrie in
+            # schermcoördinaten zodat de GeoGebra-host zijn Studio
+            # ernaast kan docken. pywebview's x/y/width/height zijn de
+            # randposities van het native venster.
+            rect = {"x": 0, "y": 0, "w": 0, "h": 0, "ok": False}
+            if _win is not None:
+                try:
+                    rect = {"x": int(_win.x or 0), "y": int(_win.y or 0),
+                            "w": int(_win.width or 0), "h": int(_win.height or 0),
+                            "ok": True}
+                except Exception:
+                    pass
+            body = json.dumps(rect).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -698,6 +820,36 @@ class _Handler(SimpleHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+            return
+        if self.path.startswith("/__wb_geogebra/"):
+            # WP-GEOGEBRA-02: proxy naar de GeoGebra-host.
+            # status|files|thumb?id=…  (GET)
+            sub = self.path[len("/__wb_geogebra"):]
+            if sub.startswith("/status"):
+                port = _geo_ensure()
+                body = json.dumps({"ok": port is not None,
+                                   "running": port is not None,
+                                   "port": port}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            # WP-04: whitelist — de proxy mag GEEN arbitraire __ggb_*
+            # endpoints doorgeven (/eval zou JS-injectie in de Studio-
+            # webview vanaf de whiteboard-origin mogelijk maken).
+            gsub = "/" + sub.lstrip("/").split("?", 1)[0].split("/", 1)[-1]
+            if gsub not in ("/files", "/thumb", "/download"):
+                self.send_response(404)
+                self.end_headers()
+                return
+            status, ctype, raw = _geo_request("GET", "/__ggb_" + sub[1:])
+            self.send_response(status)
+            self.send_header("Content-Type", ctype or "application/octet-stream")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
             return
         clean_path = self.path.split("?", 1)[0]
         if clean_path.endswith(".html"):
@@ -1066,6 +1218,65 @@ class _Handler(SimpleHTTPRequestHandler):
                     _formula_results.pop(next(iter(_formula_results)))
             self.send_response(204)
             self.end_headers()
+            return
+        if self.path == "/__wb_geogebra_notify":
+            # WP-GEOGEBRA-02: GeoGebra Studio meldt een geslaagde
+            # Opslaan. Strikte envelope-validatie; de webapp beslist
+            # (pending-insert of thumb-refresh).
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                if n > MAX_GEO_NOTIFY:
+                    _drain_oversize_body(self, n, MAX_GEO_NOTIFY)
+                    self.send_response(413)
+                    self.end_headers()
+                    return
+                data = json.loads(self.rfile.read(n) or b"{}")
+            except Exception:
+                data = None
+            fid = data.get("fileId") if isinstance(data, dict) else None
+            if not isinstance(fid, str) or not fid or len(fid) > 80:
+                self.send_response(400)
+                self.end_headers()
+                return
+            item = {"__geogebra__": True, "fileId": fid,
+                    "name": str(data.get("name") or "")[:200]}
+            tb = data.get("thumb_b64")
+            if isinstance(tb, str) and tb and len(tb) < 8 * 1024 * 1024:
+                item["thumb_b64"] = tb
+            with _pending_lock:
+                _pending.append(item)
+            self.send_response(204)
+            self.end_headers()
+            return
+        if self.path.startswith("/__wb_geogebra/"):
+            # WP-GEOGEBRA-02: POST-proxy (open|clone) met body doorvoer.
+            sub = self.path[len("/__wb_geogebra"):]
+            # WP-04: POST-whitelist — alleen de.acties die de webapp
+            # nodig heeft; geen doorgeefluik naar bv. /__ggb_delete of
+            # /__ggb_save metnandere payloads.
+            gsub = "/" + sub.lstrip("/").split("?", 1)[0].split("/", 1)[-1]
+            if gsub not in ("/open", "/clone", "/import"):
+                self.send_response(404)
+                self.end_headers()
+                return
+            # /open is een studio-actie (venster + optionele load), geen
+            # file-content call — map expliciet.
+            gpath = "/__ggb_studio_open" if sub == "/open" else "/__ggb_" + sub[1:]
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > MAX_GEO_NOTIFY:
+                _drain_oversize_body(self, n, MAX_GEO_NOTIFY)
+                self.send_response(413)
+                self.end_headers()
+                return
+            body = self.rfile.read(n) if n else None
+            status, ctype, raw = _geo_request(
+                "POST", gpath, body,
+                "application/json" if body else None)
+            self.send_response(status)
+            self.send_header("Content-Type", ctype or "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
             return
         if self.path == "/__wb_share":
             # WP-SHARE-02: publicatie-API voor de Delen-dialoog. SYNCHROON

@@ -1,0 +1,202 @@
+/* GeoGebra Studio — MarwanaOS-schil rond de officiële GeoGebra-engine.
+   Scientific Minimalism + rustiger Floating Glass voor de bedieningsbalk. */
+
+:root {
+  --gg-accent: #6952C8;
+  --gg-accent-soft: #A99BE8;
+  --gg-panel: rgba(255, 255, 255, 0.82);
+  --gg-panel-border: rgba(105, 82, 200, 0.18);
+  --gg-text: #2E2A3B;
+  --gg-muted: #7A7390;
+  --gg-shadow: 0 8px 28px rgba(60, 45, 110, 0.14);
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  color: var(--gg-text);
+  background: #FFFFFF;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---------- top bar ---------- */
+
+#ggb-bar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 14px;
+  background: var(--gg-panel);
+  border-bottom: 1px solid var(--gg-panel-border);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 1px 0 rgba(255,255,255,0.6) inset, var(--gg-shadow);
+  z-index: 30;
+  flex: 0 0 auto;
+}
+
+.ggb-brand { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ggb-logo {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; border-radius: 8px;
+  background: #E7E5F4; color: #6952C8;
+  font-size: 15px; font-weight: 700;
+}
+.ggb-title { font-weight: 650; font-size: 14px; letter-spacing: 0.01em; white-space: nowrap; }
+
+.ggb-group {
+  display: flex; align-items: center; gap: 4px;
+  padding: 3px;
+  background: rgba(231, 229, 244, 0.55);
+  border: 1px solid rgba(169, 155, 232, 0.35);
+  border-radius: 10px;
+}
+
+.ggb-files { margin-left: auto; }
+
+.ggb-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--gg-text);
+  font: inherit;
+  font-size: 12.5px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.ggb-btn:hover { background: rgba(169, 155, 232, 0.25); }
+.ggb-btn:active { background: rgba(169, 155, 232, 0.45); }
+.ggb-btn.ggb-primary { color: #fff; background: var(--gg-accent); }
+.ggb-btn.ggb-primary:hover { background: #5A44B8; }
+.ggb-btn.ggb-mini { padding: 1px 7px; font-size: 12px; }
+.ggb-btn.ggb-mini:hover { background: rgba(169,155,232,0.35); }
+.ggb-btn[aria-pressed="true"] {
+  background: var(--gg-accent); color: #fff;
+}
+.ggb-btn[aria-pressed="true"]:hover { background: #5A44B8; }
+
+.ggb-status {
+  font-size: 12px; color: var(--gg-muted);
+  max-width: 320px; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* ---------- stage ---------- */
+
+#ggb-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  background: #fff;
+}
+
+#ggb-element, #ggb-element iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+}
+
+.ggb-overlay {
+  position: absolute; inset: 0;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(6px);
+  z-index: 20;
+}
+.ggb-overlay[hidden] { display: none; }
+
+.ggb-card {
+  background: var(--gg-panel);
+  border: 1px solid var(--gg-panel-border);
+  border-radius: 16px;
+  box-shadow: var(--gg-shadow);
+  padding: 28px 34px;
+  max-width: 460px;
+  text-align: center;
+}
+.ggb-card h2 { margin: 0 0 8px; font-size: 17px; font-weight: 650; }
+.ggb-card p { margin: 0 0 16px; font-size: 13.5px; color: var(--gg-muted); line-height: 1.5; }
+.ggb-card-sm { padding: 20px 24px; }
+.ggb-card-sm h3 { margin: 0 0 12px; font-size: 15px; }
+.ggb-card-actions { display: flex; gap: 8px; justify-content: flex-end; }
+
+#ggb-saveas-name {
+  width: 100%;
+  font: inherit; font-size: 14px;
+  padding: 8px 10px;
+  border: 1px solid var(--gg-panel-border);
+  border-radius: 8px;
+  margin-bottom: 14px;
+  outline: none;
+}
+#ggb-saveas-name:focus { border-color: var(--gg-accent-soft); box-shadow: 0 0 0 3px rgba(169,155,232,0.25); }
+
+.ggb-spinner {
+  width: 34px; height: 34px; margin: 0 auto 14px;
+  border: 3px solid #E7E5F4;
+  border-top-color: var(--gg-accent);
+  border-radius: 50%;
+  animation: ggb-spin 0.9s linear infinite;
+}
+@keyframes ggb-spin { to { transform: rotate(360deg); } }
+
+/* ---------- open panel ---------- */
+
+.ggb-panel {
+  position: absolute;
+  top: 10px; right: 10px;
+  width: 300px; max-height: 70%;
+  display: flex; flex-direction: column;
+  background: var(--gg-panel);
+  border: 1px solid var(--gg-panel-border);
+  border-radius: 14px;
+  box-shadow: var(--gg-shadow);
+  backdrop-filter: blur(14px);
+  z-index: 25;
+  overflow: hidden;
+}
+.ggb-panel[hidden] { display: none; }
+
+.ggb-panel-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 10px 12px;
+  font-size: 13px; font-weight: 650;
+  border-bottom: 1px solid rgba(169,155,232,0.25);
+}
+
+.ggb-filelist {
+  list-style: none; margin: 0; padding: 6px;
+  overflow-y: auto;
+}
+.ggb-filelist li {
+  padding: 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 13px;
+}
+.ggb-filelist li:hover { background: rgba(169,155,232,0.22); }
+.ggb-filelist .f-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ggb-filelist .f-meta { font-size: 11px; color: var(--gg-muted); margin-top: 2px; }
+.ggb-empty { padding: 18px 14px; font-size: 12.5px; color: var(--gg-muted); text-align: center; }
+
+/* ---------- footer ---------- */
+
+#ggb-foot {
+  flex: 0 0 auto;
+  padding: 4px 14px 6px;
+  text-align: right;
+}
+.ggb-attrib { font-size: 11px; color: var(--gg-muted); }
+.ggb-attrib a { color: var(--gg-muted); }
