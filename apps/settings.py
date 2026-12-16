@@ -218,6 +218,15 @@ def open_settings(app, page=None):
     nav.pack(side="left", fill="y")
     nav.pack_propagate(False)
 
+    # Tutorial targets (Phase 7) — registration only, no behavior change.
+    try:
+        from ui.tutorials.widget_targets import tag as _ttag
+        _ttag(nav, "settings.navigation", app_id="Settings",
+              role="settings-nav")
+        _ttag(window, "settings.window", app_id="Settings",
+              role="settings-window")
+    except Exception:
+        pass
 
     search_var = ctk.StringVar()
     search_box = ctk.CTkEntry(
@@ -229,11 +238,25 @@ def open_settings(app, page=None):
     )
     style_entry(search_box, font=font("small"))
     search_box.pack(anchor="w", padx=12, pady=(14, 6))
+    try:
+        from ui.tutorials.widget_targets import tag as _ttag2
+        _ttag2(search_box, "settings.search", app_id="Settings",
+               role="settings-search")
+    except Exception:
+        pass
     from core import text_limits
     text_limits.guard_paste(search_box, "search")
 
     nav_buttons = {}
     current_page = {"key": None}
+
+    # De categorie-lijst is langer dan het venster (17 knoppen × ~39px
+    # + zoekbalk > 660px) — zonder scrollbare zone vielen de onderste
+    # categorieën (o.a. Gevaar/ Tutorials) buiten beeld. De zoekbalk
+    # blijft vast bovenaan; alleen de knoppen scrollen.
+    nav_scroll = ctk.CTkScrollableFrame(nav, fg_color="transparent")
+    style_scroll(nav_scroll)
+    nav_scroll.pack(fill="both", expand=True, padx=4, pady=(0, 10))
 
     content_area = ctk.CTkFrame(root, fg_color="transparent")
     content_area.pack(side="left", fill="both", expand=True, padx=(10, 0))
@@ -423,28 +446,152 @@ def open_settings(app, page=None):
         ).pack(anchor="w", padx=20, pady=(0, 4))
         lang_notice.pack(anchor="w", padx=20, pady=(0, 8))
 
-        personalization = load_config().get("personalization", {})
-        wallpaper_mode = ctk.StringVar(value=personalization.get("wallpaper_mode", "fill"))
-        wallpaper_status = ctk.CTkLabel(
+        sublabel(p, T("theme"))
+        theme_var = ctk.StringVar(value=load_config().get("appearance", "dark"))
+
+        def save_theme(_v=None):
+            cfg = load_config()
+            cfg["appearance"] = theme_var.get()
+            save_config(cfg)
+            # Live toepassen: CTk-standaardkleuren + theme-tokenlaag
+            # lezen appearance direct; custom surfaces herbouwen bij de
+            # eerstvolgende render — een herstart is niet vereist.
+            try:
+                ctk.set_appearance_mode(theme_var.get())
+            except Exception:
+                pass
+            data_status_hint = T("theme_applied", theme=theme_var.get())
+            lang_notice.configure(text=data_status_hint)
+
+        segmented(
             p,
-            text=T("wallpaper_default") if not personalization.get("wallpaper_path") else T("wallpaper_custom"),
-            text_color=MUTED
-        )
+            [("dark", T("theme_dark")), ("light", T("theme_light"))],
+            theme_var, save_theme
+        ).pack(anchor="w", padx=20, pady=(0, 8))
+
+        personalization = load_config().get("personalization", {})
+        _wm = personalization.get("wallpaper_mode", "fill")
+        wallpaper_mode = ctk.StringVar(
+            value=_wm if _wm in ("fill", "fit", "stretch", "center")
+            else "fill")
+
+        # Previewkaart — toont de élke mode (vul/pas/uitrek/center)
+        # correct uitgebeelde achtergrond, niet alleen de bronafbeelding.
+        preview_card = ctk.CTkFrame(p, fg_color=PANEL, corner_radius=12)
+        preview_card.pack(fill="x", padx=20, pady=(4, 6))
+        preview_label = ctk.CTkLabel(preview_card, text="")
+        preview_label.pack(padx=10, pady=10)
+
+        wallpaper_status = ctk.CTkLabel(p, text="", text_color=MUTED)
         wallpaper_status.pack(anchor="w", padx=20, pady=2)
+        wallpaper_notice = ctk.CTkLabel(p, text="", text_color=MUTED)
+        wallpaper_notice.pack(anchor="w", padx=20, pady=2)
+
+        def _wallpaper_source_path():
+            chosen = load_config().get(
+                "personalization", {}).get("wallpaper_path")
+            if chosen:
+                candidate = Path(chosen)
+                if candidate.exists():
+                    return candidate
+            from core.config import WALLPAPER_PATH
+            return WALLPAPER_PATH if WALLPAPER_PATH.exists() else None
+
+        def _refresh_wallpaper_status():
+            try:
+                chosen = load_config().get(
+                    "personalization", {}).get("wallpaper_path")
+                if chosen:
+                    wallpaper_status.configure(
+                        text=f"{T('wallpaper_custom')} — {Path(chosen).name}",
+                        text_color=TEXT)
+                else:
+                    wallpaper_status.configure(
+                        text=T("wallpaper_default"), text_color=MUTED)
+            except Exception:
+                pass
+
+        def _update_wallpaper_preview():
+            try:
+                src_path = _wallpaper_source_path()
+                if src_path is None:
+                    preview_label.configure(image=None, text="—")
+                    return
+                from ui.desktop import scale_wallpaper
+                with Image.open(src_path) as probe:
+                    src = probe.copy()
+                scaling = preview_label._get_widget_scaling() or 1.0
+                if scaling <= 0:
+                    scaling = 1.0
+                # CTkImage.size is logische px (wordt met de widget-schaal
+                # vermenigvuldigd) — de PIL-bron moet fysiek zijn.
+                phys_w = max(2, int(560 * scaling))
+                phys_h = max(2, int(150 * scaling))
+                img = scale_wallpaper(
+                    src, phys_w, phys_h, wallpaper_mode.get())
+                photo = ctk.CTkImage(
+                    light_image=img, dark_image=img, size=(560, 150))
+                preview_label.configure(image=photo, text="")
+                preview_label.image = photo  # referentie vasthouden
+            except Exception:
+                try:
+                    preview_label.configure(image=None)
+                except Exception:
+                    pass
+
+        def _drop_old_wallpaper(previous: str, keep: str) -> None:
+            """Verwijder de vorige custom-wallpaper uit de data-dir.
+
+            ``copy_wallpaper`` maakt per "Kies achtergrond" een nieuw
+            uuid-bestand — zonder opruiming groeide de map oneindig.
+            Alleen bestanden ín de wallpapers-data-dir worden aangeraakt;
+            een pad daarbuiten (handmatig gekopieerd) blijft staan.
+            """
+            try:
+                if not previous:
+                    return
+                from core.data_store import data_dir
+                prev = Path(previous)
+                keep_path = Path(keep)
+                if (previous and prev.exists()
+                        and prev.resolve() != keep_path.resolve()
+                        and prev.parent.resolve() == data_dir("wallpapers").resolve()):
+                    prev.unlink(missing_ok=True)
+            except Exception:
+                pass
 
         def apply_wallpaper(path=None):
             config = load_config()
             personal = config.setdefault("personalization", {})
             if path:
+                # Volledige decode i.p.v. verify(): verify() checkt alleen
+                # headers én lekt de file-handle — een HALF-afbeelding
+                # kon zo door de controle glippen en later crashen.
                 try:
-                    Image.open(path).verify()
-                    personal["wallpaper_path"] = str(copy_wallpaper(path))
-                    wallpaper_status.configure(text=T("wallpaper_applied"))
+                    with Image.open(path) as probe:
+                        probe.load()
                 except Exception:
-                    wallpaper_status.configure(text=T("wallpaper_broken"), text_color=DANGER)
+                    wallpaper_notice.configure(
+                        text=T("wallpaper_broken"), text_color=DANGER)
                     return
-            personal["wallpaper_mode"] = wallpaper_mode.get()
+                previous = personal.get("wallpaper_path") or ""
+                try:
+                    new_path = str(copy_wallpaper(path))
+                except Exception:
+                    wallpaper_notice.configure(
+                        text=T("wallpaper_broken"), text_color=DANGER)
+                    return
+                personal["wallpaper_path"] = new_path
+                _drop_old_wallpaper(previous, new_path)
+                wallpaper_notice.configure(
+                    text=T("wallpaper_applied"), text_color=SUCCESS)
+            mode = wallpaper_mode.get()
+            personal["wallpaper_mode"] = (
+                mode if mode in ("fill", "fit", "stretch", "center")
+                else "fill")
             save_config(config)
+            _refresh_wallpaper_status()
+            _update_wallpaper_preview()
             if getattr(app, "desktop", None):
                 app.desktop.reload_wallpaper()
 
@@ -452,17 +599,27 @@ def open_settings(app, page=None):
             path = filedialog.askopenfilename(
                 parent=window,
                 title=T("choose_background"),
-                filetypes=[("Images", "*.png *.jpg *.jpeg *.bmp")]
+                filetypes=[("Images", "*.png *.jpg *.jpeg *.bmp *.webp "
+                                     "*.gif *.tif *.tiff *.ico")]
             )
             if path:
                 apply_wallpaper(path)
 
         def restore_wallpaper():
             config = load_config()
-            config.setdefault("personalization", {})["wallpaper_path"] = ""
-            config["personalization"]["wallpaper_mode"] = wallpaper_mode.get()
+            personal = config.setdefault("personalization", {})
+            previous = personal.get("wallpaper_path") or ""
+            personal["wallpaper_path"] = ""
+            mode = wallpaper_mode.get()
+            personal["wallpaper_mode"] = (
+                mode if mode in ("fill", "fit", "stretch", "center")
+                else "fill")
             save_config(config)
-            wallpaper_status.configure(text=T("wallpaper_restored"), text_color=MUTED)
+            _drop_old_wallpaper(previous, "")
+            wallpaper_notice.configure(
+                text=T("wallpaper_restored"), text_color=MUTED)
+            _refresh_wallpaper_status()
+            _update_wallpaper_preview()
             if getattr(app, "desktop", None):
                 app.desktop.reload_wallpaper()
 
@@ -480,6 +637,15 @@ def open_settings(app, page=None):
             [(v, T("wallpaper_" + v)) for v in ("fill", "fit", "stretch", "center")],
             wallpaper_mode, lambda _value: apply_wallpaper()
         ).pack(anchor="w", padx=20, pady=(2, 6))
+        _refresh_wallpaper_status()
+        _update_wallpaper_preview()
+        # Pages builden lazy VOORDAT ze gemapt zijn — de eerste preview
+        # kan met scaling=1.0 rendered zijn. Na mapping opnieuw schalen
+        # voor sharpness op >100%-DPI-laptops.
+        try:
+            window.after(400, _update_wallpaper_preview)
+        except Exception:
+            pass
 
         # Ambient Light 2.0 — separate overlay layer; live-applied via
         # desktop.apply_ambient() without rebuilding the wallpaper.
@@ -1686,6 +1852,70 @@ def open_settings(app, page=None):
             fg_color=PANEL_ACTIVE, hover_color=PANEL_ACTIVE_HOVER, command=clear_recent
         ).pack(side="right")
 
+        # ---- Release-status waarschuwingen (WP-02) ------------------
+        # Overzicht van apps waarvoor de gebruiker de bèta-/dev-
+        # waarschuwingsdialoog had onderdrukt; per app opnieuw in te
+        # schakelen.
+        def _render_release_warnings(host):
+            for child in host.winfo_children():
+                child.destroy()
+            try:
+                from ui.beta_gate import reset_status_ack, status_ack_entries
+                from core.app_status import status_for
+                from core.app_registry import registry as _reg
+                _known = {item.name for item in getattr(_reg, "apps", ())}
+                _acks = status_ack_entries()
+                _ack_apps = [n for n in _acks if n in _known]
+                ctk.CTkLabel(
+                    host, text=T("release_warnings_title"),
+                    font=("Segoe UI", 13, "bold"), text_color=TEXT
+                ).pack(anchor="w", pady=(0, 2))
+                ctk.CTkLabel(
+                    host, text=T("release_warnings_desc"),
+                    font=("Segoe UI", 11), text_color=FAINT_TEXT,
+                    wraplength=560, justify="left"
+                ).pack(anchor="w", pady=(0, 6))
+                if not _ack_apps:
+                    ctk.CTkLabel(
+                        host, text=T("release_warnings_none"),
+                        font=("Segoe UI", 11), text_color=FAINT_TEXT
+                    ).pack(anchor="w", pady=2)
+                    return
+                for _app_name in _ack_apps:
+                    _row = ctk.CTkFrame(host, fg_color="transparent")
+                    _row.pack(fill="x", pady=1)
+                    _st = status_for(_app_name)
+                    _badge = (T("release_status_beta") if _st == "beta"
+                              else T("release_status_dev"))
+                    ctk.CTkLabel(
+                        _row,
+                        text=f"{_app_name}  ·  {_badge}",
+                        font=("Segoe UI", 11), text_color=TEXT
+                    ).pack(side="left")
+                    ctk.CTkButton(
+                        _row, text=T("release_warnings_reset_one"),
+                        width=110, height=26, fg_color=PANEL,
+                        hover_color=PANEL_HOVER, text_color=MUTED,
+                        font=("Segoe UI", 10),
+                        command=lambda n=_app_name, r=_row: (
+                            reset_status_ack(n), r.destroy())
+                    ).pack(side="right", padx=(8, 0))
+                ctk.CTkButton(
+                    host, text=T("release_warnings_reset_all"),
+                    width=170, height=28, fg_color=PANEL,
+                    hover_color=PANEL_HOVER, text_color=DANGER,
+                    font=("Segoe UI", 10),
+                    command=lambda: (
+                        reset_status_ack(),
+                        _render_release_warnings(host))
+                ).pack(anchor="w", pady=(8, 0))
+            except Exception:
+                pass
+
+        warn_frame = ctk.CTkFrame(p, fg_color="transparent")
+        warn_frame.pack(anchor="w", padx=20, pady=(14, 4), fill="x")
+        _render_release_warnings(warn_frame)
+
     def build_privacy(p):
         ctk.CTkLabel(
             p, text=T("display_guard_desc"), font=("Segoe UI", 11),
@@ -1717,18 +1947,7 @@ def open_settings(app, page=None):
             "palette_hotkey"
         )
 
-        sublabel(p, T("all_shortcuts"))
-        shortcut_rows = [
-            (app.hotkey_manager.get_shortcut(), T("sc_toggle")),
-            (load_config().get("palette_hotkey", "<Control-space>"), T("sc_palette")),
-            ("Ctrl+N", T("sc_notifications")),
-            ("F11", T("sc_fullscreen")),
-            ("Ctrl+,", T("sc_chat_settings")),
-            ("Ctrl+/", T("sc_chat_help")),
-            ("Ctrl+M (10s)", T("sc_craft_hold")),
-            ("↑ ↑ ↓ ↓ ← → ← → B A", T("sc_konami")),
-        ]
-        for keys, desc in shortcut_rows:
+        def shortcut_row(keys, desc):
             row = ctk.CTkFrame(p, fg_color="transparent")
             row.pack(fill="x", padx=20, pady=1)
             ctk.CTkLabel(
@@ -1739,6 +1958,29 @@ def open_settings(app, page=None):
                 row, text=desc, font=("Segoe UI", 11),
                 text_color=MUTED, anchor="w"
             ).pack(side="left", fill="x", expand=True)
+
+        sublabel(p, T("sc_global"))
+        shortcut_row(app.hotkey_manager.get_shortcut(), T("sc_toggle"))
+        shortcut_row(load_config().get("palette_hotkey", "<Control-space>"), T("sc_palette"))
+        shortcut_row("Ctrl+N", T("sc_notifications"))
+        shortcut_row("Ctrl+,", T("sc_open_settings"))
+        shortcut_row("F11", T("sc_fullscreen"))
+        shortcut_row("Ctrl+M (10s)", T("sc_craft_hold"))
+        shortcut_row("↑ ↑ ↓ ↓ ← → ← → B A", T("sc_konami"))
+
+        sublabel(p, T("sc_marwanai"))
+        ctk.CTkLabel(
+            p, text=T("sc_context_note"), font=("Segoe UI", 10),
+            text_color=FAINT_TEXT, justify="left", wraplength=560
+        ).pack(anchor="w", padx=20, pady=(0, 4))
+        shortcut_row("Ctrl+N", T("sc_ai_new_chat"))
+        shortcut_row("Ctrl+F", T("sc_ai_search"))
+        shortcut_row("Ctrl+Shift+S", T("sc_ai_export"))
+        shortcut_row("Ctrl+Shift+C", T("sc_ai_copy"))
+        shortcut_row("Ctrl+R", T("sc_ai_regen"))
+        shortcut_row("Escape", T("sc_ai_stop"))
+        shortcut_row("Ctrl+,", T("sc_chat_settings"))
+        shortcut_row("Ctrl+/", T("sc_chat_help"))
 
     def build_updates(p):
         updates_cfg = load_config().get("updates", {})
@@ -2013,33 +2255,39 @@ def open_settings(app, page=None):
             p, text="", font=("Segoe UI", 11), text_color=MUTED)
         shortcut_status.pack(anchor="w", padx=20, pady=(0, 4))
 
-        def create_start_menu_shortcut():
-            import subprocess as _sp
+        def _psq(s):
+            # single-quotes in PS-string literals verdubbelen
+            return str(s).replace("'", "''")
+
+        def _shortcut_target():
+            """(target, arguments, workdir) voor een .lnk, of None."""
             project_dir = str(Path(__file__).resolve().parent.parent)
             main_py = os.path.join(project_dir, "main.py")
             if not os.path.isfile(main_py):
+                return None
+            if getattr(sys, "frozen", False):
+                return sys.executable, "", project_dir
+            target = sys.executable.replace("python.exe", "pythonw.exe")
+            if not os.path.isfile(target):
+                target = sys.executable
+            return target, f'"{main_py}"', project_dir
+
+        def _run_shortcut_ps(lnk_line):
+            """lnk_line: PowerShell-code die de variabele $lnk zet."""
+            import subprocess as _sp
+            spec = _shortcut_target()
+            if not spec:
                 shortcut_status.configure(
                     text="main.py niet gevonden", text_color=DANGER)
                 return
-            frozen = bool(getattr(sys, "frozen", False))
-            if frozen:
-                target = sys.executable
-                arguments = ""
-            else:
-                target = sys.executable.replace("python.exe", "pythonw.exe")
-                if not os.path.isfile(target):
-                    target = sys.executable
-                arguments = f'"{main_py}"'
-            shortcut_dir = os.path.join(
-                os.environ.get("APPDATA", os.path.expanduser("~")),
-                "Microsoft", "Windows", "Start Menu", "Programs")
-            lnk = os.path.join(shortcut_dir, "MarwanaOS.lnk")
+            target, arguments, project_dir = spec
             ps = (
                 "$ws=New-Object -ComObject WScript.Shell;"
-                f"$s=$ws.CreateShortcut('{lnk}');"
-                f"$s.TargetPath='{target}';"
-                f"$s.Arguments='{arguments}';"
-                f"$s.WorkingDirectory='{project_dir}';"
+                f"{lnk_line};"
+                "$s=$ws.CreateShortcut($lnk);"
+                f"$s.TargetPath='{_psq(target)}';"
+                f"$s.Arguments='{_psq(arguments)}';"
+                f"$s.WorkingDirectory='{_psq(project_dir)}';"
                 "$s.Save()"
             )
             try:
@@ -2052,19 +2300,34 @@ def open_settings(app, page=None):
                 shortcut_status.configure(
                     text=str(err), text_color=DANGER)
 
-        def _shortcut_row(parent):
+        def create_start_menu_shortcut():
+            lnk = os.path.join(
+                os.environ.get("APPDATA", os.path.expanduser("~")),
+                "Microsoft", "Windows", "Start Menu", "Programs",
+                "MarwanaOS.lnk")
+            _run_shortcut_ps(f"$lnk='{_psq(lnk)}'")
+
+        def create_desktop_shortcut():
+            # GetFolderPath('Desktop') lost een OneDrive-omleiding van de
+            # bureaubladmap correct af — USERPROFILE\Desktop zou fout zijn
+            _run_shortcut_ps(
+                "$lnk=Join-Path "
+                "([Environment]::GetFolderPath('Desktop')) 'MarwanaOS.lnk'")
+
+        def _shortcut_row(parent, label_key, command):
             row = ctk.CTkFrame(parent, fg_color="transparent")
             row.pack(fill="x", padx=20, pady=4)
             ctk.CTkLabel(
-                row, text=T("start_menu_shortcut"), font=("Segoe UI", 12),
+                row, text=T(label_key), font=("Segoe UI", 12),
                 text_color="#E6F1F8"
             ).pack(side="left")
             ctk.CTkButton(
                 row, text=T("create"), width=90, height=30,
                 font=("Segoe UI", 11), fg_color="#1B3A4B",
-                hover_color="#2A4E63", command=create_start_menu_shortcut
+                hover_color="#2A4E63", command=command
             ).pack(side="right")
-        _shortcut_row(p)
+        _shortcut_row(p, "start_menu_shortcut", create_start_menu_shortcut)
+        _shortcut_row(p, "desktop_shortcut", create_desktop_shortcut)
 
         # ---- User profiles ----
         sublabel(p, T("profiles"))
@@ -2260,6 +2523,7 @@ def open_settings(app, page=None):
                 result = BackupManager().create_snapshot(sources, label="manual", max_retention=10)
                 if result:
                     data_status.configure(text=T("backup_done", name=result.name))
+                    render_backups()  # nieuwe snapshot direct in de lijst
                 else:
                     data_status.configure(text=T("backup_failed"), text_color=DANGER)
             except Exception as err:
@@ -2420,6 +2684,159 @@ def open_settings(app, page=None):
     # ========================================================
     # CATEGORIES
     # ========================================================
+
+    def build_tutorials(p):
+        """Settings → Tutorials & Learning (Phase 6).
+
+        Presentation only — all state lives in the tutorial core
+        (catalog/capabilities/engine/progress/coordinator)."""
+        from core.tutorials import (capabilities as tut_caps,
+                                    coordinator, progress as tut_progress)
+        from core.tutorials.engine import get_engine
+        from core.version import get_version
+        from ui.tutorials.guide_panel import GuidePanel
+
+        def _engine():
+            return get_engine(current_version=get_version())
+
+        def _start_tour(kind):
+            # Beta gate lives in coordinator.start_tour (covers every
+            # tour entry point, incl. onboarding) — no double prompt.
+            engine = _engine()
+            result = coordinator.start_tour(kind, engine=engine)
+            if result.get("started") and engine.get_session() is not None:
+                GuidePanel(engine, parent=app)
+
+        def _start_tutorial(tid):
+            from ui.beta_gate import ensure_beta_ack
+            if not ensure_beta_ack("tutorials", parent=app):
+                return
+            engine = _engine()
+            if engine.start_tutorial(tid) is not None:
+                GuidePanel(engine, parent=app)
+
+        # ---- Getting Started -------------------------------------------
+        ctk.CTkLabel(p, text=T("tutorials_getting_started"),
+                     font=("Segoe UI", 13, "bold"), text_color=TEXT
+                     ).pack(anchor="w", padx=20, pady=(14, 6))
+        ctk.CTkLabel(p, text=T("tutorials_tours_desc"),
+                     font=("Segoe UI", 11), text_color=FAINT_TEXT,
+                     wraplength=560, justify="left"
+                     ).pack(anchor="w", padx=20, pady=(0, 8))
+        tours = ctk.CTkFrame(p, fg_color="transparent")
+        tours.pack(anchor="w", padx=20, fill="x")
+        ctk.CTkButton(tours, text=T("tutorials_full_tour"), height=34,
+                      command=lambda: _start_tour("full")
+                      ).pack(side="left", padx=(0, 8))
+        ctk.CTkButton(tours, text=T("tutorials_short_tour"), height=34,
+                      fg_color="#2a3442",
+                      command=lambda: _start_tour("short")
+                      ).pack(side="left")
+
+        # ---- Tutorial Library -------------------------------------------
+        ctk.CTkLabel(p, text=T("tutorials_library"),
+                     font=("Segoe UI", 13, "bold"), text_color=TEXT
+                     ).pack(anchor="w", padx=20, pady=(18, 6))
+        lib = ctk.CTkFrame(p, fg_color="transparent")
+        lib.pack(anchor="w", padx=20, fill="both", expand=True)
+
+        def _status_of(tid):
+            rec = tut_progress.get_tutorial_progress(tid)
+            return rec.get("status") or "not_started"
+
+        def _render_library():
+            for child in lib.winfo_children():
+                child.destroy()
+            cat = _catalog()
+            caps = tut_caps.Capabilities(current_version=get_version())
+            available = cat.available_tutorials(
+                is_available=lambda t: caps.tutorial_available(t),
+                current_version=get_version())
+            if not available:
+                ctk.CTkLabel(lib, text=T("tutorials_library_empty"),
+                             font=("Segoe UI", 11), text_color=FAINT_TEXT
+                             ).pack(anchor="w", pady=4)
+                return
+            for t in available:
+                row = ctk.CTkFrame(lib, fg_color="transparent")
+                row.pack(fill="x", pady=3)
+                status = _status_of(t.tutorial_id)
+                badge = tr(f"tutorials_status_{status}")
+                ctk.CTkLabel(
+                    row, text=f"{tr(t.title_key)}  ·  {t.app_id}",
+                    font=("Segoe UI", 11), text_color=TEXT
+                ).pack(side="left")
+                ctk.CTkLabel(row, text=badge, font=("Segoe UI", 10),
+                             text_color=FAINT_TEXT).pack(side="left", padx=10)
+                label = (T("tutorials_restart")
+                         if status in ("completed", "skipped")
+                         else T("tutorials_start"))
+                ctk.CTkButton(row, text=label, width=80, height=26,
+                              fg_color="#2a3442",
+                              command=lambda tid=t.tutorial_id:
+                              _start_tutorial(tid)
+                              ).pack(side="right")
+
+        _render_library()
+
+        # ---- Progress ----------------------------------------------------
+        ctk.CTkLabel(p, text=T("tutorials_progress"),
+                     font=("Segoe UI", 13, "bold"), text_color=TEXT
+                     ).pack(anchor="w", padx=20, pady=(18, 6))
+        prog_box = ctk.CTkFrame(p, fg_color="transparent")
+        prog_box.pack(anchor="w", padx=20, fill="x")
+
+        def _render_progress():
+            for child in prog_box.winfo_children():
+                child.destroy()
+            state = tut_progress.get_progress()
+            done = sum(1 for r in state["tutorials"].values()
+                       if r.get("status") == "completed")
+            active = sum(1 for r in state["tutorials"].values()
+                         if r.get("status") == "in_progress")
+            cat = _catalog()
+            caps = tut_caps.Capabilities(current_version=get_version())
+            total = len(cat.available_tutorials(
+                is_available=lambda t: caps.tutorial_available(t),
+                current_version=get_version()))
+            active_tour = state.get("active_tour")
+            tour_txt = (T("tutorials_tour_active", tour=active_tour)
+                        if active_tour
+                        else T("tutorials_no_active_tour"))
+            ctk.CTkLabel(
+                prog_box,
+                text=T("tutorials_progress_summary",
+                       done=done, active=active, total=total),
+                font=("Segoe UI", 11), text_color=TEXT
+            ).pack(anchor="w", pady=2)
+            ctk.CTkLabel(prog_box, text=tour_txt,
+                         font=("Segoe UI", 10), text_color=FAINT_TEXT
+                         ).pack(anchor="w", pady=2)
+
+        _render_progress()
+
+        # ---- Reset --------------------------------------------------------
+        ctk.CTkLabel(p, text=T("tutorials_reset_section"),
+                     font=("Segoe UI", 13, "bold"), text_color=TEXT
+                     ).pack(anchor="w", padx=20, pady=(18, 6))
+        ctk.CTkLabel(p, text=T("tutorials_reset_desc"),
+                     font=("Segoe UI", 11), text_color=FAINT_TEXT,
+                     wraplength=560, justify="left"
+                     ).pack(anchor="w", padx=20, pady=(0, 8))
+
+        def _reset_progress():
+            if not messagebox.askyesno(
+                    T("tutorials_reset_title"),
+                    T("tutorials_reset_confirm"), parent=app):
+                return
+            tut_progress.reset_tutorial_progress()
+            _render_library()
+            _render_progress()
+
+        ctk.CTkButton(p, text=T("tutorials_reset"), height=32,
+                      fg_color="#5a2f2f", hover_color="#7a3d3d",
+                      command=_reset_progress
+                      ).pack(anchor="w", padx=20, pady=(0, 16))
 
     # ========================================================
     # WP-U-3 — central categories: General, Account, Connected
@@ -2674,6 +3091,12 @@ def open_settings(app, page=None):
 
         threading.Thread(target=_bg, daemon=True).start()
 
+    def _catalog():
+        from core.tutorials.catalog import get_catalog
+        cat = get_catalog()
+        cat.load_builtin()
+        return cat
+
     CATEGORIES = [
         ("home", T("nav_home"), T("home_desc"), "home overzicht status",
          build_home),
@@ -2707,6 +3130,9 @@ def open_settings(app, page=None):
          build_data),
         ("danger", T("danger"), T("danger_desc"), "reset factory defaults delete",
          build_danger),
+        ("tutorials", T("nav_tutorials"), T("tutorials_desc"),
+         "tutorials learning guide tour onboarding help",
+         build_tutorials),
     ]
 
     CATEGORY_ICONS = {
@@ -2714,6 +3140,7 @@ def open_settings(app, page=None):
         "connected": "⬡", "ai": "◉", "notifications": "🔔",
         "apps": "▦", "privacy": "🛡", "panels": "🧩", "shortcuts": "⌨", "updates": "⟳",
         "system": "ℹ", "diagnostics": "📋", "data": "💾", "danger": "⚠",
+        "tutorials": "🎓",
     }
 
     # Pages are built lazily inside select_page/_ensure_page — nothing
@@ -2748,7 +3175,7 @@ def open_settings(app, page=None):
     for key, title, _desc, _keywords, _builder in CATEGORIES:
         icon = CATEGORY_ICONS.get(key, "")
         button = ctk.CTkButton(
-            nav,
+            nav_scroll,
             text=f"{icon}  {title}" if icon else title,
             anchor="w",
             height=38,
@@ -2759,7 +3186,7 @@ def open_settings(app, page=None):
             font=("Segoe UI", 12),
             command=lambda k=key: select_page(k)
         )
-        button.pack(fill="x", padx=8, pady=1)
+        button.pack(fill="x", padx=4, pady=1)
         nav_buttons[key] = button
 
     def apply_search(*_args):
@@ -2772,7 +3199,7 @@ def open_settings(app, page=None):
         for key in category_info:
             nav_buttons[key].pack_forget()
             if key in visible:
-                nav_buttons[key].pack(fill="x", padx=8, pady=1)
+                nav_buttons[key].pack(fill="x", padx=4, pady=1)
         if current_page["key"] not in visible:
             if visible:
                 select_page(visible[0])
