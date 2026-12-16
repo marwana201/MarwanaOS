@@ -101,6 +101,7 @@ class LessonWorkflow:
     placed: dict | None = None
     place_done: bool = False     # M6-4: async-place leverde resultaat
     profile: str = ""            # M6-5: ""=generic, anders profiel-id
+    designed: bool = False       # ANIMATION_24A: vast lesontwerp
     created: float = field(default_factory=time.monotonic)
 
     def to_summary(self) -> dict:
@@ -191,6 +192,34 @@ def _build(request_text: str, plan=None,
         q = (getattr(plan, "clarification", "")
              or "Kunt u het onderwerp of de klas wat specifieker maken?")
         raise WorkflowClarify(q)
+
+    # ANIMATION_24A: ontworpen lescatalogus — voor onderwerpen met
+    # een gevalideerd classroom-ontwerp ( presently: de loodrechte
+    # middellijn) wint dat ontwerp van de generieke profiel- en
+    # section-pipeline. Preview/bevestiging/plaatsing lopen via
+    # exact dezelfde paden; chat-bewerkingen worden eerlijk
+    # geweigerd (het ontwerp is vast — nascholing gebeurt in het
+    # Whiteboard-document zelf).
+    designed = None
+    try:
+        from core import math_lesson
+        designed = math_lesson.for_request(request_text)
+    except Exception:
+        designed = None
+    if designed is not None:
+        from core import math_lesson as _ml
+        spec = _ml.to_payload(designed)
+        problems = validate_lesson_spec(spec)
+        if problems:
+            raise WorkflowClarify(
+                "Het ontworpen lesconcept is ongeldig "
+                f"({problems[0]}). Probeer een ander onderwerp.")
+        return LessonWorkflow(
+            request_id=_new_rid(),
+            request_text=request_text,
+            plan=plan, content=designed, spec=spec,
+            preview=_ml.preview_text(designed),
+            profile="", designed=True)
 
     # M6-5: probeer's eerst het gevraagde lesprofiel; bij onbekend
     # profiel of fout valt de pipeline terug op de generieke
@@ -419,6 +448,15 @@ def apply_edit(wf: LessonWorkflow, message: str) -> tuple[bool, str]:
         return False, ("Deze lesworkflow is niet bewerkbaar in de "
                        "huidige status.")
 
+    # ANIMATION_24A: een ontworpen les is een vast classroom-
+    # concept — chat-bewerkingen regenereren het niet. De docente
+    # past de pagina's na plaatsing aan in het Whiteboard.
+    if getattr(wf, "designed", False):
+        return False, ("Deze les is een vast lesontwerp; "
+                       "structuur-bewerkingen via de chat worden "
+                       "niet ondersteund. Plaats de les en pas de "
+                       "pagina's daarna in het Whiteboard aan.")
+
     # M6-5: het vaste negen-diaprofiel heeft een eigen, beperkte
     # bewerkingsruimte — de dia-indeling, dia 5/6/9 en de
     # twee-kolomsstructuur zijn vast. Wel bewerkbaar: duur, niveau
@@ -578,6 +616,20 @@ def placement_message(result: dict | None) -> str:
             f"Pagina's: {res.get('page_count', '?')}",
             f"Objecten: {res.get('object_count', '?')}",
         ]
+        # ANIMATION_24A-FIX: onderscheid "gegenereerd" van "werkelijk
+        # zichtbaar". delivery_confirmed = state read-back match;
+        # window_visible = False means the doc is er maar het
+        # venster is (nog) verborgen.
+        if res.get("delivery_confirmed") is False:
+            parts.append("Let op: de whiteboard-bevestiging komt "
+                         "niet overeen — controleer zelf of de les "
+                         "in het synchron whiteboard staat.")
+        elif res.get("window_visible") is False:
+            parts.append("Het whiteboard-venster is verborgen; de "
+                         "les verschijnt zodra je het opent.")
+        elif res.get("delivery_confirmed") is True:
+            parts.append("Bevestigd: het document staat actief in "
+                         "het whiteboard.")
         errors = res.get("errors") or []
         skipped = res.get("skipped_items")
         if skipped:

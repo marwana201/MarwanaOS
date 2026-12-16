@@ -184,6 +184,20 @@ def open_notes(app, note_id=None, *, container=None):
                           border_color=BORDER, fg_color=BG_DEEPEST, text_color=TEXT)
     body.pack(fill="both", expand=True)
 
+    # Tutorial targets (Phase 4 pilot) — registration only, no behavior change.
+    try:
+        from ui.tutorials.widget_targets import tag as _ttag
+        _ttag(search, "notes.sidebar.search", app_id="Notes",
+              role="search-notes")
+        _ttag(title, "notes.editor.title", app_id="Notes",
+              role="note-title")
+        _ttag(body, "notes.editor.body", app_id="Notes",
+              role="note-body")
+        _ttag(sidebar, "notes.sidebar.panel", app_id="Notes",
+              role="notes-sidebar")
+    except Exception:
+        pass
+
     # Generous input protection: oversized pastes are rejected before
     # insertion; the counter appears only near the 500k limit.
     from core import text_limits

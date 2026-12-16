@@ -20,7 +20,7 @@ import shutil
 from typing import Any, Sequence
 import zipfile
 
-from core.config import APP_DATA_DIR
+from core.config import APP_DATA_DIR, data_root
 from core.event_bus import event_bus
 from core.event_catalog import SystemEvents
 from core.logger import get_logger
@@ -75,6 +75,13 @@ class BackupManager:
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         backup_id = f"{label}_{timestamp}"
         target_archive = self.backup_dir / f"{backup_id}.mbak"
+        # twee backups binnen dezelfde seconde mogen niet stilletjes
+        # overschrijven — maak de id uniek
+        suffix = 1
+        while target_archive.exists():
+            backup_id = f"{label}_{timestamp}_{suffix}"
+            target_archive = self.backup_dir / f"{backup_id}.mbak"
+            suffix += 1
 
         logger.info("Creating snapshot %s to %s", backup_id, target_archive)
         entries: list[FileEntry] = []
@@ -90,7 +97,7 @@ class BackupManager:
                         continue
 
                     if src_path.is_file():
-                        rel = src_path.name
+                        rel = self._arcname_for(src_path)
                         digest = calculate_sha256(src_path)
                         size = src_path.stat().st_size
                         zf.write(src_path, arcname=rel)
@@ -98,6 +105,10 @@ class BackupManager:
                         total_size += size
                     elif src_path.is_dir():
                         for item in src_path.rglob("*"):
+                            # sla het eigen backup-dir over: een snapshot
+                            # van APP_DATA_DIR zelf mag geen .mbak's nemeten
+                            if self.backup_dir in item.resolve().parents:
+                                continue
                             if item.is_file() and not item.name.endswith(".tmp"):
                                 rel = str(item.relative_to(src_path.parent)).replace("\\", "/")
                                 digest = calculate_sha256(item)
@@ -140,6 +151,18 @@ class BackupManager:
                 except OSError:
                     pass
             return None
+
+    @staticmethod
+    def _arcname_for(src_path: Path) -> str:
+        """Arc-name voor een los file-bron: bewaar het pad relativ aan
+        APP_DATA_DIR zodat ai_lab/chat_sessions.json ook als dusdanig
+        hersteld wordt — een kale basename fling alles in de root van de
+        restore-bestemming. Bestanden buiten APP_DATA_DIR vallen terug
+        op hun naam (oude backups blijven compatibel)."""
+        try:
+            return src_path.relative_to(data_root()).as_posix()
+        except ValueError:
+            return src_path.name
 
     def verify_snapshot(self, archive_path: Path) -> tuple[bool, str]:
         """Verify the cryptographic integrity of a snapshot against its manifest."""

@@ -372,4 +372,22 @@ def open_files(app):
             navigate(parent)
 
     navigate(state["path"], push=False)
+
+    # Tutorial targets (Phase 8) — registration only, no behavior change.
+    try:
+        from ui.tutorials.widget_targets import tag as _ttag
+        _ttag(toolbar, "file_manager.toolbar", app_id="File Manager",
+              role="toolbar")
+        _ttag(path_entry, "file_manager.path", app_id="File Manager",
+              role="path-entry")
+        _ttag(side, "file_manager.sidebar", app_id="File Manager",
+              role="sidebar")
+        _ttag(scroll, "file_manager.file_list", app_id="File Manager",
+              role="file-list")
+        _ttag(preview, "file_manager.preview", app_id="File Manager",
+              role="preview")
+        _ttag(status, "file_manager.status", app_id="File Manager",
+              role="status-bar")
+    except Exception:
+        pass
     return window

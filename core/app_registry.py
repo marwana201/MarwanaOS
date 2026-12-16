@@ -127,6 +127,15 @@ class AppRegistry:
         only ever launched without them.
         """
         from core import window_manager as _wm
+        # WP-02: release-status gate — bèta-/ontwikkelingsapps vragen
+        # eerst bevestiging (per app te onderdrukken). Fail-open bij
+        # fouten; stabiele apps passeren zonder dialoog.
+        try:
+            from ui.beta_gate import ensure_release_status_ack
+            if not ensure_release_status_ack(definition.name, parent=self.app):
+                return None
+        except Exception:
+            pass
         self.record_recent(definition.name)
         # Hand the fullscreen preference to the next register_window call;
         # cleared in finally so non-window launches never leak the flag.

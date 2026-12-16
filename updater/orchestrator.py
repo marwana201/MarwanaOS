@@ -49,9 +49,11 @@ class EngineResult:
 class _CraftSession:
     """Een lopende MarwanaCraft-game plus de update-specifieke state.
 
-    ``extra_seconds`` is de extra wachttijd (10–20s) die bij het starten
-    van Update Game Mode is bepaald; die geldt alleen als de game op het
-    moment van 'klaar voor installatie' daadwerkelijk nog draait.
+    ``extra_seconds`` is de extra grace period (standaard 30s, WP-04)
+    die bij het starten van Update Game Mode is bepaald; die geldt
+    alleen als de game op het moment van 'klaar voor installatie'
+    daadwerkelijk nog draait. Sluit de speler eerder af, dan gaat de
+    updater direct verder — de wachttijd is een maximum, geen minimum.
     """
     process: object
     flag_path: Path
@@ -236,6 +238,33 @@ def _retry_fs(operation, attempts: int = 30, delay: float = 0.5):
     raise last_error
 
 
+def _zip_uncompressed_size(package: Path) -> int:
+    """Totale uitgepakte grootte van een ZIP (0 bij onleesbare archieven)."""
+    import zipfile
+    try:
+        with zipfile.ZipFile(package) as archive:
+            return sum(info.file_size for info in archive.infolist())
+    except (OSError, zipfile.BadZipFile):
+        return 0
+
+
+def _ensure_disk_space(path: Path, needed: int) -> None:
+    """Fail-vroeg bij onvoldoende schijfruimte (WP-03).
+
+    Wordt voor download én voor extract/swap aangeroepen zodat een volle
+    schijf nooit halverwege een update pas uitbreekt tot corruptie.
+    """
+    try:
+        free = shutil.disk_usage(path).free
+    except OSError:
+        return  # schijfruimte niet vast te stellen -> niet blokkeren
+    if free < needed:
+        raise UpdateEngineError(
+            f"Onvoldoende schijfruimte: {free // (1024 * 1024)} MB vrij, "
+            f"update heeft ~{needed // (1024 * 1024)} MB nodig."
+        )
+
+
 def _launch_app(executable: Path) -> subprocess.Popen | None:
     try:
         return subprocess.Popen([str(executable)], cwd=str(executable.parent))
@@ -261,8 +290,8 @@ class UpdateEngine:
         craft_mode: bool = False,
         craft_launch_fn=None,
         craft_close_timeout: float = 20.0,
-        craft_extra_min: float = 10.0,
-        craft_extra_max: float = 20.0,
+        craft_extra_min: float = 30.0,
+        craft_extra_max: float = 30.0,
         craft_rng=None,
     ):
         self.install_dir = Path(install_dir)
@@ -328,6 +357,14 @@ class UpdateEngine:
             if not package.is_file() or not verify_sha256(package, expected_sha256):
                 raise UpdateEngineError("Downloaded package failed SHA-256 verification.")
 
+            # 2b. Vroeg afbreken bij volle schijf: package + staging +
+            #     sweep-space op zowel work_root als install-volume.
+            pkg_size = package.stat().st_size
+            uncompressed = _zip_uncompressed_size(package)
+            needed = pkg_size + uncompressed + (512 * 1024 * 1024)
+            _ensure_disk_space(self.work_root, needed)
+            _ensure_disk_space(self.install_dir, needed)
+
             # 3. Safe extraction + archive sanity checks.
             staged.mkdir(parents=True, exist_ok=True)
             extract_package(package, staged)
@@ -338,9 +375,9 @@ class UpdateEngine:
                 )
 
             # Update Game Mode: de update is klaar voor installatie. De
-            # game krijgt hier zijn extra 10–20s respijt en wordt daarna
-            # netjes afgesloten — alles nog vóórdat er ook maar één
-            # install-bestand wordt aangeraakt.
+            # game krijgt hier zijn extra 30s grace period (WP-04) en
+            # wordt daarna netjes afgesloten — alles nog vóórdat er ook
+            # maar één install-bestand wordt aangeraakt.
             self._finish_craft(craft)
             craft = None
 
@@ -539,9 +576,9 @@ class UpdateEngine:
             return None
 
     def _start_craft(self, stamp: str) -> _CraftSession | None:
-        """Lanceer de game + bepaal de extra speeltijd (10–20s).
+        """Lanceer de game + bepaal de extra grace period (30s, WP-04).
 
-        De extra tijd wordt nu al rolled, maar geldt pas als de game
+        De extra tijd wordt nu al bepaald, maar geldt pas als de game
         daadwerkelijk startte én bij 'klaar voor installatie' nog draait.
         """
         if not self.craft_mode:
@@ -589,20 +626,30 @@ class UpdateEngine:
         return not self._craft_alive(session)
 
     def _finish_craft(self, session: _CraftSession | None) -> None:
-        """'Klaar voor installatie': extra speeltijd + nette game-afsluiting.
+        """'Klaar voor installatie': 30s grace period + nette game-afsluiting.
 
         Alle verificatie is dan al achter de rug; de enige resterende
-        stap is wachten (parent + game) en pas daarna de swap. De extra
-        10–20s wordt dus uitsluitend toegevoegd in een fase waarin de
+        stap is wachten (parent + game) en pas daarna de swap. De grace
+        period wordt dus uitsluitend toegevoegd in een fase waarin de
         updater aantoonbaar kan wachten — nooit ná of tijdens checks.
+        De 30s is een maximum: sluit de speler de game eerder, dan gaat
+        de updater direct verder (WP-04).
         """
         if session is None or not self._craft_alive(session):
             return
-        # FASE 4: extra speeltijd — alleen omdat de game echt draait.
-        # De gebruiker die zelf sluit hoeft de respijtperiode niet uit
-        # te zitten: de alive-check erna dekt dat af.
+        # FASE 4: grace period — alleen omdat de game echt draait. De
+        # grace is een bovengrens: poll tot de game zelf of de
+        # periode om is, zodat een eerdere quit de update niet vertraagt.
         if session.extra_seconds > 0:
-            self._sleep(session.extra_seconds)
+            #.elapsed wordt gesommeerd uit de sleep-aanroepen zelf in
+            # plaats van time.monotonic(): sleep_fn is injectable en
+            # tests fake'en die, waardoor een wandklok-deadline oneindig
+            # zou kunnen polling.
+            elapsed = 0.0
+            while elapsed < session.extra_seconds and self._craft_alive(session):
+                step = min(0.25, session.extra_seconds - elapsed)
+                self._sleep(step)
+                elapsed += step
         if not self._craft_alive(session):
             return
         self._request_craft_close(session)

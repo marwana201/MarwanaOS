@@ -1,3 +1,6 @@
+
+
+from core.i18n import tr
 """Lessenassistent — Teacher Workspace section for context-aware
 recommendations (Fase 2.7).
 
@@ -12,9 +15,7 @@ section registers its own change-listener on the shared adapter and
 removes it when the frame is destroyed (workspace close), so closing
 the workspace never affects the desktop pill and vice versa.
 """
-from __future__ import annotations
 
-from core.i18n import tr
 
 from typing import Any
 

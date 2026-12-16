@@ -261,6 +261,30 @@ class TestConfirmation:
         assert "niet geplaatst" in msg
         assert "Controleer" in msg
 
+    # ANIMATION_24A-FIX: delivery-acknowledgement in de melding
+    def test_placement_message_delivery_confirmed(self):
+        msg = lw.placement_message({
+            "ok": True, "document_id": "doc-1", "page_count": 5,
+            "object_count": 12,
+            "delivery_confirmed": True, "window_visible": True})
+        assert "Bevestigd" in msg
+        assert "klaar op het whiteboard" in msg
+
+    def test_placement_message_unconfirmed_warns(self):
+        msg = lw.placement_message({
+            "ok": True, "document_id": "doc-1", "page_count": 5,
+            "object_count": 12, "delivery_confirmed": False})
+        assert "komt" in msg and "overeen" in msg
+        # success-claim blijft, maar met expliciete waarschuwen
+        assert "klaar op het whiteboard" in msg
+
+    def test_placement_message_hidden_window(self):
+        msg = lw.placement_message({
+            "ok": True, "document_id": "doc-1", "page_count": 5,
+            "object_count": 12,
+            "delivery_confirmed": True, "window_visible": False})
+        assert "verborgen" in msg
+
 
 # ---------------------------------------------------------------------
 # Directe content-edits (les_content API)

@@ -16,7 +16,15 @@ from ui.command_palette import CommandPalette
 from ui.animation_engine import AnimationEngine
 
 
-ctk.set_appearance_mode("dark")
+# Thema_keuze uit config["appearance"] ("dark"|"light") — de
+# first-run-keuze en/of SettingsAppearance schrijven deze waarde;
+# ongeldige/ontbrekende waarden vallen terug op dark.
+try:
+    _boot_appearance = str(load_config().get("appearance", "dark")
+                           or "dark").strip().lower()
+except Exception:
+    _boot_appearance = "dark"
+ctk.set_appearance_mode("light" if _boot_appearance == "light" else "dark")
 ctk.set_default_color_theme("dark-blue")
 
 _log = get_logger("Shell")
@@ -70,6 +78,11 @@ class MarwanaOS(ctk.CTk):
         try:
             from core.app_lifecycle import register_app_instance
             register_app_instance(self)
+        except Exception:
+            pass
+        try:
+            from core.tutorials.engine import set_app_launcher
+            set_app_launcher(self._launch_app_for_tutorial)
         except Exception:
             pass
         # Whiteboard host: warmed ~20s after boot (see _run_startup_checks)
@@ -498,12 +511,50 @@ class MarwanaOS(ctk.CTk):
                 except Exception:
                     pass
                 self._boot_marker_fired = True
+                # Phase 5: evaluate onboarding/update-intro eligibility once
+                # the desktop is proven ready.  Deferred + fully guarded —
+                # tutorial UI must never affect boot or the marker.
+                try:
+                    self.after(800, self._maybe_show_tutorial_intro)
+                except Exception:
+                    pass
                 funcid = getattr(self, "_boot_marker_funcid", None)
                 if funcid is not None:
                     try:
                         self.unbind("<Map>", funcid)
                     except Exception:
                         pass
+        except Exception:
+            pass
+
+    def _maybe_show_tutorial_intro(self):
+        """Phase 5 coordinator entry point — runs once per desktop-ready
+        boot, fully guarded.  Decides between update intro and first-use
+        onboarding; never blocks startup."""
+        try:
+            from core.tutorials import coordinator
+            decision = coordinator.evaluate()
+            kind = decision.get("kind")
+            if kind == coordinator.KIND_UPDATE_INTRO:
+                from ui.tutorials.welcome import show_update_intro
+                show_update_intro(decision["releases"])
+            elif kind == coordinator.KIND_ONBOARDING:
+                from core.tutorials import onboarding
+                onboarding.offer_onboarding()
+                from ui.tutorials.welcome import show_first_run, show_welcome
+                # WP-INSTALLER-PREMIUM-01: eerste start = compacte
+                # taal/thema-keuze, daarna de tour-keuze (of direct
+                # overslaan). DeChoices landen in dezelfde config-sleutels
+                # als Settings — niets wordt dubbelgevraagd.
+                def _after_first_run(accepted):
+                    if accepted:
+                        show_welcome()
+                    else:
+                        try:
+                            coordinator.choose_onboarding("skip")
+                        except Exception:
+                            pass
+                show_first_run(on_done=_after_first_run)
         except Exception:
             pass
 
@@ -538,6 +589,10 @@ class MarwanaOS(ctk.CTk):
             if load_config().get("updates", {}).get("auto_check_on_startup", True):
                 auto_update_service.check_for_updates_async(manual=False)
             broadcast_service.fetch_and_apply_new_broadcasts()
+        except Exception:
+            pass
+        # aparte try: een falende broadcast-fetch mag de backup niet skippen
+        try:
             self._maybe_auto_backup()
         except Exception:
             pass

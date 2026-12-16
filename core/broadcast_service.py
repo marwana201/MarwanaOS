@@ -17,6 +17,7 @@ import threading
 from typing import Any
 import uuid
 
+from core import broadcast_keys
 from core.config import APP_DATA_DIR
 from core.event_bus import event_bus
 from core.event_catalog import SystemEvents
@@ -57,6 +58,9 @@ class BroadcastMessage:
     expires_at: str | None = None
     target_version: str | None = None
     signature: str = ""
+    signature_alg: str = ""          # "ed25519" for real signatures
+    key_id: str = ""                 # fingerprint of the signing public key
+    signing_pubkey: str = ""         # base64url raw ed25519 public key
     status: str = "published"          # published | retracted
     retracted_at: str | None = None
 
@@ -76,6 +80,9 @@ class BroadcastMessage:
             expires_at=data.get("expires_at"),
             target_version=data.get("target_version"),
             signature=str(data.get("signature", "")),
+            signature_alg=str(data.get("signature_alg", "")),
+            key_id=str(data.get("key_id", "")),
+            signing_pubkey=str(data.get("signing_pubkey", "")),
             status=str(data.get("status", "published")),
             retracted_at=data.get("retracted_at"),
         )
@@ -176,8 +183,15 @@ class BroadcastService:
             expires_at=expires_at,
             target_version=target_version,
         )
-        # Assign integrity signature
-        msg.signature = msg.calculate_digest()
+        # Sign with the owner's ed25519 key. If no key is available the
+        # broadcast stays unsigned and clients will (correctly) reject it.
+        signed = broadcast_keys.sign_message(msg.to_dict())
+        msg = BroadcastMessage.from_dict(signed)
+        if not msg.signature_alg:
+            logger.warning(
+                "Broadcast '%s' published WITHOUT signature — clients will drop it.",
+                msg.title,
+            )
 
         with self._lock:
             existing = read_json(BROADCAST_STORE, default=[])
@@ -383,6 +397,8 @@ class BroadcastService:
 
             found["status"] = "retracted"
             found["retracted_at"] = datetime.now().isoformat()
+            # The signature covers status/retracted_at, so re-sign.
+            broadcast_keys.resign_if_signed(found)
             atomic_write(BROADCAST_STORE, json.dumps(data, indent=2))
 
         msg = BroadcastMessage.from_dict(found)
@@ -436,9 +452,12 @@ class BroadcastService:
                 except Exception:
                     pass
 
-            # Validate integrity signature
-            if msg.calculate_digest() != msg.signature:
-                logger.warning("Broadcast %s signature verification failed. Dropping.", msg.id)
+            # Verify the ed25519 signature against the trusted key store.
+            # Legacy SHA-256 "digest" signatures are forgeable and rejected.
+            ok, reason = broadcast_keys.verify_message(msg.to_dict())
+            if not ok:
+                logger.warning(
+                    "Broadcast %s rejected: %s. Dropping.", msg.id, reason)
                 processed_ids.add(msg.id)
                 continue
 

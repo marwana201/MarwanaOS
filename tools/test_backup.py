@@ -60,6 +60,41 @@ class TestBackup(unittest.TestCase):
         self.assertTrue(restored_note.is_file())
         self.assertIn('"title": "Note 1"', restored_note.read_text(encoding="utf-8"))
 
+    def test_restore_preserves_subdirectory(self):
+        """Bestanden in submappen (bv. ai_lab/chat_sessions.json) moeten
+        op hetzelfde relatieve pad terugkomen — geen flattening naar de
+        root van de restore-bestemming."""
+        import os
+        os.environ["MARWANAOS_DATA_DIR"] = str(self.base_path)
+        try:
+            sub = self.data_dir / "ai_lab"
+            sub.mkdir()
+            chat_file = sub / "chat_sessions.json"
+            chat_file.write_text('{"sessions": []}', encoding="utf-8")
+
+            archive = self.manager.create_snapshot([chat_file], label="subdir_snap")
+            self.assertIsNotNone(archive)
+
+            restore_target = self.base_path / "restored_sub"
+            ok, msg = self.manager.restore_snapshot(archive, restore_target)
+            self.assertTrue(ok, msg)
+            expected = restore_target / "user_data" / "ai_lab" / "chat_sessions.json"
+            self.assertTrue(expected.is_file(), f"ontbreekt: {expected}")
+            self.assertIn('"sessions"', expected.read_text(encoding="utf-8"))
+            # en níet los in de root beland
+            self.assertFalse((restore_target / "chat_sessions.json").exists())
+        finally:
+            os.environ.pop("MARWANAOS_DATA_DIR", None)
+
+    def test_same_second_snapshots_do_not_overwrite(self):
+        """Twee backups binnen dezelfde seconde krijgen.unique id's."""
+        a1 = self.manager.create_snapshot([self.data_dir], label="same_sec", max_retention=10)
+        a2 = self.manager.create_snapshot([self.data_dir], label="same_sec", max_retention=10)
+        self.assertIsNotNone(a1)
+        self.assertIsNotNone(a2)
+        self.assertNotEqual(a1.name, a2.name)
+        self.assertTrue(a1.is_file() and a2.is_file())
+
     def test_retention_pruning(self):
         # Create 4 snapshots with max_retention=2
         archives = []

@@ -423,6 +423,17 @@ class AutoUpdateService:
             "--parent-pid", str(os.getpid()),
             "--current-version", status.current_version,
         ]
+        # Update Game Mode: MarwanaCraft tijdens de update, tenzij de
+        # gebruiker updates.craft_game=False heeft gezet. De updater
+        # valt automatisch terug op een regulier update-verloop als de
+        # game niet kan starten of crasht.
+        try:
+            from core.config import load_config
+            craft_enabled = bool(load_config().get("updates", {}).get("craft_game", True))
+        except Exception:
+            craft_enabled = True
+        if not craft_enabled:
+            args.append("--no-marwanacraft")
 
         try:
             if updater_exe.is_file():

@@ -21,6 +21,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from core import broadcast_keys
 from core.broadcast_service import BROADCAST_STORE, broadcast_service
 from core.logger import get_logger
 from core.storage import atomic_write, read_json
@@ -33,6 +34,7 @@ REMOTE_URL = (
     "marwana20/MarwanaOS/main/broadcasts.json"
 )
 REMOTE_FILE = PROJECT_ROOT / "broadcasts.json"
+REMOTE_PUBKEY_FILE = PROJECT_ROOT / "broadcast_signing_key.pub"
 HTTP_TIMEOUT = 6
 
 _lock = threading.Lock()
@@ -126,6 +128,20 @@ def push_local_broadcasts(action: str = "publish") -> tuple[bool, str]:
     except Exception as err:
         return False, f"Could not write feed file: {err}"
 
+    # Publish the signing public key next to the feed so humans (and future
+    # clients) can verify broadcasts out-of-band. Format: "<key_id> <b64>".
+    pubkey_written = False
+    try:
+        status = broadcast_keys.owner_key_status()
+        if status.get("available"):
+            atomic_write(
+                REMOTE_PUBKEY_FILE,
+                f"{status['key_id']} {status['pubkey_b64']}\n",
+            )
+            pubkey_written = True
+    except Exception as err:
+        logger.warning("Could not write broadcast pubkey file: %s", err)
+
     def git(*args: str) -> tuple[bool, str]:
         try:
             result = subprocess.run(
@@ -136,7 +152,8 @@ def push_local_broadcasts(action: str = "publish") -> tuple[bool, str]:
         except Exception as err:
             return False, str(err)
 
-    ok, out = git("add", "broadcasts.json")
+    add_paths = ["broadcasts.json"] + (["broadcast_signing_key.pub"] if pubkey_written else [])
+    ok, out = git("add", *add_paths)
     if not ok:
         return False, f"git add failed: {out}"
 

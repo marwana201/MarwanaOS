@@ -20,7 +20,10 @@ from ui.design import (ACCENT,
     TEXT,
     card,
     font,
-    section_label)
+    section_label,
+    DANGER_HOVER,
+    PANEL_ACTIVE_HOVER,
+    accent_soft_hover,)
 
 SAFE = {key: getattr(math, key) for key in ("sin", "cos", "tan", "sqrt", "log", "log10", "pi", "e", "radians")}
 
@@ -76,24 +79,29 @@ def open_calculator(app):
 
     grid = ctk.CTkFrame(w, fg_color="transparent")
     grid.pack(fill="both", expand=True, padx=20, pady=12)
-    keys = ("7", "8", "9", "/", "4", "5", "6", "*", "1", "2", "3", "-",
-            "0", ".", "(", "+", "sqrt(", "sin(", "cos(", "^", "pi", "log(",
-            ")", "C", "=")
+    # Standaard rekenmachine-indeling: functieblok bovenaan, dan
+    # 123 / 456 / 789 met de bewerkingsknoppen (/ * - + =) keurig
+    # in de rechterkolom, 0 op de onderste rij.
+    keys = ("sqrt(", "sin(", "cos(", "^", "pi",
+            "log(", "1", "2", "3", "/",
+            "(", "4", "5", "6", "*",
+            ")", "7", "8", "9", "-",
+            "C", "0", ".", "+", "=")
     for i, key in enumerate(keys):
         r, c = divmod(i, 5)
         if key == "=":
             btn = ctk.CTkButton(grid, text="=", height=48, corner_radius=10,
-                                fg_color=ACCENT_SOFT, hover_color="#235066",
+                                fg_color=ACCENT_SOFT, hover_color=accent_soft_hover(),
                                 text_color=ACCENT, font=font("body", "bold"),
                                 command=calculate)
         elif key == "C":
             btn = ctk.CTkButton(grid, text="C", height=48, corner_radius=10,
-                                fg_color=DANGER_SOFT, hover_color="#4A242E",
+                                fg_color=DANGER_SOFT, hover_color=DANGER_HOVER,
                                 text_color=DANGER, font=font("body", "bold"),
                                 command=lambda: (display.delete(0, "end"), result.configure(text="")))
         elif key in "/*-+(":
             btn = ctk.CTkButton(grid, text=key, height=48, corner_radius=10,
-                                fg_color=PANEL_ACTIVE, hover_color="#28536F",
+                                fg_color=PANEL_ACTIVE, hover_color=PANEL_ACTIVE_HOVER,
                                 text_color=ACCENT, font=font("body", "bold"),
                                 command=lambda x=key: display.insert("end", x))
         elif key in ("sqrt(", "sin(", "cos(", "^", "pi", "log(", ")"):
@@ -110,6 +118,18 @@ def open_calculator(app):
     for i in range(5):
         grid.grid_columnconfigure(i, weight=1)
         grid.grid_rowconfigure(i, weight=1)
+
+    # Tutorial targets (Phase 7) — registration only, no behavior change.
+    try:
+        from ui.tutorials.widget_targets import tag as _ttag
+        _ttag(display, "calculator.display", app_id="Calculator",
+              role="calc-display")
+        _ttag(result, "calculator.result", app_id="Calculator",
+              role="calc-result")
+        _ttag(grid, "calculator.keypad", app_id="Calculator",
+              role="calc-keypad")
+    except Exception:
+        pass
 
     w.bind("<Return>", lambda e: (calculate(), "break"))
     _paint_history()

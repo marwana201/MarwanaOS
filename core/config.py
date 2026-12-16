@@ -285,7 +285,7 @@ def _load_config():
             with open(
                 config_path,
                 "r",
-                encoding="utf-8"
+                encoding="utf-8-sig"
             ) as file:
                 data = json.load(file)
             if not isinstance(data, dict):
