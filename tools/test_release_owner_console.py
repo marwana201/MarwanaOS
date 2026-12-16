@@ -163,7 +163,8 @@ class TestServiceOwnerGate(unittest.TestCase):
     def test_authorizer_seam_is_explicit_only(self):
         """The injectable seam exists for tests/alt providers; production
         wiring (UI/CLI) never passes it — only owner_token."""
-        svc = ReleaseManagerService(owner_authorizer=lambda: True)
+        svc = ReleaseManagerService(root=tempfile.mkdtemp(),
+                                    owner_authorizer=lambda: True)
         self.assertEqual(svc.list_workflows(), [])
 
 
@@ -171,7 +172,8 @@ class TestOwnerSessionLifecycle(_OwnerProfileMixin, unittest.TestCase):
     """Live session verification: logout and expiry deny immediately."""
 
     def _svc(self):
-        return ReleaseManagerService(owner_token=self.session.token)
+        return ReleaseManagerService(root=tempfile.mkdtemp(),
+                                     owner_token=self.session.token)
 
     def test_authenticated_owner_allowed(self):
         svc = self._svc()

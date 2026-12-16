@@ -359,6 +359,10 @@ class _Controller:
                          font=("Segoe UI", 10), text_color=MUTED,
                          wraplength=160, justify="left").pack(anchor="w",
                                                                padx=8, pady=6)
+            # No persisted workflow yet: the dry-run (Prepare section) is
+            # the entry point that creates one — land there directly.
+            if self._ctx is None:
+                self._show("prepare")
             return
         target = select or self._workflow_id or workflows[0].workflow_id
         for w in workflows:
@@ -397,7 +401,7 @@ class _Controller:
             btn.configure(
                 fg_color=CARD_BG if key == section else "transparent")
         self._clear_content()
-        if self._ctx is None:
+        if self._ctx is None and section != "prepare":
             ctk.CTkLabel(self._content, text=T("rm.select.workflow"),
                          font=("Segoe UI", 12), text_color=MUTED
                          ).pack(pady=40)
@@ -445,7 +449,7 @@ class _Controller:
         ctk.CTkLabel(card, text=body, font=("Segoe UI", 10), text_color=MUTED,
                      wraplength=560, justify="left").pack(anchor="w",
                                                            padx=14, pady=(0, 8))
-        if ctx.config is not None:
+        if ctx is not None and ctx.config is not None:
             cfg = ctx.config
             attrs = {"version": getattr(cfg, "version", ""),
                      "channel": getattr(cfg, "channel", ""),
