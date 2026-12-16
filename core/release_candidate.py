@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -38,6 +39,11 @@ from core.release_state import WorkflowRecord, WorkflowState
 from updater.integrity import sha256_file
 
 CANDIDATE_SCHEMA_VERSION = 1
+
+# Matches the version token inside MarwanaOS-Setup-<version>-win-*.exe
+# (Inno output naming). Group 1 = full semver incl. prerelease.
+_INSTALLER_VERSION_RE = re.compile(
+    r"MarwanaOS-Setup-([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+?)?)-win-")
 
 
 def utc_now() -> str:
@@ -255,6 +261,18 @@ def build_candidate(
         if role == "app_package":
             app_packages.append(ident)
         elif role == "installer":
+            # Installers never hard-fail validation (PE-arch check is a
+            # warning), so a stale installer left in a discovery dir would
+            # otherwise bind into the candidate and be published. Only the
+            # exact release version may bind; foreign versions are skipped.
+            m = _INSTALLER_VERSION_RE.search(ident.filename)
+            expected_version = (config.version if config is not None
+                                else record.version)
+            if m and m.group(1) != expected_version:
+                record.warnings.append(
+                    f"installer skipped (version mismatch): {ident.filename} "
+                    f"is '{m.group(1)}', release is '{expected_version}'")
+                continue
             installers.append(ident)
         elif role in {"checksum", "notes", "manifest_candidate"}:
             supporting.append(ident)

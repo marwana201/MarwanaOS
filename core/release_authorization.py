@@ -50,6 +50,7 @@ class Permission(str, Enum):
     REJECT_RELEASE = "reject-release"
     REVOKE_APPROVAL = "revoke-approval"
     RUN_SIMULATION = "run-simulation"          # R4 simulated execution
+    PUBLISH_RELEASE = "publish-release"        # live GitHub + website publication
     INSPECT_RECOVERY = "inspect-recovery"
     MANAGE_RELEASE_CONFIGURATION = "manage-release-configuration"
 
@@ -58,6 +59,7 @@ class Permission(str, Enum):
 _VERIFIED_ONLY = frozenset({
     Permission.APPROVE_RELEASE,
     Permission.REVOKE_APPROVAL,
+    Permission.PUBLISH_RELEASE,
 })
 
 # Permissions available to any non-missing identity (development scope).

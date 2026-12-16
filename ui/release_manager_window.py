@@ -44,6 +44,7 @@ SECTIONS = [
     ("validation", "rm.nav.validation"),
     ("approval", "rm.nav.approval"),
     ("simulation", "rm.nav.simulation"),
+    ("publish", "rm.nav.publish"),
     ("history", "rm.nav.history"),
     ("recovery", "rm.nav.recovery"),
     ("config", "rm.nav.config"),
@@ -159,9 +160,10 @@ class _Controller:
                      fg_color="#14301F", corner_radius=8,
                      padx=8, pady=3).pack(side="left", padx=(12, 0))
         self._live_badge = ctk.CTkLabel(
-            head, text=T("rm.live.disabled"), font=("Segoe UI", 11, "bold"),
-            text_color=BAD_COLOR,
-            fg_color="#2A1B1B", corner_radius=8, padx=10, pady=4)
+            head, text=T("rm.live.badge"), font=("Segoe UI", 11, "bold"),
+            text_color=OK_COLOR if not self._owner_denied else BAD_COLOR,
+            fg_color="#14301F" if not self._owner_denied else "#2A1B1B",
+            corner_radius=8, padx=10, pady=4)
         self._live_badge.pack(side="right")
 
         if self._owner_denied:
@@ -666,6 +668,134 @@ class _Controller:
                      font=("Segoe UI", 10, "bold"), text_color=WARN_COLOR,
                      wraplength=560, justify="left").pack(anchor="w",
                                                            padx=14, pady=8)
+
+    # ------------------------------------------------ publish (Release Center) --
+    _PUBLISH_KV = [
+        ("rm.pub.kv.installed", "installed_version"),
+        ("rm.pub.kv.target", "target_version"),
+        ("rm.pub.kv.channel", "release_channel"),
+        ("rm.pub.kv.repository", "repository"),
+    ]
+
+    def _view_publish(self) -> None:
+        self._set_status(T("rm.status.loading"))
+        def work():
+            return self.service.release_center_status(self._workflow_id)
+        self._run_bg(work, lambda s: self._publish_status(s))
+
+    def _publish_status(self, s: dict) -> None:
+        self._publish_data = s
+        self._clear_content()
+        card = self._card("rm.publish.title")
+
+        for label_key, field in self._PUBLISH_KV:
+            self._kv(card, label_key, str(s.get(field) or "-"))
+
+        repo = s.get("repo_status") or {}
+        self._kv(card, "rm.pub.kv.git",
+                 f"{'ok' if repo.get('is_git') else 'n/a'} "
+                 f"dirty:{repo.get('dirty_entries', '-')} "
+                 f"@{repo.get('head', '-')}")
+        art = s.get("artifacts") or {}
+        self._kv(card, "rm.pub.kv.artifacts",
+                 f"{art.get('ok') and 'ok' or 'PROBLEMS'} "
+                 f"({art.get('total', 0)} files)",
+                 color=OK_COLOR if art.get("ok") else BAD_COLOR)
+        sign = s.get("signing") or {}
+        self._kv(card, "rm.pub.kv.signing",
+                 "present" if sign.get("key_present") else "MISSING",
+                 color=OK_COLOR if sign.get("key_present") else BAD_COLOR)
+        man = s.get("manifest") or {}
+        self._kv(card, "rm.pub.kv.manifest",
+                 f"v{man.get('file_version','-')} "
+                 f"({'signed' if man.get('signed') else 'unsigned/stale'})")
+        web = s.get("website") or {}
+        self._kv(card, "rm.pub.kv.website",
+                 ("configured" if web.get("configured") else "NOT CONFIGURED")
+                 + (f" dirty:{web.get('dirty_entries')}"
+                    if web.get("available") else ""),
+                 color=OK_COLOR if web.get("available") else WARN_COLOR)
+        creds = s.get("github_credentials") or {}
+        self._kv(card, "rm.pub.kv.credentials",
+                 "available" if creds.get("available") else "MISSING",
+                 color=OK_COLOR if creds.get("available") else WARN_COLOR)
+
+        pipe = s.get("pipeline") or {}
+        phases = pipe.get("phases") or {}
+        if phases:
+            self._kv(card, "rm.pub.kv.pipeline",
+                     f"{pipe.get('state','-')} | " +
+                     ", ".join(f"{k}:{v}" for k, v in phases.items()))
+        if pipe.get("last_error"):
+            self._kv(card, "rm.pub.kv.lasterror", str(pipe["last_error"]),
+                     color=BAD_COLOR)
+
+        for b in (s.get("blockers") or [])[:8]:
+            self._kv(card, "rm.pub.kv.blocker", b, color=BAD_COLOR)
+        for w in (s.get("warnings") or [])[:6]:
+            self._kv(card, "rm.pub.kv.warning", w, color=WARN_COLOR)
+
+        ready = bool(s.get("publish_ready"))
+        pipe_state = str(pipe.get("state", ""))
+        website_failed = pipe_state == "GITHUB_DONE_WEBSITE_FAILED"
+
+        btns = ctk.CTkFrame(card, fg_color="transparent")
+        btns.pack(fill="x", padx=14, pady=10)
+        if website_failed:
+            ctk.CTkButton(
+                btns, text=T("rm.publish.retry_website"), height=34,
+                fg_color=ACCENT, command=self._retry_website
+                ).pack(side="left", padx=(0, 8))
+        ctk.CTkButton(
+            btns, text=T("rm.publish.button", version=s.get("target_version") or "?"),
+            height=36, fg_color=ACCENT if ready else "#2A3442",
+            state="normal" if ready else "disabled",
+            font=("Segoe UI", 12, "bold"),
+            command=self._publish).pack(side="left", padx=(0, 8))
+        ctk.CTkButton(
+            btns, text=T("rm.publish.refresh"), height=34,
+            fg_color="#2A3442", command=self._view_publish
+            ).pack(side="left")
+        if not ready:
+            ctk.CTkLabel(
+                card, text=T("rm.publish.blocked_hint"),
+                font=("Segoe UI", 10), text_color=MUTED,
+                wraplength=560, justify="left").pack(anchor="w",
+                                                       padx=14, pady=(0, 8))
+        ctk.CTkLabel(
+            card, text=T("rm.publish.note"), font=("Segoe UI", 9),
+            text_color=MUTED, wraplength=560, justify="left"
+            ).pack(anchor="w", padx=14, pady=(0, 10))
+
+    def _publish(self) -> None:
+        s = getattr(self, "_publish_data", None) or {}
+        version = str(s.get("target_version") or "?")
+        confirm = messagebox.askyesno(
+            T("rm.publish.confirm_title"),
+            T("rm.publish.confirm_body", version=version),
+            parent=self.window)
+        if not confirm:
+            return
+        self._set_status(T("rm.status.publishing"))
+        def work():
+            return self.service.publish_release(
+                self._workflow_id, owner_confirmed=True)
+        self._run_bg(work, lambda rec: self._publish_done(rec))
+
+    def _publish_done(self, rec) -> None:
+        self._set_status(f"{T('rm.status.done')}: {rec.state}")
+        self._show("publish")
+
+    def _retry_website(self) -> None:
+        confirm = messagebox.askyesno(
+            T("rm.publish.retry_title"),
+            T("rm.publish.retry_body"), parent=self.window)
+        if not confirm:
+            return
+        self._set_status(T("rm.status.publishing"))
+        def work():
+            return self.service.retry_website_deploy(self._workflow_id)
+        self._run_bg(work, lambda rec: self._publish_done(rec))
 
     def _view_history(self) -> None:
         ctx = self._ctx

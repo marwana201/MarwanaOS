@@ -292,11 +292,21 @@ def new_execution_request(
     approval_record: ApprovalRecord,
     *,
     mode: ExecutionMode = ExecutionMode.SIMULATED,
+    live_capability: "LiveCapability | None" = None,
+    live_token: str | None = None,
 ) -> ExecutionRequest:
-    """Construct a typed request. Only fields bound by the plan/approval."""
+    """Construct a typed request. Only fields bound by the plan/approval.
+
+    LIVE mode is only expressible when the caller supplies a fresh
+    ``LiveCapability`` AND its matching token — the capability proves a
+    separately authorized code path granted live execution. There is no
+    config/env/CLI route to LIVE.
+    """
     if mode is ExecutionMode.LIVE:
-        raise ExecutionError(
-            "LIVE execution is not available in R4 — simulated mode only.")
+        if live_capability is None or live_token is None \
+                or not live_capability.verify(live_token):
+            raise ExecutionError(
+                "LIVE execution requires a valid LiveCapability grant.")
     return ExecutionRequest(
         execution_id=f"exec-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6]}",
         workflow_id=plan.workflow_id,

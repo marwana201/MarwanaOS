@@ -49,7 +49,9 @@ def make_zip(path: Path, version: str = VERSION) -> Path:
     with zipfile.ZipFile(path, "w") as zf:
         zf.writestr("MarwanaOS.exe", bytes(data))
         zf.writestr("MarwanaOS-Updater.exe", bytes(data))
+        zf.writestr("MarwanaOS-Geogebra.exe", bytes(data))
         zf.writestr("_internal/version.json", json.dumps({"version": version}))
+        zf.writestr("_internal/geogebra/index.html", "<html></html>")
         zf.writestr("RELEASE_NOTES.md", f"# MarwanaOS {version} Release Notes\n\n- fix\n")
     return path
 

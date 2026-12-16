@@ -35,16 +35,24 @@ EXPECTED_ZIP_TOP_LEVEL = {
     "MarwanaOS.exe",
     "MarwanaOS-Updater.exe",
     "MarwanaOS-Whiteboard.exe",
+    "MarwanaOS-Geogebra.exe",
     "_internal",
     "docs",
     "LICENSE",
     "INSTALL",
+    "INSTALL.md",
     "RELEASE_NOTES.md",
     "version.json",
     "SHA256SUMS.txt",
 }
 
-DEFAULT_REQUIRED_EXES = ("MarwanaOS.exe", "MarwanaOS-Updater.exe")
+DEFAULT_REQUIRED_EXES = (
+    "MarwanaOS.exe",
+    "MarwanaOS-Updater.exe",
+    # GeoGebra Studio-host (WP-REL-07): zonder deze exe valt de frozen
+    # build terug op de browser-fallback en is de Studio-integratie dood.
+    "MarwanaOS-Geogebra.exe",
+)
 
 
 @dataclass
@@ -182,6 +190,23 @@ class ArtifactValidator:
             report.add(self._result(
                 "build._internal", "_internal payload present", STATUS_FAIL,
                 "Missing _internal directory — PyInstaller payload incomplete.", path=str(internal),
+            ))
+
+        # GeoGebra Studio webapp moet in de gedeelde _internal belanden —
+        # apps/geogebra_window.py serve't die via GEOGEBRA_DIR.
+        geo_index = internal / "geogebra" / "index.html"
+        if geo_index.is_file():
+            report.add(self._result(
+                "build._internal_geogebra", "GeoGebra webapp payload", STATUS_PASS,
+                str(geo_index), path=str(geo_index),
+            ))
+        else:
+            report.add(self._result(
+                "build._internal_geogebra", "GeoGebra webapp payload", STATUS_FAIL,
+                "Missing _internal/geogebra/index.html — MarwanaOS-Geogebra.exe "
+                "zou zonder webapp-datas starten.", path=str(geo_index),
+                resolution="Merge dist/MarwanaOS-Geogebra/_internal into the "
+                           "release bundle (tools/build_release.ps1).",
             ))
 
         version_json = internal / "version.json"
@@ -343,6 +368,20 @@ class ArtifactValidator:
             ))
         else:
             report.add(self._result("zip._internal", "_internal payload in package", STATUS_PASS, "_internal/ present.", path=str(package)))
+        if any(name.startswith("_internal/geogebra/") for name in member_set):
+            report.add(self._result(
+                "zip._internal_geogebra", "GeoGebra webapp payload in package",
+                STATUS_PASS, "_internal/geogebra/ present.", path=str(package),
+            ))
+        else:
+            report.add(self._result(
+                "zip._internal_geogebra", "GeoGebra webapp payload in package",
+                STATUS_FAIL,
+                "Package lacks _internal/geogebra/ — GeoGebra Studio would "
+                "have no webapp assets in the frozen build.", path=str(package),
+                resolution="Rebuild the ZIP after merging the GeoGebra "
+                           "_internal payload (tools/build_release.ps1).",
+            ))
 
         # 5. Packaged version via safe temp extraction
         if expected_version:

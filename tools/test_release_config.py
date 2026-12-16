@@ -154,7 +154,9 @@ class TestReleaseConfigSerialization(unittest.TestCase):
 
     def test_seed_from_version_json(self):
         cfg = config_from_version_json(PROJECT_ROOT)
-        self.assertEqual(cfg.version, "1.0.0-preview.1")
+        self.assertEqual(cfg.version, json.loads(
+            (PROJECT_ROOT / "version.json").read_text(
+                encoding="utf-8"))["version"])
         self.assertEqual(cfg.release_notes_path, "RELEASE_NOTES.md")
 
 

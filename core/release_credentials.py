@@ -205,3 +205,141 @@ class CredentialBroker:
 def default_credential_provider() -> CredentialProvider:
     """The only provider available — honestly reports no write creds."""
     return GitCredentialManagerWriteProvider()
+
+
+# ---------------------------------------------------------------------------
+# Live publication credentials (Release Center)
+# ---------------------------------------------------------------------------
+
+WRITE_TOKEN_ENV_VARS = ("MARWANAOS_GITHUB_TOKEN", "GITHUB_TOKEN")
+
+
+class EnvironmentWriteCredentialProvider:
+    """Write-scoped GitHub token from the process environment.
+
+    The owner exports a fine-grained PAT (Contents: write +
+    Pull requests: write is NOT needed; required: Contents read/write for
+    the manifest, and the token must also permit release writes — a
+    classic ``repo`` PAT or a fine-grained PAT with
+    ``Contents: Read and write`` covers both the Releases and Contents
+    APIs used by the live adapter). The token is read on demand, held in
+    memory for one operation, and never logged or persisted.
+    """
+
+    name = "environment"
+
+    def __init__(self, env_vars: tuple[str, ...] = WRITE_TOKEN_ENV_VARS):
+        self._env_vars = env_vars
+
+    def _token(self) -> str | None:
+        import os
+        for var in self._env_vars:
+            value = os.environ.get(var, "").strip()
+            if value:
+                return value
+        return None
+
+    def acquire(self, scope: CredentialScope) -> CredentialGrant | None:
+        token = self._token()
+        if not token:
+            return None
+        import time
+        return CredentialGrant(scope=scope, token=token,
+                               expires_at=time.time() + 3600.0,
+                               provider=self.name)
+
+    def status(self) -> dict:
+        configured = [v for v in self._env_vars
+                      if __import__("os").environ.get(v, "").strip()]
+        return {
+            "provider": self.name,
+            "available": bool(configured),
+            "env_vars": list(self._env_vars),
+            "configured_vars": configured,
+        }
+
+
+class GitCredentialManagerTokenProvider:
+    """Write token via ``git credential fill`` (Git Credential Manager).
+
+    Reuses the same GCM flow as the read-only ``GitHubClient``: if the
+    owner stored a PAT for github.com in Windows Credential Manager, it is
+    returned here for the publication operation only. Memory-only.
+    """
+
+    name = "git-credential-manager"
+
+    def __init__(self, host: str = "github.com", *, timeout: float = 10.0):
+        self._host = host
+        self._timeout = timeout
+
+    def _fill(self) -> str | None:
+        import subprocess
+        request = f"protocol=https\nhost={self._host}\n\n"
+        try:
+            proc = subprocess.run(
+                ["git", "credential", "fill"],
+                input=request, capture_output=True, text=True,
+                timeout=self._timeout, check=False)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if proc.returncode != 0:
+            return None
+        for line in proc.stdout.splitlines():
+            if line.startswith("password="):
+                token = line[len("password="):].strip()
+                return token or None
+        return None
+
+    def acquire(self, scope: CredentialScope) -> CredentialGrant | None:
+        token = self._fill()
+        if not token:
+            return None
+        import time
+        return CredentialGrant(scope=scope, token=token,
+                               expires_at=time.time() + 3600.0,
+                               provider=self.name)
+
+    def status(self) -> dict:
+        return {"provider": self.name, "available": True,
+                "note": "queries Git Credential Manager on demand"}
+
+
+class ChainedCredentialProvider:
+    """Try providers in order; first grant wins. Never logs tokens."""
+
+    def __init__(self, providers: list[CredentialProvider]):
+        self._providers = list(providers)
+        self.name = "+".join(getattr(p, "name", "?") for p in self._providers)
+
+    def acquire(self, scope: CredentialScope) -> CredentialGrant | None:
+        for provider in self._providers:
+            try:
+                grant = provider.acquire(scope)
+            except Exception:
+                continue
+            if grant is not None:
+                return grant
+        return None
+
+    def status(self) -> dict:
+        provider_statuses = []
+        for p in self._providers:
+            try:
+                provider_statuses.append(dict(p.status()))
+            except Exception:
+                provider_statuses.append({"provider": getattr(p, "name", "?"),
+                                          "available": False})
+        return {
+            "provider": self.name,
+            "available": any(s.get("available") for s in provider_statuses),
+            "providers": provider_statuses,
+        }
+
+
+def publication_credential_provider() -> CredentialProvider:
+    """Provider chain for live publication: env PAT first, then GCM."""
+    return ChainedCredentialProvider([
+        EnvironmentWriteCredentialProvider(),
+        GitCredentialManagerTokenProvider(),
+    ])

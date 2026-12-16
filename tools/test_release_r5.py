@@ -365,7 +365,9 @@ class TestReleaseManagerService(unittest.TestCase):
     def test_live_status_disabled(self):
         svc = self._service()
         status = svc.live_status()
-        self.assertEqual(status["live_publication"], "DISABLED")
+        # Release Center: live publication exists but is credential-gated —
+        # AVAILABLE only when a write token is configured, else BLOCKED.
+        self.assertIn(status["live_publication"], ("AVAILABLE", "BLOCKED"))
 
     def test_credential_status_no_write(self):
         svc = self._service()

@@ -77,6 +77,12 @@ jobs:
         # back to the system browser for Whiteboard 3.0.
         run: python -m PyInstaller --noconfirm --clean MarwanaOS-Whiteboard.spec
 
+      - name: Build MarwanaOS-Geogebra.exe
+        # GeoGebra Studio host — same pywebview constraint as Whiteboard.
+        # Without this exe the Studio integration falls back to the
+        # system browser (apps/geogebra_studio.py).
+        run: python -m PyInstaller --noconfirm --clean MarwanaOS-Geogebra.spec
+
       - name: Merge Whiteboard into release bundle
         # Mirror tools/build_release.ps1: the companion exe sits next to
         # MarwanaOS.exe and its _internal merges into the shared one
@@ -86,6 +92,15 @@ jobs:
           Copy-Item dist/MarwanaOS-Whiteboard/MarwanaOS-Whiteboard.exe dist/MarwanaOS/MarwanaOS-Whiteboard.exe -Force
           robocopy dist/MarwanaOS-Whiteboard/_internal dist/MarwanaOS/_internal /E /NFL /NDL /NJH /NJS | Out-Null
           if ($LASTEXITCODE -gt 7) { throw "Whiteboard _internal merge failed (robocopy exit $LASTEXITCODE)" }
+
+      - name: Merge GeoGebra into release bundle
+        # Mirror tools/build_release.ps1 step 4: companion exe next to
+        # MarwanaOS.exe, geogebra/ webapp datas into shared _internal.
+        shell: pwsh
+        run: |
+          Copy-Item dist/MarwanaOS-Geogebra/MarwanaOS-Geogebra.exe dist/MarwanaOS/MarwanaOS-Geogebra.exe -Force
+          robocopy dist/MarwanaOS-Geogebra/_internal dist/MarwanaOS/_internal /E /NFL /NDL /NJH /NJS | Out-Null
+          if ($LASTEXITCODE -gt 7) { throw "GeoGebra _internal merge failed (robocopy exit $LASTEXITCODE)" }
 
       - name: Assemble release folder
         shell: pwsh

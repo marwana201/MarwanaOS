@@ -6,6 +6,51 @@ This project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [1.0.0] — 2026-12-15
+
+### First Stable Release
+
+MarwanaOS 1.0.0 is the first stable release: a local-first Windows
+desktop environment for mathematics teachers.
+
+- **Release-status model** — every app now carries an explicit status
+  (stable / beta / in development) from a single source
+  (`core.app_status`). Non-stable apps show a per-app confirmation
+  dialog before launch; preferences can be reset in Settings.
+- **App identity** — MARWANA CHAT is now **MarwanAI** and behaves like
+  every other app window (maximized start, standard lifecycle).
+- **Whiteboard** — true OS-level fullscreen that covers the taskbar,
+  GeoGebra Studio integration, persistent documents (IndexedDB),
+  magnetic alignment, concept maps and MathLive formula editing.
+- **MarwanCraft Update Mode** — the game can be played during update
+  download/verification; the world is saved automatically, the game
+  closes safely, and a fixed 30-second grace period applies only while
+  a session is actually running.
+- **Updater hardening** — signed manifest (Ed25519), SHA-256 package
+  verification, safe extraction, disk-space precheck, atomic-ish
+  directory swap, boot-marker startup verification and automatic
+  rollback that never leaves a broken installation.
+- **Unified app lifecycle** — single-instance enforcement, ownership
+  tracking and unified window/fullscreen behaviour across apps.
+- **Presentation & classroom** — presentation/focus mode, classroom
+  presets, notification floors and Display Guard rewrite on a shared
+  runtime.
+- **Math animations** — engine tweens, didactic gates and a catalog of
+  mathematical animations inside Math Studio/Whiteboard.
+- **Localization** — full Dutch and English interface coverage.
+
+### Known Limitations
+
+- Connected accounts (My Account, Share, Chat, Workspaces,
+  Notifications) are in development; the Connect backend is not publicly
+  hosted. These apps are clearly labeled in the UI.
+- MarwanAI and MarwanaCraft are beta.
+- Dynamic construction geometry in the whiteboard is planned for a
+  post-1.0.0 enhancement.
+- Windows x64 only; Windows on ARM64 runs via x64 emulation.
+
+---
+
 ## [1.0.0-beta.5] — 2026-12-03
 
 ### Third Public Beta

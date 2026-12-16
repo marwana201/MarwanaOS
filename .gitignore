@@ -72,3 +72,24 @@ nul
 
 # Connected e2e harness output (screenshots/logs, regenerated)
 tools/connected_e2e/artifacts/
+
+# Alternate PyInstaller output dirs (underscore naming, e.g. dist_100,
+# dist_preview, dist_stable02, dist_ownerprep) — same class as dist/
+dist_*/
+
+# Ad-hoc probes, screenshots and scratch output (underscore-prefixed)
+tools/_*
+tests/_*
+
+# Local scratch files and backend runtime sidecars
+_selftest_*
+%TEMP%*
+math_studio_documents.json
+backend/*.log
+backend/*.db-shm
+backend/*.db-wal
+installer/*.tempout.iss
+X core.config
+
+# Archived release binaries (local-only, not for publication)
+installer/archive/

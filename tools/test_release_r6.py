@@ -295,7 +295,11 @@ class TestLivePublicationGuards(unittest.TestCase):
         for forbidden in ("publish_live", "execute_live", "live_execute",
                           "publish", "upload_release"):
             self.assertFalse(hasattr(svc, forbidden), forbidden)
-        self.assertEqual(svc.live_status()["live_publication"], "DISABLED")
+        # Release Center: the only live entry point is the owner-gated,
+        # permission-checked publish_release — never an unguarded path.
+        status = svc.live_status()
+        self.assertIn(status["live_publication"], ("AVAILABLE", "BLOCKED"))
+        self.assertTrue(hasattr(svc, "publish_release"))
 
 
 # ---------------------------------------------------------------------------

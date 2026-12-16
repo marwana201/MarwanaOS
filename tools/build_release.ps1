@@ -1,6 +1,7 @@
 # Creates a self-contained Windows 11 release.
-# Builds MarwanaOS, MarwanaOS-Updater and MarwanaOS-Whiteboard, merges the
-# companion executables into dist\<name>\ and writes SHA256SUMS.txt.
+# Builds MarwanaOS, MarwanaOS-Updater, MarwanaOS-Whiteboard and
+# MarwanaOS-Geogebra, merges the companion executables into
+# dist\<name>\ and writes SHA256SUMS.txt.
 #
 # Run from the repository root:
 #   powershell -ExecutionPolicy Bypass -File tools\build_release.ps1
@@ -102,7 +103,7 @@ if (Test-Path "build") {
 # dirs up front so repeated builds are reproducible.
 if (Test-Path $DistDir) {
     cmd /c "attrib -R `"$DistDir\*`" /S /D" | Out-Null
-    foreach ($pkg in "MarwanaOS", "MarwanaOS-Updater", "MarwanaOS-Whiteboard") {
+    foreach ($pkg in "MarwanaOS", "MarwanaOS-Updater", "MarwanaOS-Whiteboard", "MarwanaOS-Geogebra") {
         $stale = Join-Path $DistDir $pkg
         if (Test-Path $stale) { Remove-Item $stale -Recurse -Force }
     }
@@ -130,6 +131,18 @@ robocopy (Join-Path $DistDir "MarwanaOS-Whiteboard\_internal") `
          (Join-Path $MainDir "_internal") /E /NFL /NDL /NJH /NJS | Out-Null
 if ($LASTEXITCODE -gt 7) { throw "Whiteboard _internal merge failed (robocopy exit $LASTEXITCODE)" }
 
+# 4) GeoGebra Studio host — zelfde pywebview-eis als Whiteboard. De exe
+# komt naast MarwanaOS.exe; de geogebra/-webappdatas mergen in de
+# gedeelde _internal (de webapp laadt de engine runtime van
+# geogebra.org — zie docs/geogebra/LICENSING.md).
+& .\.venv\Scripts\python.exe @pyiArgs MarwanaOS-Geogebra.spec
+if ($LASTEXITCODE -ne 0) { throw "MarwanaOS-Geogebra.spec build failed (exit $LASTEXITCODE)" }
+Copy-Item (Join-Path $DistDir "MarwanaOS-Geogebra\MarwanaOS-Geogebra.exe") `
+          (Join-Path $MainDir "MarwanaOS-Geogebra.exe") -Force
+robocopy (Join-Path $DistDir "MarwanaOS-Geogebra\_internal") `
+         (Join-Path $MainDir "_internal") /E /NFL /NDL /NJH /NJS | Out-Null
+if ($LASTEXITCODE -gt 7) { throw "GeoGebra _internal merge failed (robocopy exit $LASTEXITCODE)" }
+
 # Ship user-facing documentation next to the executable (not bundled by the spec).
 Copy-Item -Path ".\LICENSE", ".\INSTALL.md", ".\RELEASE_NOTES.md" `
           -Destination $MainDir -Force
@@ -139,11 +152,13 @@ $required = @(
     "MarwanaOS.exe",
     "MarwanaOS-Updater.exe",
     "MarwanaOS-Whiteboard.exe",
+    "MarwanaOS-Geogebra.exe",
     "_internal\base_library.zip",
     "_internal\customtkinter",
     "_internal\locales",
     "_internal\webview",
-    "_internal\whiteboard"
+    "_internal\whiteboard",
+    "_internal\geogebra"
 )
 foreach ($rel in $required) {
     if (-not (Test-Path (Join-Path $MainDir $rel))) {

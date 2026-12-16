@@ -110,6 +110,23 @@ class TestSensitivity(unittest.TestCase):
         cand = self._rebuild()
         self.assertNotEqual(cand.digest, self.base.digest)
 
+    def test_foreign_version_installer_is_excluded(self):
+        # A stale installer left in the discovery dir must never bind into
+        # the candidate — otherwise it would be published as a release asset.
+        stale = self.cf.fx.artifacts / "MarwanaOS-Setup-0.9.9-win-x64.exe"
+        stale.write_bytes(b"MZ" + b"\0" * 2048)
+        import copy
+        record = copy.deepcopy(self.cf.record)
+        record.artifacts = list(record.artifacts) + [{
+            "role": "installer", "name": stale.name, "path": str(stale),
+            "size": stale.stat().st_size, "sha256": "", "architecture": "x64",
+        }]
+        cand = build_candidate(record, config=self.cf.config,
+                               workspace_path=self.cf.ws)
+        names = [i["filename"] for i in cand.payload.get("installers", [])]
+        self.assertNotIn(stale.name, names)
+        self.assertTrue(any("version mismatch" in w for w in record.warnings))
+
     def test_release_notes_change_changes_digest(self):
         notes = Path(self._tmp.name) / "alt-notes.md"
         notes.write_text("# Completely different notes\n", encoding="utf-8")

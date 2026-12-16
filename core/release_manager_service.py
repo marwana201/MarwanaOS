@@ -450,9 +450,169 @@ class ReleaseManagerService:
 
     def live_status(self) -> dict:
         self.require(Permission.VIEW_RELEASES)
+        from core.release_credentials import publication_credential_provider
+        creds = publication_credential_provider().status()
+        available = bool(creds.get("available"))
         return {
-            "live_publication": "DISABLED",
-            "mode": "SIMULATED only",
-            "reason": "no live adapter is implemented; a separately "
-                      "authorized phase is required",
+            "live_publication": "AVAILABLE" if available else "BLOCKED",
+            "mode": "LIVE (owner-gated)" if available else "credentials missing",
+            "reason": ("live adapter implemented; publication requires "
+                       "PUBLISH_RELEASE permission + owner confirmation"
+                       if available else
+                       "no GitHub write credential — set "
+                       "MARWANAOS_GITHUB_TOKEN or store a PAT in Git "
+                       "Credential Manager"),
+            "credentials": creds,
         }
+
+    # ------------------------------------------------------------------
+    # Release Center — one-click publication (WP-OWNER-CONSOLE-RELEASE-CENTER-01)
+    # ------------------------------------------------------------------
+
+    def _pipeline_for(self, ctx: "ReleaseContext"):
+        """Build the Release Center pipeline for a workflow context."""
+        from core.release_pipeline import ReleasePipeline
+        from core.release_git_remote import GitRemote
+        from core.release_live_client import GitHubReleaseWriteClient
+        from core.release_credentials import publication_credential_provider
+        from core.website_deploy import WebsiteDeployer
+        import os
+
+        repo_root = Path(__file__).resolve().parent.parent
+        website_repo = repo_root.parent / "marwanaos-website"
+        website_url = os.environ.get(
+            "MARWANAOS_WEBSITE_URL",
+            "https://marwanaos-website.pages.dev").strip()
+        website = WebsiteDeployer(
+            repo_path=website_repo,
+            production_url=website_url,
+            expected_marker="",
+            verify_timeout=240.0,
+            verify_interval=15.0)
+        return ReleasePipeline(
+            workspace=ctx.workspace,
+            repo_root=repo_root,
+            bus=self.bus,
+            website=website,
+            credential_provider=publication_credential_provider(),
+            git_factory=GitRemote,
+            api_client_factory=GitHubReleaseWriteClient)
+
+    @staticmethod
+    def _plan_artifacts(plan, record) -> list[dict]:
+        """Merge plan artifact entries with discovered file paths."""
+        by_name = {str(a.get("name", "")): str(a.get("path", ""))
+                   for a in getattr(record, "artifacts", []) or []}
+        out: list[dict] = []
+        for art in list(getattr(plan, "app_packages", []) or []):
+            name = str(art.get("filename", ""))
+            out.append({**art, "path": by_name.get(name, "")})
+        for inst in (getattr(plan, "installers", None) or []):
+            name = str(inst.get("filename", ""))
+            out.append({**inst, "path": by_name.get(name, ""),
+                        "_role": "INSTALLER"})
+        if getattr(plan, "installer", None):
+            inst = plan.installer
+            name = str(inst.get("filename", ""))
+            if not any(o.get("filename") == name for o in out):
+                out.append({**inst, "path": by_name.get(name, ""),
+                            "_role": "INSTALLER"})
+        return out
+
+    def release_center_status(self, workflow_id: str) -> dict:
+        """WP-01 overview: versions, statuses, blockers, publish readiness."""
+        self.require(Permission.VIEW_RELEASES)
+        ctx = self.load_context(workflow_id)
+        if ctx.plan is None:
+            return {"workflow_id": workflow_id, "publish_ready": False,
+                    "blockers": ["no publication plan — build a plan first"],
+                    "warnings": [], "pipeline": {"state": "NOT_STARTED"}}
+        pipeline = self._pipeline_for(ctx)
+        artifacts = self._plan_artifacts(ctx.plan, ctx.record) \
+            if ctx.plan else []
+        cfg = ctx.config if ctx.config is not None else None
+        return pipeline.status(
+            workflow_id=workflow_id,
+            version=ctx.plan.version or (ctx.candidate.version if ctx.candidate else ""),
+            channel=ctx.plan.channel or "",
+            repository=ctx.plan.repository or "",
+            plan=ctx.plan,
+            approval_status=ctx.approval_status,
+            candidate=ctx.candidate,
+            gates=ctx.gates,
+            artifacts=artifacts,
+            config=cfg)
+
+    def publish_release(self, workflow_id: str, *,
+                        owner_confirmed: bool = False) -> Any:
+        """Run the full publication pipeline (phases A–F).
+
+        ``owner_confirmed`` must be True — the UI sets it only after the
+        owner explicitly confirms the publication overview. Everything
+        else (owner session, PUBLISH_RELEASE permission, valid approval,
+        plan readiness) is enforced here and again inside the pipeline.
+        """
+        self.require(Permission.PUBLISH_RELEASE)
+        if not owner_confirmed:
+            raise ReleaseManagerError(
+                "publication requires explicit owner confirmation")
+        ctx = self.load_context(workflow_id)
+        if ctx.candidate is None or ctx.plan is None:
+            raise ReleaseManagerError("no approved plan — build a plan first")
+        if ctx.approval_status is None \
+                or ctx.approval_status.status is not ApprovalStatus.VALID:
+            raise ReleaseManagerError("no VALID approval for this candidate")
+        latest = ApprovalStore(ctx.workspace).latest_for_candidate(
+            ctx.candidate.candidate_id)
+        if latest is None:
+            raise ReleaseManagerError("approval record missing")
+
+        pipeline = self._pipeline_for(ctx)
+        artifacts = self._plan_artifacts(ctx.plan, ctx.record)
+        from core.release_config import config_from_version_json
+        cfg = ctx.config if ctx.config is not None \
+            else config_from_version_json(Path(__file__).resolve().parent.parent)
+        rec = pipeline.run(
+            workflow_id=workflow_id,
+            version=ctx.plan.version or ctx.candidate.version,
+            channel=ctx.plan.channel or "",
+            repository=ctx.plan.repository or "",
+            plan=ctx.plan,
+            approval_record=latest,
+            record=ctx.record,
+            config=cfg,
+            candidate=ctx.candidate,
+            artifacts=artifacts,
+            owner_confirmed=True)
+        self.bus.emit(workflow_id, "pipeline", "release-pipeline",
+                      f"publication finished: {rec.state}")
+        return rec
+
+    def retry_website_deploy(self, workflow_id: str) -> Any:
+        """Re-run ONLY the website phase — idempotent, never touches GitHub."""
+        self.require(Permission.PUBLISH_RELEASE)
+        ctx = self.load_context(workflow_id)
+        if ctx.candidate is None or ctx.plan is None:
+            raise ReleaseManagerError("no approved plan — build a plan first")
+        latest = ApprovalStore(ctx.workspace).latest_for_candidate(
+            ctx.candidate.candidate_id)
+        if latest is None:
+            raise ReleaseManagerError("approval record missing")
+        pipeline = self._pipeline_for(ctx)
+        artifacts = self._plan_artifacts(ctx.plan, ctx.record)
+        from core.release_config import config_from_version_json
+        cfg = ctx.config if ctx.config is not None \
+            else config_from_version_json(Path(__file__).resolve().parent.parent)
+        return pipeline.run(
+            workflow_id=workflow_id,
+            version=ctx.plan.version or ctx.candidate.version,
+            channel=ctx.plan.channel or "",
+            repository=ctx.plan.repository or "",
+            plan=ctx.plan,
+            approval_record=latest,
+            record=ctx.record,
+            config=cfg,
+            candidate=ctx.candidate,
+            artifacts=artifacts,
+            owner_confirmed=True,
+            phases=("publish_website", "verify"))

@@ -34,20 +34,28 @@ def write_fake_pe(path: Path, machine: int = MACHINE_X64) -> None:
     path.write_bytes(bytes(data))
 
 
-def make_build_dir(root: Path, arch: int = MACHINE_X64, with_internal: bool = True) -> Path:
+def make_build_dir(root: Path, arch: int = MACHINE_X64, with_internal: bool = True,
+                   with_geogebra: bool = True) -> Path:
     build = root / "dist" / "MarwanaOS"
     build.mkdir(parents=True)
     write_fake_pe(build / "MarwanaOS.exe", arch)
     write_fake_pe(build / "MarwanaOS-Updater.exe", arch)
+    if with_geogebra:
+        write_fake_pe(build / "MarwanaOS-Geogebra.exe", arch)
     if with_internal:
         internal = build / "_internal"
         internal.mkdir()
         (internal / "version.json").write_text(json.dumps({"version": "1.0.0-beta.6"}), encoding="utf-8")
+        if with_geogebra:
+            geo = internal / "geogebra"
+            geo.mkdir()
+            (geo / "index.html").write_text("<html></html>", encoding="utf-8")
     return build
 
 
 def make_zip(path: Path, version: str = "1.0.0-beta.6", arch: int = MACHINE_X64,
-             include_updater: bool = True, wrapper: str | None = None) -> Path:
+             include_updater: bool = True, include_geogebra: bool = True,
+             wrapper: str | None = None) -> Path:
     """Create a minimal valid release ZIP fixture."""
     prefix = f"{wrapper}/" if wrapper else ""
     with zipfile.ZipFile(path, "w") as zf:
@@ -59,6 +67,9 @@ def make_zip(path: Path, version: str = "1.0.0-beta.6", arch: int = MACHINE_X64,
         zf.writestr(f"{prefix}MarwanaOS.exe", bytes(data))
         if include_updater:
             zf.writestr(f"{prefix}MarwanaOS-Updater.exe", bytes(data))
+        if include_geogebra:
+            zf.writestr(f"{prefix}MarwanaOS-Geogebra.exe", bytes(data))
+            zf.writestr(f"{prefix}_internal/geogebra/index.html", "<html></html>")
         zf.writestr(f"{prefix}_internal/version.json", json.dumps({"version": version}))
         zf.writestr(f"{prefix}RELEASE_NOTES.md", f"# MarwanaOS {version} Release Notes\n\nNotes.")
     return path
@@ -114,6 +125,22 @@ class TestBuildDirValidation(unittest.TestCase):
         self.assertFalse(report.ok)
         self.assertTrue(any(r.check_id == "build._internal" for r in report.failures))
 
+    def test_missing_geogebra_exe_fails(self):
+        build = make_build_dir(self.root, with_geogebra=False)
+        report = ArtifactValidator().validate_build_dir(build)
+        self.assertFalse(report.ok)
+        self.assertTrue(any("MarwanaOS-Geogebra.exe" in r.message for r in report.failures))
+
+    def test_missing_geogebra_webapp_payload_fails(self):
+        # exe aanwezig maar _internal/geogebra ontbreekt — de Studio-host
+        # zou zonder webapp-datas starten.
+        build = make_build_dir(self.root, with_geogebra=False)
+        write_fake_pe(build / "MarwanaOS-Geogebra.exe")
+        report = ArtifactValidator().validate_build_dir(build)
+        self.assertFalse(report.ok)
+        self.assertTrue(any(r.check_id == "build._internal_geogebra"
+                            for r in report.failures))
+
 
 class TestZipValidation(unittest.TestCase):
     def setUp(self):
@@ -152,6 +179,30 @@ class TestZipValidation(unittest.TestCase):
         report = ArtifactValidator().validate_zip(package)
         self.assertFalse(report.ok)  # required executable missing = FAIL
         self.assertTrue(any("MarwanaOS-Updater.exe" in r.message for r in report.failures))
+
+    def test_zip_missing_geogebra_exe_fails(self):
+        package = make_zip(self.root / "no-geo.zip", include_geogebra=False)
+        report = ArtifactValidator().validate_zip(package)
+        self.assertFalse(report.ok)
+        self.assertTrue(any("MarwanaOS-Geogebra.exe" in r.message for r in report.failures))
+
+    def test_zip_missing_geogebra_payload_fails(self):
+        # exe in de ZIP maar zonder _internal/geogebra/-assets.
+        package = self.root / "geo-no-payload.zip"
+        with zipfile.ZipFile(package, "w") as zf:
+            data = bytearray(0x100)
+            data[0:2] = b"MZ"
+            struct.pack_into("<I", data, 0x3C, 0x40)
+            data[0x40:0x44] = b"PE\0\0"
+            struct.pack_into("<H", data, 0x44, MACHINE_X64)
+            zf.writestr("MarwanaOS.exe", bytes(data))
+            zf.writestr("MarwanaOS-Updater.exe", bytes(data))
+            zf.writestr("MarwanaOS-Geogebra.exe", bytes(data))
+            zf.writestr("_internal/version.json", json.dumps({"version": "1.0.0-beta.6"}))
+        report = ArtifactValidator().validate_zip(package)
+        self.assertFalse(report.ok)
+        self.assertTrue(any(r.check_id == "zip._internal_geogebra"
+                            for r in report.failures))
 
     def test_zip_version_mismatch_fails(self):
         package = make_zip(self.root / "wrongver.zip", version="1.0.0-beta.5")

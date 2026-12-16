@@ -1,4 +1,4 @@
-# MarwanaOS 1.0.0-beta.5 Release Notes (NL)
+# MarwanaOS 1.0.0 Release Notes (NL)
 
 **Releasedatum:** december 2026
 **Platform:** Windows x64 (installer beschikbaar)
@@ -8,119 +8,89 @@
 
 ## Over deze release
 
-Derde publieke beta. Deze release hardent de in-app updater van begin
-tot eind en lost een feedback-probleem in de lesassistent op de taskbar
-op.
+MarwanaOS 1.0.0 is de **eerste stabiele release** van MarwanaOS — een
+local-first Windows-desktopomgeving voor wiskundeleraressen. Na vijf
+publieke beta's is de kernervaring stabiel verklaard: de desktop, de
+whiteboard, Math Studio, de classroom-tools en de utilities zijn klaar
+voor dagelijks lesgebruik.
 
-## Nieuw in beta.5
+## Hoogtepunten
 
-### Updater-betrouwbaarheid & beveiliging
-- **Externe updater-runtime** — de updater wordt nu buiten de
-  installatiemap geplaatst (`%LOCALAPPDATA%\MarwanaOS\updater-runtime`)
-  voordat hij start. Voorheen draaide de updater ín de map die hij
-  verving, waardoor bestanden geblokkeerd konden raken en een
-  mislukte update een beschadigde installatie kon achterlaten.
-- **Integriteitscontroles bij staging** — de gestageerde updater wordt
-  geverifieerd via SHA-256 en de volledige `_internal`-payload via een
-  deterministische signatuur (aantal bestanden, groottes en paden). Bij
-  elke afwijking wordt de overdracht veilig afgebroken en blijft de
-  installatie ongemoeid.
-- **Opruiming bij fouten** — als de updater niet start, wordt zijn
-  gestageerde runtime automatisch verwijderd; verouderde runtimes
-  worden bij het opstarten opgeruimd. Opruimen raakt nooit mappen die
-  bij een draaiende updater kunnen horen.
-- Ondertekende updates (Ed25519-manifest + SHA-256-geverifieerd
-  pakket, automatische backup en rollback) blijven ongewijzigd.
+### Stabiele apps
+Digitale Whiteboard, Settings, Calculator, Terminal, File Manager,
+System Monitor, Task Manager, Display Guard, Calendar, Classroom Timer,
+Teacher Workspace, Notes, Teaching Library, Math Studio, Lesson Planner
+en Math Toolbox zijn stabiel in 1.0.0.
 
-### Lesassistent
-- **Feedback bij lege staat** — de taskbarknop voor de lesassistent
-  (◈) toont nu een tijdelijke melding ("Er zijn nu geen suggesties.")
-  wanneer er geen openstaande suggesties zijn, in plaats van niets te
-  doen.
-- **Zichtbare foutafhandeling** — als het assistent-paneel niet kan
-  worden geopend, wordt de fout gelogd en aan de gebruiker getoond in
-  plaats van stil te worden genegeerd.
+### Bèta-apps
+- **MarwanAI** — hernoemd van MARWANA CHAT; nu een regulier
+  app-venster met dezelfde lifecycle als elke andere app.
+- **MarwanaCraft** — sandbox-survivalgame met een update-modus die je
+  wereld opslaat en veilig afsluit tijdens app-updates.
 
-### Desktop-omgeving
-- Custom Windows-shell: geanimeerde bootsequentie, versleepbaar
-  desktop, startmenu, taskbar, commandopalette, window overview,
-  notificatiecentrum en snelinstellingen.
-- Widgets met persistente indelingen, personalisatie-opties en
-  nl/en-lokalisatie.
-- Single-instance-beveiliging en crash-veilige configuratie-herstel.
+### In ontwikkeling
+Connected, My Account, MarwanaOS Share, Notifications, Chat en
+Workspaces worden meegeleverd in 1.0.0 maar zijn duidelijk gelabeld
+"in ontwikkeling" — de Connect-backend wordt nog niet publiek gehost.
 
-### Voor wiskundedocenten
-- **Whiteboard** — interactief canvas met pagina's, zoom/pan,
-  objectselectie, magnetische uitlijning, tekst, MathLive-
-  formule-bewerking, lesmodus en documenten die na herstart bewaard
-  blijven.
-- **Math Studio** — gestructureerde werkbladblokken, LaTeX-segmenten,
-  stapsgewijs oplossen van vergelijkingen (lineair, kwadratisch,
-  ongelijkheden),
-  undo/redo, autosave en PDF-export.
-- **Teacher Workspace** — lespresets, lesson controller met
-  contextbewuste aanbevelingen, lesplanner, classroom timer en
-  classroom mode.
-- **Teaching Library** — gecategoriseerde materialen met favorieten,
-  metadata en notities.
+### App-waarschuwingen
+Apps die niet stabiel zijn tonen een professionele
+bevestigingsdialoog voordat ze openen. Je kunt altijd doorgaan,
+annuleren of de waarschuwing per app uitschakelen; uitgeschakelde
+waarschuwingen kun je resetten via Settings → Apps.
 
-### Connected Accounts (preview)
-- Account-login, workspaces, chat, share en owner broadcasts zijn
-  geïmplementeerd en security-reviewed, maar de Connect-backend is
-  **nog niet publiek hosted**. Connected toont een expliciete
-  preview-melding en alle lokale functies blijven werken zonder.
-- Administrator-login voor school-/eigenaar-deployments is
-  inbegrepen.
+### Whiteboard
+Interactief canvas met pagina's, zoom/pan, objectselectie met magnetische
+uitlijning, rich text, MathLive-formulebewerking, conceptmaps,
+GeoGebra Studio-integratie, persistente documenten en echte fullscreen
+die de taskbar bedekt.
 
-## Updaten naar beta.5
+### Updater
+Ondertekende in-app-updates (Ed25519-manifest + SHA-256-verifieerd
+pakket), externe updater-runtime, schijfruimte-check vooraf, automatische
+backup, boot-marker-opstartverificatie en rollback die bij elke fout een
+werkende installatie herstelt. Gebruikersdata in
+`%LOCALAPPDATA%\MarwanaOS` wordt nooit aangeraakt.
 
-- **Vanaf `1.0.0-beta.3` of ouder:** installeer beta.5 handmatig —
-  download de ZIP, sluit MarwanaOS af, pak uit en vervang je
-  installatiemap (of pak uit naar een nieuwe map en werk je snelkoppeling
-  bij).
-- **Vanaf `1.0.0-beta.4`:** de in-app updater biedt deze release normaal
-  aan zodra het beta.5-manifest is gepubliceerd.
-- Vanaf beta.5 gebruiken alle updates de gehardene externe-runtime
-  updater zoals hierboven beschreven.
+### MarwanaCraft Update Mode
+Tijdens het downloaden en verifiëren van een update kan MarwanaCraft
+worden gespeeld. De wereld wordt automatisch opgeslagen; zodra de update
+klaarstaat voor installatie krijgt een actieve sessie 30 seconden
+grace period, daarna sluit het spel netjes af — altijd voordat er ook
+maar één install-bestand wordt aangeraakt.
 
 ## Systeemvereisten
 
-- Windows 10 (64-bit, versie 1903+) of Windows 11 (64-bit)
-- x64-processor (Intel of AMD). Windows op ARM64 draait MarwanaOS via
-  x64-emulatie — fysiek getest op Snapdragon X Plus alleen.
-- 4 GB RAM
-- 300 MB schijfruimte
+- Windows 10 (64-bit, 1903+) of Windows 11 (64-bit), x64
+- Windows op ARM64 draait via x64-emulatie
+- 4 GB RAM, ~300 MB schijfruimte
 
-## Aan de slag
+## Installatie
 
-1. Download `MarwanaOS-1.0.0-beta.5-win-x64.zip` of
-   `MarwanaOS-Setup-1.0.0-beta.5-win-x64.exe` van Releases.
-2. Pak de ZIP uit naar een willekeurige map, of voer de installer uit.
-3. Start `MarwanaOS.exe`.
+- **Installer (aanbevolen):** voer `MarwanaOS-Setup-1.0.0-win-x64.exe` uit.
+- **Portable:** pak `MarwanaOS-1.0.0-win-x64.zip` uit op een willekeurige
+  locatie en start `MarwanaOS.exe`.
+
+Verifieer downloads met de SHA-256-checksums die op de releasepagina
+worden gepubliceerd.
+
+## Updaten
+
+Ondertekende in-app-updates: Settings → Controleren op updates. De
+updater verifieert de manifest-handtekening en package-hash, keeps een
+backup van de vorige installatie en rolt bij een fout automatisch terug.
 
 ## Bekende beperkingen
 
-- Dit is een **beta-release**. Je kunt bugs of onvoltooide functies
-  tegenkomen.
-- **Connected accounts zijn preview-only** — er is nog geen publieke
-  server; het accountvenster geeft dit expliciet aan.
-- AI-functies (MARWANA AI, Marwana Chat-assistent) vereisen een
-  lokale [Ollama](https://ollama.com)-installatie of een
-  geconfigureerde API-sleutel, en zijn geheel optioneel.
-- Fysieke validatie is alleen uitgevoerd op een Samsung Galaxy Book4
-  Edge (Snapdragon X Plus, Windows 11 ARM64 via x64-emulatie); andere
-  hardware kan afwijken.
-- Dynamische constructiemeetkunde in het whiteboard (objecten die aan
-  hun ankerpunten gekoppeld blijven) is gepland als
-  post-beta.5-enhancement en zit niet in deze build.
-- Whiteboard-documenten blijven lokaal bewaard; cloud-sync is niet
-  beschikbaar.
+- Connected-accounts zijn in ontwikkeling; er is geen publieke backend.
+- MarwanAI en MarwanaCraft zijn bèta.
+- De installer is niet Authenticode-ondertekend; Windows SmartScreen kan
+  bij de eerste start waarschuwen.
+- Dynamische constructiegeometrie in de whiteboard is gepland voor een
+  verbetering na 1.0.0.
 
 ## Bugs melden
 
-Meld bugs via
-[GitHub Issues](https://github.com/marwana20/MarwanaOS/issues).
+Meld bugs via [GitHub Issues](https://github.com/marwana201/MarwanaOS/issues).
 
----
-
-**Bedankt dat je MarwanaOS uitprobeert!**
+**Bedankt voor het gebruik van MarwanaOS!**

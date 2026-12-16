@@ -1,0 +1,32 @@
+{
+  "version": "1.0.0",
+  "channel": "stable",
+  "source_ref": "main",
+  "source_commit": "",
+  "release_notes_path": "RELEASE_NOTES.md",
+  "minimum_version": "1.0.0-beta.5",
+  "architectures": ["x64"],
+  "repository_owner": "marwana201",
+  "repository_name": "MarwanaOS",
+  "download_base_url": "",
+  "manifest_url": "",
+  "workspace_root": "",
+  "signing_key_path": "",
+  "assets": [
+    {
+      "path": "release/MarwanaOS-1.0.0-win-x64.zip",
+      "architecture": "x64",
+      "role": "app"
+    },
+    {
+      "path": "installer/output/MarwanaOS-Setup-1.0.0-win-x64.exe",
+      "architecture": "x64",
+      "role": "installer"
+    },
+    {
+      "path": "release/SHA256SUMS-1.0.0.txt",
+      "architecture": "x64",
+      "role": "checksum"
+    }
+  ]
+}

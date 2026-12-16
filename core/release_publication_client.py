@@ -31,6 +31,8 @@ _ALLOWED_ENDPOINTS = (
     re.compile(r"^/repos/[^/]+/[^/]+/releases/\d+/assets$"),
     re.compile(r"^/repos/[^/]+/[^/]+/releases/assets/\d+$"),
     re.compile(r"^/repos/[^/]+/[^/]+/releases/tags/[^/]+$"),
+    # read-only commit lookup (release source verification)
+    re.compile(r"^/repos/[^/]+/[^/]+/commits/[0-9a-fA-F]{7,40}$"),
 )
 
 
