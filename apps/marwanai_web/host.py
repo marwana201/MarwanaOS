@@ -21,12 +21,21 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
-REPO = ROOT.parent.parent
+# STABLE-01: frozen builds — de webassets leven als PyInstaller-
+# datas onder _MEIPASS (MarwanaOS.spec), niet naast __file__.
+if getattr(sys, "frozen", False):
+    _BASE = Path(getattr(sys, "_MEIPASS", "."))
+    STATIC = _BASE / "apps" / "marwanai_web" / "static"
+    VENDOR = _BASE / "whiteboard" / "app" / "vendor" / "mathlive"
+    REPO = _BASE
+    ROOT = _BASE / "apps" / "marwanai_web"
+else:
+    ROOT = Path(__file__).resolve().parent
+    REPO = ROOT.parent.parent
+    STATIC = ROOT / "static"
+    VENDOR = REPO / "whiteboard" / "app" / "vendor" / "mathlive"
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
-STATIC = ROOT / "static"
-VENDOR = REPO / "whiteboard" / "app" / "vendor" / "mathlive"
 WIN_TITLE = "MarwanAI"
 
 VENDOR_FILES = {
@@ -472,7 +481,13 @@ def _own_hwnd():
         def _cb(hwnd, _lp):
             wpid = ctypes.c_ulong(0)
             user32.GetWindowThreadProcessId(hwnd, ctypes.byref(wpid))
-            if wpid.value != pid or user32.GetWindow(hwnd, 4):
+            # GEEN GetWindow(GW_OWNER)-filter: _apply_owner_once zet
+            # GWLP_HWNDPARENT (=owner) op dit venster, waarna een
+            # owner-check het voor élke latere call onvindbaar maakt —
+            # frame-apply en de shown/maximize-pad bleven dan falen en
+            # win.maximize() dekte de MarwanaOS-taakbalk. pid+titel is
+            # binnen dit single-window proces al uniek.
+            if wpid.value != pid:
                 return True
             n = user32.GetWindowTextLengthW(hwnd)
             if not n:

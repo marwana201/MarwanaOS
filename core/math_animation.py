@@ -36,7 +36,8 @@ COORDINATE_SYSTEM_FIELDS = frozenset({"xmin", "xmax", "ymin", "ymax"})
 # WP-22/WP-23: declaratieve interacties (drag/predict/choice/construct)
 # — preview-laag; de whiteboard-runtime negeert het veld
 # (documenteerde beperking).
-INTERACTION_TYPES = frozenset({"drag", "predict", "choice", "construct"})
+INTERACTION_TYPES = frozenset({"drag", "predict", "choice", "construct",
+                               "class_question"})
 INTERACTION_MODES = frozenset({"absolute", "delta"})
 INTERACTION_AXES = frozenset({"x", "y"})
 _INTERACTION_DIDACTIC_FIELDS = (
@@ -51,12 +52,26 @@ CONSTRUCT_STEP_FIELDS = frozenset({
     "repeats", "must_include", "target", "snap_tol",
     # WP-23B: visuele constructie-hulpmiddelen
     "extend", "show_parts", "measure", "draggable",
-    "right_angle_at", "right_angle_with"}
+    "right_angle_at", "right_angle_with",
+    # WP-23D: exacte snap naar de canonieke check-oplossing
+    "snap_exact"}
     | set(_INTERACTION_DIDACTIC_FIELDS))
 CONSTRUCT_CHECK_FIELDS = frozenset({
     "kind", "points", "segment", "segment2", "tol", "tol_deg"})
 _SEGMENT_ENTITY_TYPES = frozenset(
     {"segment", "line", "vector", "arrow"})
+
+# WP-23D — Intelligent Visual Communication: per animatie (en
+# optioneel per moment) de kleinste communicatielaag die het
+# leerdoel ondersteunt. Declaratief, geen renderer-logica:
+#   visual        — uitsluitend beeld/beweging; tekst is overbodig
+#   visual_text   — beeld + korte functionele tekst (labels,
+#                   een conclusion-regel)
+#   visual_qa     — beeld + denk-/keuzevraag (predict/choice/
+#                   construct-interactie vereist)
+#   visual_explain— beeld + korte bondsredenering (waarom)
+PRESENTATION_MODES = frozenset({
+    "visual", "visual_text", "visual_qa", "visual_explain"})
 
 
 @dataclass(frozen=True)
@@ -368,7 +383,7 @@ def _validate_interactions(spec: dict[str, Any],
             if key not in (_INTERACTION_DIDACTIC_FIELDS + (
                     "id", "type", "at_ms", "target", "mode", "axis",
                     "param", "scale", "prompt", "choices", "effect",
-                    "multiple", "bounds", "steps", "reveal",
+                    "multiple", "bounds", "steps", "reveal", "note",
                     "success_feedback")):
                 _issue(issues, f"{base}.{key}",
                        "parameter is niet toegestaan")
@@ -386,7 +401,8 @@ def _validate_interactions(spec: dict[str, Any],
                    f"onbekend interactietype {typ!r}")
             continue
         at_ms = item.get("at_ms")
-        if typ in ("predict", "choice", "construct") and (
+        if typ in ("predict", "choice", "construct",
+                   "class_question") and (
                 not isinstance(at_ms, int) or isinstance(at_ms, bool)
                 or not 0 <= at_ms <= duration):
             _issue(issues, f"{base}.at_ms",
@@ -433,6 +449,31 @@ def _validate_interactions(spec: dict[str, Any],
                            "moet een eindig getal of expr-string zijn")
         elif typ == "construct":
             _validate_construct(item, base, issues, entity_types)
+        elif typ == "class_question":
+            # WP-23E: klassikale vraag — de docent stelt hem
+            # mondeling; de animatie pauzeert tot de docent
+            # verdergaat. GEEN keuzes: het unterscheidt deze
+            # vorm bewust van individuele predict/choice.
+            for key in ("choices", "effect"):
+                if key in item:
+                    _issue(issues, f"{base}.{key}",
+                           "class_question is mondeling — "
+                           "geen antwoordkeuzes of effects")
+            prompt = item.get("prompt")
+            if prompt is not None and not (
+                    isinstance(prompt, str) and prompt.strip()
+                    and len(prompt) <= 300):
+                _issue(issues, f"{base}.prompt",
+                       "moet een niet-lege string zijn "
+                       "(max 300) of weggelaten voor een "
+                       "zuivere pauze")
+            note = item.get("note")
+            if note is not None and not (
+                    isinstance(note, str) and note.strip()
+                    and len(note) <= 300):
+                _issue(issues, f"{base}.note",
+                       "moet een niet-lege string zijn "
+                       "(max 300)")
         else:
             prompt = item.get("prompt")
             if not (isinstance(prompt, str) and prompt.strip()
@@ -646,6 +687,21 @@ def _validate_construct(item: dict[str, Any], base: str,
                 if not isinstance(rw, str) or rw not in seg_refs:
                     _issue(issues, f"{sp}.right_angle_with",
                            "onbekende segment-ref")
+        # WP-23D snap_exact: op een geslaagde check snapt het
+        # element exact op de canonieke oplossing — alleen zinvol
+        # bij midpoint (punt) en perpendicular (segment).
+        se = step.get("snap_exact")
+        if se is not None:
+            kind = (step.get("check") or {}).get("kind") \
+                if isinstance(step.get("check"), dict) else None
+            ok = se is True and (
+                (action == "place_point" and kind == "midpoint")
+                or (action == "connect"
+                    and kind == "perpendicular"))
+            if not ok:
+                _issue(issues, f"{sp}.snap_exact",
+                       "alleen true bij place_point+midpoint of "
+                       "connect+perpendicular")
         fb = step.get("feedback")
         if fb is not None:
             if not isinstance(fb, dict) \
@@ -892,7 +948,66 @@ def validate_animation_spec(spec: Any) -> list[AnimationIssue]:
     elif provenance.get("source") not in PROVENANCE_SOURCES:
         _issue(issues, "provenance.source", f"moet een van {sorted(PROVENANCE_SOURCES)} zijn")
     _validate_interactions(spec, issues)
+    _validate_presentation(spec, duration, issues)
     return issues
+
+
+def _validate_presentation(spec: dict[str, Any], duration: int,
+                           issues: list[AnimationIssue]) -> None:
+    """WP-23D: optioneel declaratief presentatiemodel.
+
+    ``presentation`` = {"default": <mode>, "rationale": str,
+    "moments": [{"at_ms","mode","note"}]} — de ontwerper (of de
+    AI) legt per moment vast welke communicatielaag past; de
+    semantic-checks leven in ``presentation_check``
+    (math_animation_designs), niet hier.
+    """
+    pres = spec.get("presentation")
+    if pres is None:
+        return
+    if not isinstance(pres, dict) \
+            or set(pres) - {"default", "rationale", "moments"}:
+        _issue(issues, "presentation",
+               "moet een object zijn met keys default/"
+               "rationale/moments")
+        return
+    default = pres.get("default")
+    moments = pres.get("moments")
+    if default is None and moments is None:
+        _issue(issues, "presentation",
+               "vereist ten minste 'default' of 'moments'")
+    if default is not None and default not in PRESENTATION_MODES:
+        _issue(issues, "presentation.default",
+               f"moet een van {sorted(PRESENTATION_MODES)} zijn")
+    if "rationale" in pres and not (
+            isinstance(pres["rationale"], str)
+            and len(pres["rationale"]) <= 300):
+        _issue(issues, "presentation.rationale",
+               "moet een string van max 300 tekens zijn")
+    if moments is not None:
+        if not isinstance(moments, list) or len(moments) > 32:
+            _issue(issues, "presentation.moments",
+                   "moet een lijst van max 32 momenten zijn")
+            return
+        for mi, m in enumerate(moments):
+            mp = f"presentation.moments[{mi}]"
+            if not isinstance(m, dict) \
+                    or set(m) - {"at_ms", "mode", "note"}:
+                _issue(issues, mp,
+                       "moet {at_ms,mode,note?} zijn")
+                continue
+            if not isinstance(m.get("at_ms"), int) \
+                    or isinstance(m.get("at_ms"), bool) \
+                    or not 0 <= m["at_ms"] <= duration:
+                _issue(issues, f"{mp}.at_ms",
+                       f"moet een geheel getal in [0,{duration}] zijn")
+            if m.get("mode") not in PRESENTATION_MODES:
+                _issue(issues, f"{mp}.mode",
+                       f"moet een van {sorted(PRESENTATION_MODES)} zijn")
+            if "note" in m and not (isinstance(m["note"], str)
+                                    and len(m["note"]) <= 200):
+                _issue(issues, f"{mp}.note",
+                       "moet een string van max 200 tekens zijn")
 
 
 def validate_or_raise(spec: Any) -> dict[str, Any]:
@@ -935,5 +1050,6 @@ def loads_animation_spec(raw: str | bytes | bytearray) -> dict[str, Any]:
 
 __all__ = ["ACTION_TYPES", "AnimationIssue", "AnimationValidationError", "ENTITY_TYPES",
            "FORMAT", "INTERPOLATIONS", "MAX_DURATION_MS", "MAX_ENTITIES", "MAX_JSON_BYTES",
-           "MAX_TIMELINE_EVENTS", "SCHEMA_VERSION", "dumps_animation_spec", "loads_animation_spec",
+           "MAX_TIMELINE_EVENTS", "PRESENTATION_MODES", "SCHEMA_VERSION",
+           "dumps_animation_spec", "loads_animation_spec",
            "migrate_animation_spec", "validate_animation_spec", "validate_or_raise"]

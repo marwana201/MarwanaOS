@@ -427,6 +427,23 @@ Vereiste velden:
   "student_question", "expected_discovery", "visual_evidence",
   "takeaway" — de animatie moet die ontdekking echt zichtbaar
   maken.
+- "presentation" (WP-23D, optioneel maar aanbevolen):
+  {"default": "visual"|"visual_text"|"visual_qa"|"visual_explain",
+  "moments": [{"at_ms","mode","note"}], "rationale": "..."} —
+  kies per leermoment de KLEINSTE communicatielaag die het
+  doel ondersteunt: visual-only als het beeld volstaat,
+  visual_text voor bevestigende labels/conclusie,
+  visual_qa alleen als er echt een denk- of keuzevraag is
+  (predict/choice/construct), visual_explain voor een
+  bondsredenering die beeld niet kan dragen. Geen tekst die
+  alleen beschrijft wat de animatie al laat zien.
+-Interacties (WP-22/23E): "drag" (param-besturing), "construct"
+  (stapsgewijze meting met constraints), "predict"/"choice"
+  (individuele invoer op het scherm), en "class_question"
+  (KLASSIKALE vraag: de docent vraagt mondeling, de animatie
+  pauzeert tot de docent verdergaat — geen keuzes). Kies
+  class_question voor klassikale presentaties; predict/choice
+  alleen als individuele/beperkte invoer didactisch nodig is.
 
 Didactische ontwerpregels (WP-17 — evidence-informed):
 - Beperk gelijktijdig zichtbare tekst: één korte titel/labels

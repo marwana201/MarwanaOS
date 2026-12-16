@@ -213,6 +213,56 @@ _DRIVER_JS = r"""
     out.flows.push(f);
     return f;
   };
+  // ANIMATION_24A-FIX: echte les-flow — request -> preview -> 'ja'
+  // -> placement. Rapporteert de letterlijke replies zodat de
+  // parent kan verifiëren wat de docent zag én wat er in de
+  // whiteboard landde (document_id via /__wb_state apart).
+  const lessonFlow = async (tag, requestText) => {
+    const f = {tag};
+    window.__r4g_phase = 'lesson_request_' + tag;
+    const r1 = await animSend(null, requestText, 0, 300000);
+    f.send_request = r1.ok ? 'PASS' : 'FAIL';
+    f.first_done = r1.done ? 'PASS' : 'FAIL:timeout';
+    const sid = r1.session_id;
+    f.sid = sid;
+    out.session_id = sid;
+    // les-preview: pagination/structuur in de assistant-reply
+    const pv = await waitFor(() => {
+      const t = lastAssistant();
+      return /pagina|les|onderwerp|doel| Anatomy|structuur/i.test(t) &&
+        t.length > 40;
+    }, 180000, 800);
+    f.preview_seen = pv ? 'PASS' : 'FAIL:timeout';
+    f.preview_text = lastAssistant().slice(0, 400);
+    window.__r4g_phase = 'lesson_confirm_' + tag;
+    const base = doneCount();
+    const c1 = await animSend(sid, 'ja', base, 240000);
+    f.confirm_send = c1.ok ? 'PASS' : 'FAIL';
+    f.confirm_done = c1.done ? 'PASS' : 'FAIL:timeout';
+    // placement is async — wacht op het echte eindresultaat.
+    // Let op: de LESVOORSTEL-preview bevat "pagina's" — die mag
+    // NIET als placement-match tellen (WP-24A-FIX: false-positive).
+    const placementSeen = await waitFor(() => {
+      const ms = evs('chat.message').filter(e => {
+        const m = e.payload && e.payload.message;
+        const c = m && m.role === 'assistant'
+          ? String(m.content || '') : '';
+        return !/LESVOORSTEL|Bezig met plaatsen/.test(c) &&
+          /staat klaar|aangemaakt|geplaatst|toegevoegd|mislukt|onbereikbaar|geweigerd|fout|niet geplaatst|Bevestigd|verborgen|objecten/i.test(c);
+      });
+      return ms.length > 0;
+    }, 240000, 1000);
+    f.placement_result = placementSeen ? 'PASS' : 'FAIL:timeout';
+    const lt = lastAssistant();
+    f.placement_reply = lt ? lt.slice(0, 400) : '';
+    f.placement_ok = placementSeen &&
+      /staat klaar|aangemaakt|geplaatst|toegevoegd/i.test(lt) &&
+      !/niet geplaatst|mislukt|onbereikbaar|geweigerd/i.test(lt)
+      ? 'PASS' : (placementSeen ? 'REVIEW' : 'FAIL');
+    f.last_messages = lastMsgs(4);
+    out.flows.push(f);
+    return f;
+  };
   const animCancelFlow = async (tag) => {
     const f = {tag: tag + '-cancel'};
     const r1 = await animSend(null,
@@ -238,7 +288,13 @@ _DRIVER_JS = r"""
   try {
     const MODE = __MODE__;
     const RESUME_SID = __SID__;
-    if (MODE === 'animation') {
+    if (MODE === 'lesson24a') {
+      // WP-24A-FIX: echte owner-flow voor de whiteboard-les.
+      const req = (window.__MARWANAI_OWNER_REQUEST ||
+        'les over de loodrechte middellijn');
+      await lessonFlow('l24a', req);
+      out.owner_ready = true;
+    } else if (MODE === 'animation') {
       await animFlow('a1');
     } else if (MODE === 'anim_cancel') {
       await animCancelFlow('a1');

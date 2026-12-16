@@ -29,7 +29,9 @@ SHOT = REPO / "tools" / "qa_artifacts" / "owner_preview.png"
 SHOT.parent.mkdir(parents=True, exist_ok=True)
 
 os.environ["MARWANAI_ACCEPT_OUT"] = str(OUT)
-os.environ["MARWANAI_ACCEPT_MODE"] = "anim_owner_preview"
+# WP-24A-FIX: mode mag van buitenaf gezet zijn (bv. lesson24a);
+# default blijft de animatie-owner-preview.
+os.environ.setdefault("MARWANAI_ACCEPT_MODE", "anim_owner_preview")
 os.environ["MARWANAI_ACCEPT_KEEP_OPEN"] = "1"
 os.environ.pop("MARWANAI_ACCEPT_SID", None)
 

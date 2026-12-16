@@ -154,6 +154,79 @@ def _didactics(goal: str, arc: list[str], interactions: list[str],
             "checks": dict(checks or {})}
 
 
+# WP-23D — Intelligent Visual Communication. Declaratief
+# presentatiemodel: per animatie (en optioneel per moment) de
+# kleinste communicatielaag die het leerdoel ondersteunt.
+PRESENTATION_MODES = ("visual", "visual_text", "visual_qa",
+                      "visual_explain")
+
+
+def _presentation(default: str, moments: list | None = None,
+                  rationale: str = "") -> dict:
+    """``presentation``-specveld: ``default``-modus plus optionele
+    ``moments`` [{"at_ms","mode","note"}] voor per-leermoment
+    verfijning. ``rationale``-documenteert waarom deze vorm."""
+    out = {"default": default}
+    if rationale:
+        out["rationale"] = rationale
+    if moments:
+        out["moments"] = [dict(m) for m in moments]
+    return out
+
+
+def presentation_check(spec: dict) -> dict:
+    """Semantische controles op het presentation-model —
+    structurele validatie gebeurt in ``validate_animation_spec``.
+
+    Waarschuwingen (nooit errors): een Q&A-moment zonder
+    interactie, een explanation-moment zonder dragende
+    tekst/laagal, of een volledig visuele claim terwijl de spec
+    tekst heavyweight is.
+    """
+    warnings: list[str] = []
+    pres = (spec or {}).get("presentation")
+    if not isinstance(pres, dict):
+        return {"ok": True, "warnings": [], "declared": False}
+    interactions = [i for i in
+                    ((spec or {}).get("interactions") or [])
+                    if isinstance(i, dict)]
+    i_times = [i.get("at_ms") for i in interactions
+               if isinstance(i.get("at_ms"), (int, float))]
+    entities = ((spec or {}).get("scene", {}) or {}).get(
+        "entities") or []
+    text_ents = [e for e in entities if isinstance(e, dict)
+                 and e.get("type") in {"label", "formula"}]
+    moments = [m for m in (pres.get("moments") or [])
+               if isinstance(m, dict)]
+    for m in moments:
+        mode = m.get("mode")
+        at = m.get("at_ms")
+        if mode == "visual_qa" and i_times:
+            near = any(abs(at - t) <= 800 for t in i_times) \
+                if isinstance(at, (int, float)) else False
+            if not near:
+                warnings.append(
+                    f"visual_qa-moment @{at} ms zonder "
+                    "interactie in de buurt")
+        elif mode == "visual_qa" and not i_times:
+            warnings.append(
+                "visual_qa gedeclareerd maar spec heeft geen "
+                "interacties")
+    if pres.get("default") == "visual" and not moments \
+            and len(text_ents) > 8:
+        warnings.append(
+            "default 'visual' terwijl de spec "
+            f"{len(text_ents)} tekstobjecten bevat — is de "
+            "tekst nodig?")
+    return {"ok": not warnings, "warnings": warnings,
+            "declared": True,
+            "default": pres.get("default"),
+            "modes": sorted({m.get("mode") for m in moments
+                             if m.get("mode")} | (
+                {pres.get("default")}
+                if pres.get("default") else set()))}
+
+
 # WP-17 — onderwijskundige theorie → concrete ontwerpregels.
 # Geen decoratieve namen: elke regel is hier operationeel en
 # wordt afgedwongen via didactic_score()/didactic_check().
@@ -336,6 +409,8 @@ def didactic_check(spec: dict) -> dict:
             f"piek-tekstbelasting te hoog "
             f"({load['peak_entities']} objecten/"
             f"{load['peak_chars']} tekens)")
+    # WP-23D: presentation-keuzes semantisch toetsen.
+    warnings.extend(presentation_check(spec)["warnings"])
     return {"errors": errors, "warnings": warnings,
             "ok": not errors}
 
@@ -352,6 +427,7 @@ def didactic_report(spec: dict) -> dict:
     rep["student_role"] = did.get("student_role") or ""
     rep["conclusion"] = did.get("conclusion") or ""
     rep["misconceptions"] = list(did.get("misconceptions") or [])
+    rep["presentation"] = presentation_check(spec)
     return rep
 
 
@@ -614,6 +690,23 @@ def _pythagoras_areas(a: float = 5, b: float = 12) -> dict:
     ]
     base["timeline"] = sorted(timeline, key=lambda e: e["at_ms"])
     base["duration_ms"] = 13400
+    # WP-23D: de vlakken zijn dragend — tekst alleen voor de
+    # strikt noodzakelijke labels en de essensiële formule.
+    base["presentation"] = _presentation(
+        "visual_text",
+        moments=[
+            {"at_ms": 0, "mode": "visual",
+             "note": "driehoek en vierkanten verschijnen — "
+                     "beeld draagt de opbouw"},
+            {"at_ms": 3000, "mode": "visual_text",
+             "note": "oppervlakte-labels + a²+b²=c² — tekst "
+                     "alleen waar de relatie niet uit het beeld "
+                     "volgt"},
+            {"at_ms": 12000, "mode": "visual_text",
+             "note": "slotconclusie in twee korte regels"}],
+        rationale="oppervlakken zijn direct zichtbaar; "
+                  "formule en conclusie pas als de visuele "
+                  "relatie staat")
     return _spec(
         base, design="pythagoras_areas",
         topic_nl="stelling van Pythagoras",
@@ -819,6 +912,21 @@ def _pythagoras_klassiek(a: float = 5, b: float = 12) -> dict:
         ], key=lambda e: e["at_ms"])
     base["duration_ms"] = max(int(base.get("duration_ms") or 0),
                               9900)
+    # WP-23D: stap-voor-stap visuele opbouw; tekst pas bij de
+    # formule en de slotgedachte.
+    base["presentation"] = _presentation(
+        "visual_text",
+        moments=[
+            {"at_ms": 0, "mode": "visual",
+             "note": "figuur en vierkanten — beeld alleen"},
+            {"at_ms": 4700, "mode": "visual_text",
+             "note": "a²+b²=c² verschijnt als de vlakken het "
+                     "al visueel bewijzen"},
+            {"at_ms": 8300, "mode": "visual",
+             "note": "parameter-return: de leerlingen zien de "
+                     "relatie versatile"}],
+        rationale="de stelling is een visueelfeit; de formule "
+                  "bevestigt wat de vlakken al tonen")
     base["didactics"] = _didactics(
         "De stelling van Pythagoras stap voor stap opbouwen en de "
         "relatie a² + b² = c² levend houden.",
@@ -1405,6 +1513,25 @@ def _gelijkvormig(k: float = 0.6, p: float = 6.0,
         "interactions": interactions,
         "math": {"topic": "gelijkvormig", "k": k_n, "p": p_n,
                  "q": q_n, "identity": "a′/a = b′/b = c′/c = k"},
+        # WP-23D: drie fases — beeld, active manipulatie
+        # (drag = visuele Q&A), denkvraag over de uitkomst.
+        "presentation": _presentation(
+            "visual_qa",
+            moments=[
+                {"at_ms": 0, "mode": "visual",
+                 "note": "twee driehoeken + lengtes — beeld "
+                         "alleen"},
+                {"at_ms": 2600, "mode": "visual_qa",
+                 "note": "drag van k: leerling verandert de "
+                         "figuur en voorspelt"},
+                {"at_ms": 9300, "mode": "visual_qa",
+                 "note": "predict over de lengtesverhouding"},
+                {"at_ms": 10350, "mode": "visual_qa",
+                 "note": "keuzevraag ter verankering"}],
+            rationale="gelijkvormigheid is een doen- en "
+                      "voorspel-activiteit; tekst blijft "
+                      "beperkt tot zijdenlabels en één "
+                      "verhoudingsregel"),
     }
     return _spec(
         base, design="gelijkvormig_driehoeken",
@@ -1697,6 +1824,23 @@ def _oppervlakte_rechthoek(w: float = 6.0, h: float = 4.0) -> dict:
         "math": {"topic": "oppervlakte_rechthoek", "w": w_n,
                  "h": h_n, "area": area, "perimeter": per,
                  "identity": "O = w·h; P = 2(w+h)"},
+        # WP-23D: twee grootheden in beeld vergelijken; de
+        # formules O=w·h en P=2(w+h) zijn hier de les, dus
+        # visual_text i.p.v. visual-only.
+        "presentation": _presentation(
+            "visual_text",
+            moments=[
+                {"at_ms": 0, "mode": "visual",
+                 "note": "rechthoek grows — contrastoppervlakte "
+                         "vs omtrek is direct zichtbaar"},
+                {"at_ms": 3200, "mode": "visual_text",
+                 "note": "formules alleen als de kwadratische "
+                         "vs lineaire groei niet meer "
+                         "uit het beeld afleidbaar is"}],
+            rationale="het kerninzicht — oppervlakte groeit "
+                      "kwadratisch, omtrek lineair — is "
+                      "zichtbaar; de formules benoemen pas "
+                      "wat het beeld al laat zien"),
     }
     return _spec(
         base, design="oppervlakte_vs_omtrek",
@@ -2090,6 +2234,22 @@ def _functie_spec(kind: str) -> dict:
                  "identity": ("y = a·x² + b" if kwadra
                               else "y = a·x + b"),
                  "domain": domain},
+        # WP-23D: de kromme is de uitleg; de formule
+        # y=ax(+b) is nodig om de parameternaam a te ankeren.
+        "presentation": _presentation(
+            "visual_text",
+            moments=[
+                {"at_ms": 0, "mode": "visual",
+                 "note": "assen + kromme — beeld alleen"},
+                {"at_ms": 5000, "mode": "visual_text",
+                 "note": "parameteraanduiding + functieformule "
+                         "verschijnt als a echt verandert"},
+                {"at_ms": 11800, "mode": "visual_text",
+                 "note": "slotconclusie over ricoeficiënt/"
+                         "opening"}],
+            rationale="de vorm van de grafiek is de les; "
+                      "tekst is beperkt tot assenlabels, "
+                      "één formule en de eindconclusie"),
     }
     if not kwadra:
         # WP-19: afgeleide delta-parameter — Δy bij Δx=1 is
@@ -2365,7 +2525,9 @@ def _loodrechte_middellijn() -> dict:
              "het midden wordt op het oog gezet zonder "
              "MA=MB te controleren; 'loodrecht' wordt "
              "verward met 'ongeveer schuin'",
-         "reveal": {"type": "perp_bisector", "segment": "segAB"},
+         # WP-23D: geen reveal-ghost — de constraints garanderen
+         # een correcte middellijn, dus een ghost zou exact
+         # samenvallen met de oranje lijn (visuele modder).
          "steps": [
              {"id": "M", "action": "place_point", "label": "M",
               "instruction": "Klik om M te plaatsen — het "
@@ -2374,6 +2536,7 @@ def _loodrechte_middellijn() -> dict:
               "show_parts": "segAB",
               "check": {"kind": "midpoint",
                         "points": ["@new", "A", "B"], "tol": 0.7},
+              "snap_exact": True,
               "feedback": {
                   "fail": "M is nog niet het midden: "
                           "MA = {ma}, MB = {mb}."}},
@@ -2394,6 +2557,7 @@ def _loodrechte_middellijn() -> dict:
               "check": {"kind": "perpendicular",
                         "segment": "@new", "segment2": "segAB",
                         "tol_deg": 6},
+              "snap_exact": True,
               "extend": True,
               "right_angle_at": "M",
               "right_angle_with": "segAB"},
@@ -2421,6 +2585,33 @@ def _loodrechte_middellijn() -> dict:
               "feedback": {
                   "fail": "R ligt (bijna) op de middellijn — "
                           "kies een punt ernaast."}}]},
+        {"id": "vraag_inzicht", "type": "class_question",
+         "at_ms": 7000,
+         "prompt": "P en R staan er — wat valt jullie op "
+                  "aan PA en PB?",
+         "note": "De docent stelt de vraag mondeling aan de "
+                 "klas en laat de observatie benoemen; "
+                 "verdergaan gebeurt pas als de docent "
+                 "klaar is.",
+         "purpose": "klassikale denkpauze — de leerling "
+                    "formuleert de observatie zelf, de "
+                    "animatie dwingt geen antwoord af",
+         "student_action": "kijkt naar PA/PB op de "
+                           "middellijn en RA/RB erbuiten "
+                           "en benoemt het verschil",
+         "expected_discovery": "op de middellijn zijn de "
+                               "afstanden gelijk, erbuiten "
+                               "niet — de docent vat dit "
+                               "samen",
+         "feedback_strategy": "geen schermfeedback nodig; "
+                              "de docent leading de "
+                              "bespreking",
+         "success_criteria": "de klas benoemt dat PA = PB "
+                             "op de middellijn en ongelijk "
+                             "daarbuiten",
+         "common_misconceptions":
+             "verwacht dat R op de lijn ligt of dat "
+             "gelijkheid toeval is"},
         {"id": "begrip_middellijn", "type": "predict",
          "at_ms": 9500,
          "prompt": "P ligt op de loodrechte middellijn van AB. "
@@ -2484,6 +2675,30 @@ def _loodrechte_middellijn() -> dict:
         "math": {"topic": "loodrechte_middellijn",
                  "identity": "M midpoint(AB) ∧ MQ⊥AB ⇒ ∀P op "
                              "lijn: PA = PB"},
+        # WP-23D: lesphasen — intro visueel, constructie is
+        # actieve Q&A, ontdekking visueel, slot kort tekst.
+        "presentation": _presentation(
+            "visual_qa",
+            moments=[
+                {"at_ms": 0, "mode": "visual",
+                 "note": "alleen A, B en AB — rustige "
+                         "beginsituatie"},
+                {"at_ms": 4000, "mode": "visual_qa",
+                 "note": "constructiestappen met numerieke "
+                         "feedback plus latere predict"},
+                {"at_ms": 7000, "mode": "visual_qa",
+                 "note": "klassikale vraag — de docent "
+                         "bepaalt wanneer de les verdergaat"},
+                {"at_ms": 8000, "mode": "visual",
+                 "note": "PA=PB- en RA≠RB-bewijs op het "
+                         "canvas — tekst alleen als "
+                         "slotsamenvatting"},
+                {"at_ms": 9500, "mode": "visual_qa",
+                 "note": "begripscontrole PA=PB?"}],
+            rationale="de middellijneigenschap is een doe- en "
+                      "ontdekactiviteit; tekst is beperkt tot "
+                      "de opdracht, stapinstructies en één "
+                      "conclusie"),
     }
     return _spec(
         base, design="loodrechte_middellijn",
@@ -3627,7 +3842,8 @@ def interaction_check(spec: dict) -> dict:
     items = [i for i in (spec.get("interactions") or [])
              if isinstance(i, dict)]
     warnings: list[str] = []
-    summary = {"drag": 0, "predict": 0, "choice": 0, "construct": 0}
+    summary = {"drag": 0, "predict": 0, "choice": 0, "construct": 0,
+               "class_question": 0}
     for it in items:
         typ = it.get("type")
         if typ in summary:
@@ -3655,6 +3871,16 @@ def interaction_check(spec: dict) -> dict:
                 warnings.append(
                     f"interactie '{iid}' (construct) heeft geen "
                     "stappen")
+        if typ == "class_question":
+            # WP-23E: een klassikale vraag is pas zinvol met een
+            # leerdoel-gericht prompt of docent-notitie; een
+            # kale pauze zonder context is verdacht.
+            if not str(it.get("prompt") or "").strip() \
+                    and not str(it.get("note") or "").strip():
+                warnings.append(
+                    f"interactie '{iid}' (class_question) "
+                    "heeft geen prompt of note — de docent "
+                    "weet niet waar de pauze voor is")
         if typ in ("predict", "choice"):
             choices = it.get("choices") or []
             no_fb = [str(c.get("id") or "?") for c in choices

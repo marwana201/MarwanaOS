@@ -600,7 +600,8 @@ def test_wp22_reference_has_all_three_types():
     ichk = designs.interaction_check(spec)
     assert ichk["ok"] and ichk["count"] == 3
     assert ichk["summary"] == {"drag": 1, "predict": 1,
-                               "choice": 1, "construct": 0}
+                               "choice": 1, "construct": 0,
+                               "class_question": 0}
 
 
 def test_wp22_drag_targets_editable_param_and_entity():
@@ -742,7 +743,7 @@ def _middellijn_spec():
 
 def test_wp23_reference_construct_spec():
     """De middellijn-referentie is een valide construct-interactie
-    met 5 didactische stappen, constraints en een reveal."""
+    met 5 didactische stappen en constraints."""
     spec = _middellijn_spec()
     cx = spec["interactions"][0]
     assert cx["type"] == "construct"
@@ -755,8 +756,6 @@ def test_wp23_reference_construct_spec():
              if s.get("check")}
     assert kinds == {"midpoint", "not_on_segment",
                      "perpendicular", "equidistant"}
-    assert cx["reveal"]["type"] == "perp_bisector"
-    assert cx["reveal"]["segment"] == "segAB"
     ichk = designs.interaction_check(spec)
     assert ichk["summary"]["construct"] == 1
     assert ichk["summary"]["predict"] == 1
@@ -777,7 +776,8 @@ def test_wp23b_visual_helpers_in_spec():
     assert p["draggable"] is True and p["measure"] == ["A", "B"]
     assert r["draggable"] is True and r["measure"] == ["A", "B"]
     assert r["check"]["segment"] == "full_seg_lijn"
-    pred = spec["interactions"][1]
+    pred = next(i for i in spec["interactions"]
+                if i["type"] == "predict")
     assert pred["type"] == "predict" and pred["at_ms"] == 9500
     assert sum(1 for c in pred["choices"] if c["correct"]) == 1
 
@@ -933,3 +933,147 @@ def test_wp23_construct_counts_as_application_level():
     # referentie claimt ook toepassen → geen overclaim
     lo = designs.learning_outcome(spec)
     assert lo["overclaim"] is False
+
+
+# ---------------------------------------------------------------------
+# WP-23D — snap_exact, presentation-model en classroom-presentatie
+# ---------------------------------------------------------------------
+
+def test_wp23d_snap_exact_in_reference():
+    """De middellijn snapt exact: M op het midden, de getrokken
+    lijn exact loodrecht — geen 'ongeveer'-restwaarden voor de
+    klas."""
+    spec = _middellijn_spec()
+    steps = spec["interactions"][0]["steps"]
+    assert steps[0]["snap_exact"] is True
+    assert steps[0]["check"]["kind"] == "midpoint"
+    assert steps[2]["snap_exact"] is True
+    assert steps[2]["check"]["kind"] == "perpendicular"
+    # geen reveal-ghost meer — die zou samenvallen met de lijn
+    assert "reveal" not in spec["interactions"][0]
+
+
+def test_wp23d_snap_exact_validation():
+    from core.math_animation import validate_animation_spec
+    spec = _middellijn_spec()
+    # snap_exact op een niet-ondersteunde stap/check → fout
+    spec["interactions"][0]["steps"][1]["snap_exact"] = True
+    issues = validate_animation_spec(spec)
+    assert any("snap_exact" in i.path for i in issues)
+    spec = _middellijn_spec()
+    spec["interactions"][0]["steps"][0]["snap_exact"] = "ja"
+    issues = validate_animation_spec(spec)
+    assert any("snap_exact" in i.path for i in issues)
+
+
+def test_wp23d_presentation_declared_all_designs():
+    """Elke catalogusdesign declareert een presentation-keuze —
+    MarwanAI kiest de communicatielaag, niet de renderer."""
+    for key, d in designs._BY_KEY.items():
+        spec = d.builder()
+        pres = spec.get("presentation")
+        assert isinstance(pres, dict), key
+        assert pres.get("default") in designs.PRESENTATION_MODES, key
+        assert pres.get("rationale"), key
+        for m in pres.get("moments") or []:
+            assert m["mode"] in designs.PRESENTATION_MODES
+
+
+def test_wp23d_presentation_middellijn_phases():
+    """De middellijn doorloopt visual → visual_qa → visual →
+    visual_qa: precies de classroom-didactiek."""
+    spec = _middellijn_spec()
+    pres = spec["presentation"]
+    assert pres["default"] == "visual_qa"
+    modes = [m["mode"] for m in pres["moments"]]
+    assert modes == ["visual", "visual_qa", "visual_qa",
+                     "visual", "visual_qa"]
+    pc = designs.presentation_check(spec)
+    assert pc["warnings"] == []
+
+
+def test_wp23d_presentation_validation():
+    from core.math_animation import validate_animation_spec
+    spec = _middellijn_spec()
+    spec["presentation"] = {"default": "onzin"}
+    issues = validate_animation_spec(spec)
+    assert any("presentation.default" in i.path for i in issues)
+    spec = _middellijn_spec()
+    spec["presentation"] = {"moments": [
+        {"at_ms": 999999, "mode": "visual"}]}
+    issues = validate_animation_spec(spec)
+    assert any("at_ms" in i.path for i in issues)
+    spec = _middellijn_spec()
+    spec["presentation"] = {"default": "visual",
+                           "moments": [{"at_ms": 0,
+                                        "mode": "visual_qa"}]}
+    issues = validate_animation_spec(spec)
+    # visual_qa-moment zonder interactie in de buurt → warning,
+    # geen structurele fout (semantic check zit in designs)
+    assert not any("presentation" in i.path for i in issues)
+    pc = designs.presentation_check(spec)
+    assert any("visual_qa" in w for w in pc["warnings"])
+
+
+def test_wp23d_didactic_check_includes_presentation():
+    spec = _middellijn_spec()
+    rep = designs.didactic_report(spec)
+    assert rep["presentation"]["declared"] is True
+    dc = designs.didactic_check(spec)
+    assert dc["ok"] is True
+
+
+# ---------------------------------------------------------------------
+# WP-23E — class_question: klassikale vraag vs individuele input
+# ---------------------------------------------------------------------
+
+def _cq_spec():
+    spec = _middellijn_spec()
+    return spec
+
+
+def test_wp23e_class_question_in_reference():
+    """De middellijn bevat een klassikale vraag (docent leads)
+    náást de individuele predict-begripscontrole."""
+    spec = _cq_spec()
+    cq = next(i for i in spec["interactions"]
+              if i["type"] == "class_question")
+    assert cq["at_ms"] == 7000
+    assert cq["prompt"]
+    assert "choices" not in cq
+    assert any(i["type"] == "predict"
+               for i in spec["interactions"])
+    ichk = designs.interaction_check(spec)
+    assert ichk["summary"]["class_question"] == 1
+    assert ichk["ok"]
+
+
+def test_wp23e_class_question_validation():
+    from core.math_animation import validate_animation_spec
+    spec = _cq_spec()
+    #choices op een class_question → fout (het is mondeling)
+    spec["interactions"][1]["choices"] = [
+        {"id": "a", "label": "x", "correct": True}]
+    issues = validate_animation_spec(spec)
+    assert any("choices" in i.path or "choices" in i.message
+               for i in issues)
+    #prompt optioneel; note moet niet-leeg zijn
+    spec = _cq_spec()
+    spec["interactions"][1]["note"] = ""
+    issues = validate_animation_spec(spec)
+    assert any("note" in i.path for i in issues)
+    #at_ms verplicht
+    spec = _cq_spec()
+    spec["interactions"][1].pop("at_ms")
+    issues = validate_animation_spec(spec)
+    assert any("at_ms" in i.path for i in issues)
+
+
+def test_wp23e_class_question_needs_context():
+    """Een kale pauze zonder prompt of notitie is didactisch
+    verdacht — warning in interaction_check."""
+    spec = _cq_spec()
+    spec["interactions"][1].pop("prompt")
+    spec["interactions"][1].pop("note")
+    ichk = designs.interaction_check(spec)
+    assert any("class_question" in w for w in ichk["warnings"])

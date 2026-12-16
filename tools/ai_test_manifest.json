@@ -1,0 +1,120 @@
+{
+  "version": 1,
+  "description": "MarwanAI test inventory for B6-0. Categories map to tools/test_*.py files. 'live' tests require a real provider and are never run in CI. 'gui' tests are manual/diagnostic scripts (not pytest-collectable) and are documented but not executed by run_ai_tests.py.",
+  "categories": {
+    "smoke": [
+      "test_ai_smoke_b60"
+    ],
+    "providers_g3": [
+      "test_ai_providers_g32",
+      "test_provider_router_g33",
+      "test_chat_providers_g35",
+      "test_vision_g36",
+      "test_ai_model_router",
+      "test_catalog_g351",
+      "test_catalog_intel_g352",
+      "test_chat_selector_g352"
+    ],
+    "task_intel_g4": [
+      "test_task_understanding_g41",
+      "test_intelligent_routing_g42",
+      "test_difficulty_estimator_g43",
+      "test_context_intelligence_g44",
+      "test_math_intelligence_g45",
+      "test_math_visualizer_g45",
+      "test_intent_recognizer",
+      "test_math_verifier"
+    ],
+    "tools_g46": [
+      "test_ai_tool_registry_g46",
+      "test_ai_tool_policy_g46",
+      "test_ai_tool_executor_g46",
+      "test_ai_tool_orchestrator_g46",
+      "test_ai_tool_integration_g46",
+      "test_ai_tool_security_g46"
+    ],
+    "lesson_workflow_g47": [
+      "test_lesson_generator_g472",
+      "test_lesson_content_g473",
+      "test_lesson_whiteboard_g474",
+      "test_lesson_workflow_g475",
+      "test_lesson_workflow_g476",
+      "test_lesson_profile_m65"
+    ],
+    "chat": [
+      "test_marwana_chat",
+      "test_chat_ai",
+      "test_chat_expansion",
+      "test_chat_formatting",
+      "test_chat_qa",
+      "test_chat_vision_g23",
+      "test_math_stream_integration",
+      "test_chat_modular_m62"
+    ],
+    "lab": [
+      "test_ai_lab",
+      "test_ai_vision",
+      "test_marwanai_lab_m61"
+    ],
+    "math_support": [
+      "test_math_content_model",
+      "test_math_formula",
+      "test_math_vision"
+    ],
+    "evaluation": [
+      "test_ai_eval_m63",
+      "test_ai_fallback_m63"
+    ],
+    "hardening": [
+      "test_ai_hardening_m64"
+    ]
+  },
+  "live": {
+    "description": "Tests requiring a real Ollama instance or Gemini key. Run manually only; never in CI.",
+    "tests": [
+      "tools/_manual_g37_live.py",
+      "tools/_tmp_fase5b91_live.py"
+    ]
+  },
+  "gui_manual": {
+    "description": "GUI acceptance scripts run against the real pywebview host. Manual only; require a visible desktop session.",
+    "tests": [
+      "tools/_manual_g353_gui.py",
+      "tools/_tmp_g474_gui.py",
+      "tools/_tmp_g475_gui.py",
+      "tools/_tmp_g476_gui.py",
+      "tools/_tmp_m61_gui.py",
+      "tools/_tmp_fase5b91_ui.py",
+      "tools/_tmp_fase67_validate.py"
+    ]
+  },
+  "excluded_non_ai": {
+    "description": "AI-adjacent names that are NOT MarwanAI (lesson_controller/Whiteboard UI, games, taskbar, desktop). Still covered by tools/run_tests.py full suite.",
+    "tests": [
+      "test_lesson_combined_context",
+      "test_lesson_context_recommendations",
+      "test_lesson_controller",
+      "test_lesson_display_context",
+      "test_lesson_lifecycle_28",
+      "test_lesson_math_context",
+      "test_lesson_recommendation_copy",
+      "test_lesson_recommendation_e2e",
+      "test_lesson_recommendation_quality",
+      "test_lesson_recommendation_ui",
+      "test_lesson_workspace_assistant",
+      "test_marwanacraft",
+      "test_taskbar_lesson_assistant",
+      "test_taskbar_82",
+      "test_taskbar_83",
+      "test_taskbar_acrylic",
+      "test_taskbar_physical_geometry",
+      "test_desktop4_taskbar",
+      "test_app_registry",
+      "test_admin_login_email",
+      "test_audit_chain",
+      "test_math_studio",
+      "test_math_studio_editor",
+      "test_math_html"
+    ]
+  }
+}

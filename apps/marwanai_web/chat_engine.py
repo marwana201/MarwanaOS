@@ -1243,6 +1243,13 @@ class ChatEngine:
         r"\b(les|lesdocument)\s+(?:maak|voor|met\s+deze)\b|"
         r"\bop\s+het\s+whiteboard\b|\bnaar\s+de\s+les\b",
         re.IGNORECASE)
+    # ANIMATION_24D: 'sla (deze|de|mijn) animatie op' — standalone
+    # opslaan in de animatiebibliotheek, los van les/place-flow.
+    _ANIM_SAVE_RE = re.compile(
+        r"^\s*(?:sla|bewaar|save|store)\b[^.?!]{0,40}"
+        r"\banimatie\b[^.?!]{0,20}\b(?:op|in\s+de\s+bibliotheek)"
+        r"|^\s*(?:sla|bewaar|save)\s+(?:deze|de|mijn)\s+"
+        r"animatie\s+op\b", re.IGNORECASE)
     # ANIMATION_08: 'voeg toe aan de bestaande/huidige les' →
     # plaatsing op het open whiteboard-document i.p.v. een nieuw doc.
     _ANIM_EXISTING_LESSON_RE = re.compile(
@@ -1403,6 +1410,10 @@ class ChatEngine:
                 self._local_reply(gen, sid, message, reply)
                 self._emit_done(gen, local=True)
                 return True
+            # ANIMATION_24D: standalone opslaan in de bibliotheek
+            if self._ANIM_SAVE_RE.search(low):
+                self._animation_save(gen, wf, sid, message)
+                return True
             # G4.7: 'zet in een nieuwe les' → whiteboard.add_lesson
             if self._ANIM_LESSON_RE.search(low):
                 self._animation_place_lesson(gen, wf, sid, message)
@@ -1483,6 +1494,31 @@ class ChatEngine:
             self._animation_ai_start(gen, message, sid, wfs)
             return True
         return False
+
+    # -- ANIMATION_24D: standalone bibliotheek ---------------------
+
+    def _animation_save(self, gen: _Gen, wf: _AnimFlow, sid: str,
+                        message: str):
+        """Sla de huidige animatie-spec standalone op in de
+        animatiebibliotheek. De flow blijft-open: de docente kan
+        daarna nog steeds previewen, placeren of annuleren."""
+        try:
+            from core import animation_library as alib
+            entry = alib.save(
+                wf.build.spec,
+                name=getattr(wf.build, "title", "") or "Animatie",
+                topic=getattr(wf.build, "topic", "") or "")
+        except Exception as e:  # noqa: BLE001
+            self._local_reply(
+                gen, sid, message,
+                tr("marwanai.engine.anim_build_failed",
+                   err=type(e).__name__))
+            self._emit_done(gen, local=True)
+            return
+        self._local_reply(
+            gen, sid, message,
+            tr("marwanai.engine.anim_saved", name=entry["name"]))
+        self._emit_done(gen, local=True)
 
     # -- ANIMATION_02: edit / undo / lesson-place --------------------
 

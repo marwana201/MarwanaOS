@@ -154,4 +154,17 @@ def open_math_toolbox(app, *, container=None, compact=None):
                 border_color=BORDER, text_color=TEXT,
                 font=font("micro", "bold", mono=True)).pack(side="left", padx=3)
 
+    # Tutorial targets (Phase 9) — registration only, no behavior change.
+    try:
+        from ui.tutorials.widget_targets import tag as _ttag
+        _ttag(entry, "math_toolbox.entry", app_id="Math Toolbox",
+              role="expression-entry")
+        _ttag(result, "math_toolbox.result", app_id="Math Toolbox",
+              role="result")
+        _ttag(quick, "math_toolbox.quick", app_id="Math Toolbox",
+              role="quick-tools-entry")
+        _ttag(tools, "math_toolbox.tools", app_id="Math Toolbox",
+              role="quick-tools")
+    except Exception:
+        pass
     return w

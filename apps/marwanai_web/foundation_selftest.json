@@ -2,9 +2,9 @@
   "checks": {
     "js_ping": "PASS",
     "js_session_list": "PASS",
-    "js_session_count": 50,
-    "js_ws_sessions_after_refresh": 50,
-    "js_sessions_rendered": 50,
+    "js_session_count": 12,
+    "js_ws_sessions_after_refresh": 12,
+    "js_sessions_rendered": 13,
     "js_session_get": "PASS",
     "js_chat_send_accepted": "PASS",
     "js_chat_cancel": "PASS",
@@ -50,10 +50,10 @@
     "js_copy_raw_hook": "PASS",
     "js_i18n_dom": "PASS",
     "js_ws_errors": [],
-    "js_sess_recent_children": 55,
+    "js_sess_recent_children": 16,
     "js_sess_error_card": false,
-    "js_debug_sessions_len": 53,
-    "js_debug_active": "88b75ab0-1eb0-4ca1-9e46-1e62256682c8",
+    "js_debug_sessions_len": 15,
+    "js_debug_active": "09b9441e-07ea-49a4-917b-0f2128fd1097",
     "js_debug_pinned_html": 1
   },
   "console_errors": []

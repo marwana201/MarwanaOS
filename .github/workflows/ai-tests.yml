@@ -1,0 +1,58 @@
+name: MarwanAI Tests
+
+# Offline MarwanAI regression gate. Runs the curated AI test set from
+# tools/ai_test_manifest.json on every push/PR so AI regressions are
+# visible BEFORE a release is tagged. Live-provider and GUI-manual
+# scripts are never executed here (see manifest "live"/"gui_manual").
+#
+# The release workflow (.github/workflows/release.yml) still runs the
+# FULL tools/run_tests.py suite during the build — this workflow is a
+# fast pre-merge gate, not a replacement.
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ai-offline-tests:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      SDL_VIDEODRIVER: dummy
+      SDL_AUDIODRIVER: dummy
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: utf-8
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Compile check
+        run: python -m compileall -q .
+
+      - name: MarwanAI smoke test
+        run: python tools/run_ai_tests.py --category smoke
+
+      - name: MarwanAI offline regression suite
+        # All offline categories: providers_g3, task_intel_g4,
+        # tools_g46, lesson_workflow_g47, chat, lab, math_support.
+        # No Ollama service is required — every test mocks or stubs
+        # provider I/O. A missing provider can never fake a PASS:
+        # the smoke test skips live checks explicitly.
+        run: python tools/run_ai_tests.py --all
