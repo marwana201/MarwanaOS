@@ -19,7 +19,7 @@ import {
   mathPageBounds, createAnimationObject,
   ensureFormulaImage, pageToMath, mathViewportBounds, compileFunc, funcY, funcRoots, funcYAxisHit, createObject,
   isDerivedObject, GEO_STATUS_LABEL, resolveDependencies,
-  pruneAnimationSessions, playAnimationObject, pauseAnimationObject, stopAnimationObject, seekAnimationObject, tickAnimationObjects, hasPlayingAnimationObjects,
+  pruneAnimationSessions, playAnimationObject, pauseAnimationObject, stopAnimationObject, seekAnimationObject, tickAnimationObjects, hasPlayingAnimationObjects, animationPlaying,
 } from './math/index.js'
 import { openFormulaEditor } from './math/formulaEditor.js'
 import {
@@ -122,10 +122,10 @@ class App {
       // unified select (3C.9U2-A): blocker voor domein-partiële
       // sleeps/verwijderingen zolang QD én math geselecteerd zijn
       isMixedSelection: () => {
+        // ≥2 domeinen = gemengde selectie (q/m/c; WP-UNIVERSAL-
+        // SELECTION-01 voegde 'c' toe — cmap+math is ook gemengd)
         const r = this.selCoord?.refs() || []
-        let q = false, m = false
-        for (const x of r) { if (x.d === 'q') q = true; else m = true }
-        return q && m
+        return new Set(r.map((x) => x.d)).size > 1
       },
       // mixed translate (U3-C): de coordinator-refs voor de
       // gezamenlijke sleep (live, geprund op bestaande objecten)
@@ -521,6 +521,14 @@ class App {
       e.stopPropagation()
       this._openMathHub(math)
     })
+    const animlib = $('#tb-animlib')
+    if (animlib) {
+      animlib.title = t('whiteboard.animlib.toolbar')
+      animlib.addEventListener('click', (e) => {
+        e.stopPropagation()
+        this._openAnimLibrary(animlib)
+      })
+    }
     const fs = $('#tb-fs')
     if (fs) fs.addEventListener('click', (e) => {
       e.stopPropagation()
@@ -1490,6 +1498,9 @@ class App {
       // window-capture; zonder immediate zou die de Escape zien nádat
       // de popover al dicht is en alsnog de selectie wissen.
       const esc = (fn) => { e.preventDefault(); e.stopImmediatePropagation(); fn() }
+      // WP-24B-FIX: een open animatie-presentatie is de bovenste
+      // transient-laag — Escape sluit 'm vóór instruments/popovers.
+      if (this._animPresent) return esc(() => this.closeAnimationPresentation())
       if (document.querySelector('#wb-spot')) return esc(() => this._toggleSpotlight())
       if (document.querySelector('#math-set')) return esc(() => this._closeMathSettings())
       if (document.querySelector('#fn-ctx')) return esc(() => this._closeFuncMenu())
@@ -1631,6 +1642,10 @@ class App {
   activatePage(page) {
     if (this.active === page) { this.sidebar.setActive(page.page_id); this._updatePagePos(); return }
     this.mathOverlay.setMode('none') // math-interactie stopt bij paginawissel
+    // WP-24B-FIX: de presentie-overlay hangt aan boardEl (gedeeld over
+    // alle dia's) — zonder expliciete sluiting bleef hij op iedere
+    // volgende dia staan. Presentatie is pagina-gebonden.
+    this.closeAnimationPresentation?.()
     // bewaar de live camera van de vertrekkende editor
     if (this.qd && this.active) {
       this.active.camera = { ...this.qd.editor.camera }
@@ -2154,9 +2169,14 @@ class App {
     // Alleen daadwerkelijk verwijderde objecten verliezen hun runtime-session;
     // een gewone edit/undo mag lopende playback niet stopzetten.
     if (this.active) pruneAnimationSessions(mathObjects(this.active))
-    // net een eerste wiskundig object geplaatst/verwijderd → select-
-    // modus syncen (tool is 'select' ⇒ object direct versleepbaar)
-    this._syncMathSelectMode()
+    // object-aantal gegroeid (nieuw object via dialoog/undo) terwijl de
+    // QD-selecttool aanstaat → select-modus betreden zodat het object
+    // direct versleepbaar is. Krimpen of gelijke telling blijft met rust:
+    // een handmatige setMode('none') wordt nooit overruld.
+    const n = this.active ? mathObjects(this.active).length : 0
+    const grew = n > (this._lastMathCount ?? n)
+    this._lastMathCount = n
+    if (grew) this._syncMathSelectMode()
     this._pageHistoryApplied(this.active)
   }
 
@@ -2179,6 +2199,298 @@ class App {
   pauseAnimation (id) { const o = mathObjects(this.active || {}).find((x) => x.id === id && x.type === 'animation'); if (o) pauseAnimationObject(o) }
   stopAnimation (id) { const o = mathObjects(this.active || {}).find((x) => x.id === id && x.type === 'animation'); if (o) { stopAnimationObject(o); this.qd?.editor.requestRender?.() } }
   seekAnimation (id, time) { const o = mathObjects(this.active || {}).find((x) => x.id === id && x.type === 'animation'); if (o) { seekAnimationObject(o, time); this.qd?.editor.requestRender?.() } }
+
+  // WP-24B — volledige MarwanAI-presentatie in Whiteboard: de
+  // declaratieve spec wordt in animation-embed.html geladen, die de
+  // echte preview-runtime (PreviewDocumentStore + AnimationInteractions)
+  // draait — identieke visuals, panelen en teacher-led bediening.
+  // De spec blijft in o.props.spec (document-persistent); alleen de
+  // playhead-positie wordt bij pauze/stop teruggeschreven.
+  presentAnimation (id, specOverride = null) {
+    // WP-24E: specOverride → preview van een bibliotheekitem zonder
+    // object (o=null; position-sync slaat dan over).
+    const o = specOverride ? null
+      : mathObjects(this.active || {}).find((x) => x.id === id && x.type === 'animation')
+    if (!o && !specOverride) return null
+    this.closeAnimationPresentation?.()
+    if (o && animationPlaying(o)) pauseAnimationObject(o)
+    const spec = specOverride || o.props?.spec || o.props?.animation || null
+    if (!spec) return null
+    const overlay = document.createElement('div')
+    overlay.className = 'wb-anim-present'
+    overlay.style.cssText = 'position:absolute;inset:0;z-index:60;background:rgba(4,8,16,.82);display:flex;align-items:center;justify-content:center'
+    const box = document.createElement('div')
+    box.style.cssText = 'position:relative;width:min(1020px,94%);max-height:94%;display:flex;flex-direction:column'
+    const close = document.createElement('button')
+    close.type = 'button'
+    close.textContent = '✕'
+    close.style.cssText = 'position:absolute;top:-14px;right:0;z-index:2;width:34px;height:34px;border-radius:50%;border:1px solid #33507f;background:#1a2740;color:#e5eef8;font-size:15px;cursor:pointer'
+    const frame = document.createElement('iframe')
+    frame.src = '/app/animation-embed.html'
+    frame.style.cssText = 'width:100%;height:min(86vh,860px);border:0;border-radius:14px;background:#0b1220;box-shadow:0 12px 40px rgba(0,0,0,.5)'
+    frame.title = 'Animatie-presentatie'
+    box.append(close, frame)
+    overlay.appendChild(box)
+    this.boardEl.appendChild(overlay)
+    const onMsg = (ev) => {
+      const d = ev?.data
+      if (!d || d.type !== 'mwai-anim-state') return
+      if (o && Number.isFinite(d.position_ms)) o.props.position_ms = Math.max(0, Math.round(d.position_ms))
+      if (d.playing === false) this.qd?.editor.requestRender?.()
+    }
+    const onKey = (e) => { if (e.key === 'Escape') this.closeAnimationPresentation() }
+    const cleanup = () => {
+      window.removeEventListener('message', onMsg)
+      window.removeEventListener('keydown', onKey, true)
+      overlay.remove()
+      this.qd?.editor.requestRender?.()
+    }
+    window.addEventListener('message', onMsg)
+    window.addEventListener('keydown', onKey, true)
+    close.addEventListener('click', () => this.closeAnimationPresentation())
+    overlay.addEventListener('pointerdown', (e) => { if (e.target === overlay) this.closeAnimationPresentation() })
+    frame.addEventListener('load', () => {
+      frame.contentWindow?.postMessage({ type: 'mwai-anim', op: 'init', spec, position_ms: o?.props?.position_ms || 0 }, '*')
+    })
+    this._animPresent = { overlay, cleanup, objectId: o?.id || null }
+    return { objectId: o?.id || null, spec }
+  }
+  closeAnimationPresentation () {
+    const p = this._animPresent
+    if (!p) return
+    this._animPresent = null
+    p.cleanup()
+  }
+
+  // ---------- ANIMATION_24D: standalone animatiebibliotheek ----
+  // De bibliotheek is een JSON-store in MarwanaOS (AI_LAB_DIR);
+  // de whiteboard-host proxyt die read-only via /__wb_animlib.
+  // Invoegen = snapshot: de volledige spec wordt in props.spec van
+  // het object gekopieerd — geen live link naar de bron.
+  // WP-24E — Animatiebibliotheekbeheer: overzicht, zoeken,
+  // onderwerp-filter, volledige preview, invoegen, hernoemen en
+  // verwijderen (met bevestiging). Snapshots in documenten zijn
+  // onaangeroerd door elke beheeractie.
+  _animLibItems = []
+
+  async _openAnimLibrary (anchor) {
+    this._closeAnimLibrary?.()
+    const pop = document.createElement('div')
+    pop.id = 'animlib-pop'
+    pop.style.cssText = 'position:fixed;z-index:80;min-width:320px;max-width:440px;max-height:70vh;overflow:auto;background:#111b2e;border:1px solid #22304d;border-radius:12px;padding:10px;box-shadow:0 12px 40px rgba(0,0,0,.5);color:#e5eef8;font:13px/1.4 "Segoe UI",system-ui,sans-serif;display:flex;flex-direction:column'
+    const r = anchor?.getBoundingClientRect?.()
+    if (r) { pop.style.top = `${r.bottom + 6}px`; pop.style.left = `${Math.max(8, r.left)}px` }
+    document.body.appendChild(pop)
+    this._animlibPop = pop
+    const close = () => { pop.remove(); if (this._animlibPop === pop) this._animlibPop = null }
+    this._closeAnimLibrary = close
+    pop.addEventListener('pointerdown', (e) => { if (e.target === pop) close() })
+    const onKey = (e) => { if (e.key === 'Escape') close() }
+    window.addEventListener('keydown', onKey, true)
+    const origClose = close
+    this._closeAnimLibrary = () => { window.removeEventListener('keydown', onKey, true); origClose() }
+
+    const head = document.createElement('div')
+    head.style.cssText = 'font-weight:600;padding:4px 6px 4px'
+    head.textContent = t('whiteboard.animlib.title')
+    const bar = document.createElement('div')
+    bar.style.cssText = 'display:flex;gap:6px;padding:2px 6px 8px'
+    const search = document.createElement('input')
+    search.type = 'search'
+    search.placeholder = t('whiteboard.animlib.search')
+    search.style.cssText = 'flex:1;min-width:0;background:#0d1526;border:1px solid #22304d;border-radius:7px;color:#e5eef8;padding:4px 8px;font-size:12px;outline:none'
+    const topicSel = document.createElement('select')
+    topicSel.style.cssText = 'background:#0d1526;border:1px solid #22304d;border-radius:7px;color:#e5eef8;padding:4px;font-size:12px;max-width:150px'
+    bar.append(search, topicSel)
+    const list = document.createElement('div')
+    list.style.cssText = 'display:flex;flex-direction:column;gap:5px;overflow-y:auto'
+    const empty = document.createElement('div')
+    empty.style.cssText = 'color:#8fa3c4;padding:10px 6px;text-align:center;display:none'
+    empty.textContent = t('whiteboard.animlib.empty')
+    pop.append(head, bar, list, empty)
+
+    const render = () => {
+      list.innerHTML = ''
+      const q = (search.value || '').toLowerCase()
+      const tp = topicSel.value || ''
+      const items = this._animLibItems.filter((it) =>
+        (!q || String(it.name || '').toLowerCase().includes(q))
+        && (!tp || it.topic === tp))
+      empty.style.display = items.length ? 'none' : 'block'
+      for (const it of items) {
+        const row = document.createElement('div')
+        row.className = 'animlib-row'
+        row.style.cssText = 'background:#1a2740;border:1px solid #22304d;border-radius:9px;padding:7px 9px'
+        const nm = document.createElement('div')
+        nm.style.cssText = 'font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis'
+        nm.textContent = it.name || t('whiteboard.animlib.untitled')
+        const tp2 = document.createElement('div')
+        tp2.style.cssText = 'color:#8fa3c4;font-size:11px;margin:1px 0 6px'
+        tp2.textContent = it.topic
+          ? t('whiteboard.animlib.topic', { topic: it.topic })
+          : t('whiteboard.animlib.no_topic')
+        const btns = document.createElement('div')
+        btns.className = 'animlib-btns'
+        btns.style.cssText = 'display:flex;gap:5px;flex-wrap:wrap'
+        const mkBtn = (label, fn, danger) => {
+          const b = document.createElement('button')
+          b.type = 'button'
+          b.textContent = label
+          b.style.cssText = `background:${danger ? '#3a1d22' : '#22304d'};border:1px solid ${danger ? '#6b3a42' : '#33507f'};color:#e5eef8;border-radius:6px;padding:3px 8px;font-size:11px;cursor:pointer`
+          b.addEventListener('click', fn)
+          return b
+        }
+        btns.append(
+          mkBtn(t('whiteboard.animlib.preview'), () => this._animLibPreview(it)),
+          mkBtn(t('whiteboard.animlib.insert'), async () => {
+            await this._insertLibraryAnimation(it.id)
+            close()
+          }),
+          mkBtn(t('whiteboard.animlib.rename'), () => this._animLibRenameRow(row, it, render)),
+          mkBtn(t('whiteboard.animlib.delete'), () => this._animLibDeleteRow(row, it, render), true))
+        row.append(nm, tp2, btns)
+        list.appendChild(row)
+      }
+    }
+    const reload = async () => {
+      try {
+        const resp = await fetch('/__wb_animlib')
+        const data = await resp.json()
+        this._animLibItems = data?.items || []
+        const topics = [...new Set(this._animLibItems.map((x) => x.topic).filter(Boolean))]
+        const cur = topicSel.value
+        topicSel.innerHTML = `<option value="">${t('whiteboard.animlib.all_topics')}</option>`
+        for (const t of topics) {
+          const op = document.createElement('option')
+          op.value = t; op.textContent = t
+          topicSel.appendChild(op)
+        }
+        topicSel.value = topics.includes(cur) ? cur : ''
+        render()
+      } catch (e) {
+        empty.style.display = 'block'
+        empty.textContent = t('whiteboard.animlib.unreachable')
+      }
+    }
+    search.addEventListener('input', render)
+    topicSel.addEventListener('change', render)
+    await reload()
+    if (!this._animLibItems.length) {
+      empty.style.display = 'block'
+      empty.textContent = t('whiteboard.animlib.empty_hint')
+    }
+  }
+
+  async _animLibAction (body) {
+    try {
+      const resp = await fetch('/__wb_animlib', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body) })
+      return (await resp.json())?.ok === true
+    } catch (_) { return false }
+  }
+
+  async _animLibPreview (it) {
+    const close = this._closeAnimLibrary
+    close?.()
+    try {
+      const resp = await fetch(`/__wb_animlib?id=${encodeURIComponent(it.id)}`)
+      const data = await resp.json()
+      const spec = data?.entry?.spec || data?.item?.spec
+      if (spec) { this.presentAnimation(null, spec); return }
+      this._toast(t('whiteboard.animlib.not_found'))
+    } catch (e) {
+      this._toast(t('whiteboard.animlib.unreachable'))
+    }
+  }
+
+  // WP-24E: hernoemen/verwijderen inline — geen window.prompt/confirm
+  // (WebView2 ondersteunt die dialogs niet betrouwbaar).
+  _animLibRenameRow (row, it, render) {
+    if (row.querySelector('input[data-rename]')) return
+    const input = document.createElement('input')
+    input.type = 'text'
+    input.dataset.rename = '1'
+    input.value = it.name || ''
+    input.style.cssText = 'flex:1;min-width:0;background:#0d1526;border:1px solid #33507f;border-radius:6px;color:#e5eef8;padding:4px 8px;font-size:12px;outline:none'
+    input.placeholder = t('whiteboard.animlib.rename_title')
+    const save = document.createElement('button')
+    save.type = 'button'; save.textContent = t('whiteboard.animlib.ok')
+    save.style.cssText = 'background:#22304d;border:1px solid #33507f;color:#e5eef8;border-radius:6px;padding:3px 8px;font-size:11px;cursor:pointer'
+    const cancel = document.createElement('button')
+    cancel.type = 'button'; cancel.textContent = t('whiteboard.animlib.cancel')
+    cancel.style.cssText = save.style.cssText
+    const done = async (commit) => {
+      const name = input.value.trim()
+      if (commit && name && name !== it.name) {
+        if (await this._animLibAction({ action: 'rename', id: it.id, name })) {
+          it.name = name
+          render()
+          return
+        }
+        this._toast(t('whiteboard.animlib.rename_failed'))
+      }
+      render()
+    }
+    save.addEventListener('click', () => done(true))
+    cancel.addEventListener('click', () => done(false))
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') done(true)
+      if (e.key === 'Escape') done(false)
+    })
+    const nm = row.querySelector('div')
+    nm.style.display = 'none'
+    const btns = row.querySelector('.animlib-btns')
+    if (btns) btns.style.display = 'none'
+    const wrap = document.createElement('div')
+    wrap.style.cssText = 'display:flex;gap:5px;margin-top:6px'
+    wrap.append(input, save, cancel)
+    row.appendChild(wrap)
+    input.focus(); input.select()
+  }
+
+  _animLibDeleteRow (row, it, render) {
+    if (row.querySelector('[data-confirm]')) return
+    const wrap = document.createElement('div')
+    wrap.dataset.confirm = '1'
+    wrap.style.cssText = 'margin-top:6px;font-size:11px;color:#e0b0b0'
+    wrap.textContent = t('whiteboard.animlib.delete_confirm',
+      { name: it.name || t('whiteboard.animlib.untitled') })
+    const yes = document.createElement('button')
+    yes.type = 'button'; yes.textContent = t('whiteboard.animlib.delete_yes')
+    yes.style.cssText = 'background:#3a1d22;border:1px solid #6b3a42;color:#e5eef8;border-radius:6px;padding:3px 8px;font-size:11px;cursor:pointer;margin-right:5px'
+    const no = document.createElement('button')
+    no.type = 'button'; no.textContent = t('whiteboard.animlib.cancel')
+    no.style.cssText = 'background:#22304d;border:1px solid #33507f;color:#e5eef8;border-radius:6px;padding:3px 8px;font-size:11px;cursor:pointer'
+    yes.addEventListener('click', async () => {
+      if (await this._animLibAction({ action: 'delete', id: it.id })) {
+        this._animLibItems = this._animLibItems.filter((x) => x.id !== it.id)
+        render()
+      } else this._toast(t('whiteboard.animlib.delete_failed'))
+    })
+    no.addEventListener('click', () => render())
+    wrap.append(yes, no)
+    row.appendChild(wrap)
+  }
+
+  async _insertLibraryAnimation (entryId) {
+    try {
+      const resp = await fetch(`/__wb_animlib?id=${encodeURIComponent(entryId)}`)
+      const data = await resp.json()
+      const spec = data?.entry?.spec
+      if (!spec) return 0
+      // Plaats linksboven op de actieve pagina — zelfde
+      // paginacoördinaten als de les-placeholder (48,120,560x340).
+      const page = this.active
+      if (!page) return 0
+      const items = [{ kind: 'animation', x: 48, y: 120,
+                       width: 560, height: 340, spec }]
+      return this.insertExternal(items)
+    } catch (e) {
+      console.warn('animlib insert:', e)
+      return 0
+    }
+  }
 
   // ---------- externe invoeg-API (MarwanaOS-koppelingen) ----------
   // Neutrale items in PAGINA-coördinaten (y omlaag, QD-ruimte) —
@@ -2565,6 +2877,10 @@ class App {
       await this.docStore.replace(doc)
       await this.loadDocument(doc)
       this._reportState()
+      // ANIMATION_24A-FIX: delivery-acknowledgement — ok:true mag pas
+      // "zichtbaar" betekenen als het document truly de actieve,
+      // getoonde pagina-set is (niet bedekt door de bibliotheek).
+      const libVisible = !!(this.library && this.library.visible)
       return {
         ok: true,
         document_id: doc.document_id,
@@ -2572,6 +2888,10 @@ class App {
         page_count: doc.pages.length,
         object_count: objectCount,
         errors,
+        visible_document: this.doc === doc,
+        library_visible: libVisible,
+        // Zichtbaar = document actief én bibliotheek niet dekkend.
+        delivery_visible: this.doc === doc && !libVisible,
         // M6-5: echo van profiel en thema uit de payload
         ...(v.profile ? { profile: v.profile } : {}),
         ...(v.theme ? { theme: v.theme } : {}),
@@ -4230,26 +4550,43 @@ export async function boot() {
       drainQueue(items)
     } catch { /* geen host actief — pure browsergebruik */ }
   }
-  // Poll alleen terwijl het whiteboard zichtbaar is; de interval wordt
-  // gestopt bij hidden en herstart bij visible (visibilitychange) i.p.v.
-  // een continue 800ms-loop die bij hidden alleen maar een no-op is.
+  // Poll-tempo is zichtbaarheidsafhankelijk: 800ms zichtbaar, 4s
+  // hidden. ANIMATION_24A-FIX: de poll STOPT niet meer bij hidden —
+  // een les/job in de queue moet altijd landen (insertLesson werkt
+  // headless); alleen het tempo daalt. Anders blijft een les oneindig
+  // in /__wb_pending hangen terwijl de host "afgeleverd" rapporteert.
   let wbTimer = null
+  let wbHiddenPoll = null
   const wbPollStart = () => {
-    if (wbTimer !== null || document.hidden) return
+    if (wbTimer !== null) return
     wbPoll()
     wbTimer = setInterval(wbPoll, 800)
   }
-  const wbPollStop = () => {
-    if (wbTimer !== null) {
-      clearInterval(wbTimer)
-      wbTimer = null
+  const wbPollHiddenStart = () => {
+    if (wbHiddenPoll !== null) return
+    wbHiddenPoll = setInterval(wbPoll, 4000)
+  }
+  const wbPollHiddenStop = () => {
+    if (wbHiddenPoll !== null) {
+      clearInterval(wbHiddenPoll)
+      wbHiddenPoll = null
     }
   }
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) wbPollStop()
-    else wbPollStart()
+    if (document.hidden) {
+      wbPollHiddenStop()
+      if (wbTimer !== null) {
+        clearInterval(wbTimer)
+        wbTimer = null
+      }
+      wbPollHiddenStart()
+    } else {
+      wbPollHiddenStop()
+      wbPollStart()
+    }
   })
-  wbPollStart()
+  if (document.hidden) wbPollHiddenStart()
+  else wbPollStart()
   return app
 }
 

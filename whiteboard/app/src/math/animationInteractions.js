@@ -41,6 +41,7 @@ export class AnimationInteractions {
     this._lastBuilt = null
     this.time = 0
     this.panelEl = null
+    this.panelKind = null
     this.canvas = hooks.canvas || null
     if (this.canvas && typeof this.canvas.addEventListener === 'function') {
       this._down = (e) => this._pointer(e, 'down')
@@ -175,7 +176,8 @@ export class AnimationInteractions {
     this.time = fin(timeMs) ? timeMs : 0
     for (const d of this.defs) {
       if (d.type !== 'predict' && d.type !== 'choice'
-          && d.type !== 'construct') continue
+          && d.type !== 'construct'
+          && d.type !== 'class_question') continue
       const at = d.at_ms
       if (this.time < at - 50) this.fired.delete(d.id)  // teruggespoeld → opnieuw vragen
       if (this.fired.has(d.id) || this.resolved.has(d.id)) continue
@@ -186,7 +188,56 @@ export class AnimationInteractions {
     this.fired.add(d.id)
     this.hooks.pause?.()
     if (d.type === 'construct') this._startConstruct(d)
+    else if (d.type === 'class_question') this._showClassPanel(d)
     else this._showPanel(d)
+  }
+  // WP-23E — class_question: een KLASSIKALE vraag. De docent
+  // stelt hem mondeling aan de klas; de animatie pauzeert en
+  // wacht tot de docent op 'Verder' drukt. Geen keuzes, geen
+  // individuele invoer — dat unterscheidt hem van predict/
+  // choice. Zonder prompt is het een zuivere pauze voor de
+  // docent (didactische denkpauze).
+  _showClassPanel (d) {
+    this._closePanel()
+    const doc = this.hooks.document || (typeof document !== 'undefined' ? document : null)
+    if (!doc) return null
+    const el = doc.createElement('div')
+    el.className = 'math-interaction-panel math-class-question'
+    el.style.cssText = 'position:fixed;left:50%;bottom:18px;transform:translateX(-50%);'
+      + 'max-width:min(560px,92vw);background:#0f1a2e;border:1px solid #33507e;'
+      + 'border-radius:14px;padding:14px 16px;color:#e6eefc;font:14px/1.45 system-ui,sans-serif;'
+      + 'box-shadow:0 8px 30px rgba(0,0,0,.5);z-index:60'
+    if (d.prompt) {
+      const q = doc.createElement('div')
+      q.style.cssText = 'font-weight:600;margin-bottom:8px'
+      q.textContent = d.prompt
+      el.appendChild(q)
+    }
+    if (d.note) {
+      const n = doc.createElement('div')
+      n.style.cssText = 'margin-bottom:10px;color:#8aa4c8;font-size:12px'
+      n.textContent = d.note
+      el.appendChild(n)
+    }
+    const row = doc.createElement('div')
+    row.style.cssText = 'display:flex;gap:8px'
+    const go = doc.createElement('button')
+    go.type = 'button'; go.textContent = 'Verder ▸'
+    go.style.cssText = 'background:#1d3355;border:1px solid #44649c;color:#dbeafe;'
+      + 'border-radius:9px;padding:8px 14px;font:inherit;cursor:pointer'
+    go.addEventListener('click', () => this._classContinue(d, el))
+    row.appendChild(go)
+    el.appendChild(row)
+    doc.body.appendChild(el)
+    this.panelEl = el
+    this.panelKind = 'class'
+    return el
+  }
+  // DOM-vrij deel — testbaar zonder browser.
+  _classContinue (d, panel) {
+    this.resolved.add(d.id)
+    this._closePanel()
+    this.hooks.play?.()
   }
   _showPanel (d) {
     this._closePanel()
@@ -216,6 +267,7 @@ export class AnimationInteractions {
     el.appendChild(row)
     doc.body.appendChild(el)
     this.panelEl = el
+    this.panelKind = 'qa'
   }
   _answer (d, choice, panel) {
     this.resolved.add(d.id)
@@ -254,10 +306,24 @@ export class AnimationInteractions {
     this.hooks.onParams?.()
     this.hooks.play?.()   // hervat de lesflow na de feedback
   }
+  // WP-23F — docente-initiated seek (playhead, prev/next,
+  // scene-chip, of een host-seek): een open transient panel
+  // (predict/choice/class_question) is dan stale — de docent is
+  // bewust naar een ander moment gesprongen. Sluit het paneel;
+  // de interaction-state (fired/resolved) blijft, dus bij
+  // terugseek vóór at_ms her-activeert update() hem opnieuw.
+  // De construct-panel blijft bewust open: die is stap-gebonden,
+  // niet moment-gebonden. Effect-seeks (choice-effect) lopen via
+  // hooks.seek direct en raken dit pad niet — de feedback blijft.
+  dismissPanel () {
+    if (this.panelKind === 'qa' || this.panelKind === 'class')
+      this._closePanel()
+  }
   _closePanel () {
     if (typeof clearTimeout === 'function') clearTimeout(this._fbTimer)
     this.panelEl?.remove?.()
     this.panelEl = null
+    this.panelKind = null
   }
   // === WP-23: constructie-interacties ==============================
   // Declaratief: {type:'construct', at_ms, prompt, bounds,
@@ -428,7 +494,14 @@ export class AnimationInteractions {
     const r = this._evalStepCheck(step, { x: p.x, y: p.y }, c)
     c.feedback = this._stepFeedback(step, r.ok, r.info)
     c.feedbackOk = r.ok
-    if (r.ok) { c.lastCreated = { x: p.x, y: p.y } }
+    if (r.ok) {
+      c.lastCreated = { x: p.x, y: p.y }
+      // WP-23D snap_exact: bij een geslaagde midpoint-check
+      // SNAPT het punt exact op het midden — anders toont de
+      // AM/MB-split valselijk ongelijke waarden (MA=7.5, MB=8.5)
+      // terwijl de constructie "klopt".
+      if (step.snap_exact === true) this._snapPointExact(c, step, r.info)
+    }
     this._syncBuilt()
     this._renderConstructPanel()
     this.hooks.render?.()
@@ -526,11 +599,16 @@ export class AnimationInteractions {
       return true
     }
     const sid = `seg_${step.id}`
-    const a = this._resolveRef(c.pending.id, c)
+    const pendingId = c.pending.id
+    const a = this._resolveRef(pendingId, c)
     const b = this._resolveRef(pick.id, c)
     if (!a || !b) { c.pending = null; return true }
     const seg = { a: { x: a.x, y: a.y }, b: { x: b.x, y: b.y },
-                  step: c.stepIndex }
+                  step: c.stepIndex,
+                  // WP-23D: endpoint-ids voor snap_exact — het
+                  // student-punt dat na een succes-snap
+                  // meebewijst moet meebewegen.
+                  ends: { a: pendingId, b: pick.id } }
     // must_include: vereiste eindpunten (bijv. M voor de middellijn)
     const need = Array.isArray(step.must_include) ? step.must_include : []
     const ids = [c.pending.id, pick.id]
@@ -545,20 +623,26 @@ export class AnimationInteractions {
       ? `De lijn moet door ${missing.join(', ')} lopen — pas de puntenkeuze aan.`
       : this._stepFeedback(step, r.ok, r.info)
     c.feedbackOk = r.ok
-    this._syncBuilt()
-    this._renderConstructPanel()
-    this.hooks.render?.()
+    // WP-23C: afgeleide visuals (doortrokken lijn, rechthoek)
+    // MOETEN er vóór de paint zijn — playback is gepauzeerd,
+    // dus zonder render() blijft het canvas stale tot de
+    // volgende pointer-actie..extend/angle/selectie dan pas
+    // sync+render, daarna pas advance.
     if (r.ok) {
-      // WP-23B: pas bij een correcte constructie de afgeleide
-      // visuals tonen — een foute lijn mag nooit als
-      // 'middellijn' worden uitgerekt.
-      if (step.extend === true) this._extendSeg(c, sid, seg)
+      // WP-23D snap_exact: vóór extend/right_angle — de
+      // doortrokken lijn en marker gebruiken de gecorrigeerde
+      // (exact loodrechte) geometrie.
+      if (step.snap_exact === true) this._snapSegExact(c, step, sid)
+      if (step.extend === true) this._extendSeg(c, sid, c.segs.get(sid))
       if (typeof step.right_angle_at === 'string'
           && typeof step.right_angle_with === 'string') {
         this._addRightAngle(c, step, sid)
       }
-      this._advanceConstruct()
     }
+    this._syncBuilt()
+    this._renderConstructPanel()
+    this.hooks.render?.()
+    if (r.ok) this._advanceConstruct()
     return true
   }
   // 'extend': de getekende verbindingslijn oneindig doortrekken
@@ -598,6 +682,51 @@ export class AnimationInteractions {
     c.history.push({ kind: 'mark',
                      id: `ra_${c.marks.length}`, step: c.stepIndex })
   }
+  // WP-23D snap_exact — decimal-correctie: een tolerante check
+  // (midpoint ±0.7, loodrecht ±6°) mag slagen, maar de getoonde
+  // constructie moet wiskundig exact zijn. Op succes snapt het
+  // element naar de canonieke oplossing van de check:
+  //   place_point+midpoint  → punt exact op midpoint(A,B)
+  //   connect+perpendicular → segment exact loodrecht op de
+  //                           referentie, scharnierend op het
+  //                           endpoint dat op de referentie ligt
+  _snapPointExact (c, step, info) {
+    const id = step.id
+    const pt = c.points.get(id)
+    if (!pt || !info || !info.mid) return
+    pt.x = info.mid.x; pt.y = info.mid.y
+    c.lastCreated = { x: pt.x, y: pt.y }
+  }
+  _snapSegExact (c, step, sid) {
+    const chk = step.check || {}
+    if (chk.kind !== 'perpendicular') return
+    const s = c.segs.get(sid)
+    const ref = this._resolveRef(chk.segment2, c)
+    if (!s || !ref || !ref.a || !ref.b) return
+    // Scharnier = endpoint dat op de referentielijn ligt (M op AB).
+    const dA = distToSegment(s.a, ref.a, ref.b)
+    const dB = distToSegment(s.b, ref.a, ref.b)
+    const cornerIsA = dA <= dB
+    const corner = cornerIsA ? s.a : s.b
+    const other = cornerIsA ? s.b : s.a
+    const rdx = ref.b.x - ref.a.x, rdy = ref.b.y - ref.a.y
+    const rl = Math.hypot(rdx, rdy)
+    const ol = Math.hypot(other.x - corner.x, other.y - corner.y)
+    if (rl < 1e-9 || ol < 1e-9) return
+    let px = -rdy / rl, py = rdx / rl
+    // Behoud de-zijde: draai 180° als nodig.
+    if (px * (other.x - corner.x) + py * (other.y - corner.y) < 0) {
+      px = -px; py = -py
+    }
+    const snapped = { x: corner.x + px * ol,
+                      y: corner.y + py * ol }
+    if (cornerIsA) { s.a = { x: corner.x, y: corner.y }; s.b = snapped }
+    else { s.b = { x: corner.x, y: corner.y }; s.a = snapped }
+    // Het student-punt dat de vrije kant vastlegt meebewegen.
+    const endId = s.ends ? (cornerIsA ? s.ends.b : s.ends.a) : null
+    const pt = endId ? c.points.get(endId) : null
+    if (pt) { pt.x = snapped.x; pt.y = snapped.y }
+  }
   _advanceConstruct () {
     const c = this.construct
     if (!c) return
@@ -605,7 +734,13 @@ export class AnimationInteractions {
     c.pending = null
     const steps = c.def.steps || []
     if (c.stepIndex >= steps.length) this._completeConstruct()
-    else { this._renderConstructPanel(); this._syncBuilt() }
+    else {
+      this._renderConstructPanel()
+      this._syncBuilt()
+      // WP-23C: playback is gepauzeerd — elke constructiestaat-
+      // wijziging moet expliciet gepaint worden.
+      this.hooks.render?.()
+    }
   }
   _completeConstruct () {
     const c = this.construct
@@ -819,6 +954,7 @@ export class AnimationInteractions {
     el.appendChild(row)
     doc.body.appendChild(el)
     this.panelEl = el
+    this.panelKind = 'construct'
   }
   _constructUndo () {
     const c = this.construct
@@ -858,6 +994,23 @@ export class AnimationInteractions {
     this._syncBuilt()
     this._renderConstructPanel()
     this.hooks.render?.()
+  }
+  // WP-23D — volledige replay-reset: alle interactie-status
+  // (constructie, drag, predict/choice-antwoorden, panels,
+  // extraEntities) terug naar de schone beginsituatie. De
+  // spec zelf wordt nooit gemuteerd; parameters resets de
+  // preview-store via runtime.resetParameters().
+  reset () {
+    this.drag = null
+    this.cDrag = null
+    this.hoverId = null
+    this.resolved.clear()
+    this.fired.clear()
+    this.construct = null
+    this._lastBuilt = null
+    this._closePanel()
+    this._syncBuilt()
+    this._setCursor(null)
   }
   dispose () {
     this._closePanel()

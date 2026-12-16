@@ -223,8 +223,10 @@ def deliver_lesson(payload: dict, timeout: float = 30.0,
     """
     import uuid
     port = _ensure_host()
+    mode = "pywebview"
     if port is None:
         port = _ensure_fallback()
+        mode = "browser"
     if port is None:
         return {"ok": False, "error": "whiteboard_host_onbereikbaar"}
     rid = request_id or "les-" + uuid.uuid4().hex[:12]
@@ -239,11 +241,46 @@ def deliver_lesson(payload: dict, timeout: float = 30.0,
     except Exception:
         pass
     _post(port, "/__wb_show")
+    if mode == "browser":
+        # ANIMATION_24A-FIX: de fallback bengent alleen een HTTP-
+        # server — zonder open tab drained de queue NOOIT en is de
+        # les onzichtbaar. Open de app-pagina zodat de webapp de
+        # pending-les direct ophaalt en rendert.
+        try:
+            import webbrowser
+            webbrowser.open(f"http://127.0.0.1:{port}/app/index.html")
+        except Exception:
+            pass
     res = get_lesson_result(port, rid, timeout=timeout)
     if res is None:
         return {"ok": False, "error": "timeout_wachten_op_resultaat",
                 "request_id": rid}
     res.setdefault("request_id", rid)
+    # ANIMATION_24A-FIX: delivery-acknowledgement. HTTP 202 was
+    # "queued"; ok:true is "insertLesson gerund". Zichtbaarheid is pas
+    # bewezen als de state read-back hetzelfde document als actief
+    # rapporteert én de webapp delivery_visible true teruggeeft.
+    if isinstance(res, dict) and res.get("ok"):
+        try:
+            st = get_whiteboard_state(port)
+            res["state_document_id"] = (st or {}).get("document_id")
+            res["delivery_confirmed"] = bool(
+                st and st.get("document_id") == res.get("document_id"))
+        except Exception:
+            res["delivery_confirmed"] = None
+        # Best-effort venster-zichtbaarheid (alleen pywebview-pad
+        # heeft /__wb_eval; fallback => None).
+        try:
+            q = urllib.parse.urlencode(
+                {"expr": "document.visibilityState"})
+            with urllib.request.urlopen(
+                    f"http://127.0.0.1:{port}/__wb_eval?{q}",
+                    timeout=3) as r:
+                ev = json.loads(r.read().decode("utf-8", "replace"))
+            if isinstance(ev, dict) and ev.get("ok"):
+                res["window_visible"] = ev.get("result") == "visible"
+        except Exception:
+            pass
     return res
 
 

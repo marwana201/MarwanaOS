@@ -376,3 +376,53 @@ export function cmapNodeAtPage(maps, x, y) {
   }
   return null
 }
+
+// ---------- universele select-weergave (WP-TOUCH-AND-UNIVERSAL-SELECTION-01)
+// In de unified 'select'-modus tekent de overlay de cmap-selectie als
+// eigen domein: selectierand + resize-handles per geselecteerde node.
+// Plusknoppen/verbindingsgreep blijven 'cmap'-modus-affordances —
+// selecteren is manipulatie, niet contentsbewerking.
+export function renderCmapSelection(ctx, ov) {
+  const st = ov._cmap
+  if (!st?.sel?.size) return
+  const page = ov.hooks.getPage?.()
+  const maps = page?.extensions?.conceptmap?.maps
+  if (!maps?.length) return
+  const ed = ov.hooks.getEditor?.()
+  if (!ed?.pageToScreen) return
+  const cam = ed.camera || { z: 1 }
+  const findNode = (mapId, nodeId) => {
+    const m = maps.find((x) => x.id === mapId)
+    return m ? (m.nodes || []).find((n) => n.id === nodeId) : null
+  }
+  for (const [mapId, ids] of st.sel) {
+    for (const nodeId of ids) {
+      const node = findNode(mapId, nodeId)
+      if (!node) continue
+      const cp = cmapChromePoints(ov, node)
+      if (!cp) continue
+      const { rect } = cp
+      const rr = Math.min(NODE_RADIUS * (cam.z || 1), 14)
+      ctx.save()
+      ctx.strokeStyle = CM_SELECTED
+      ctx.lineWidth = 2
+      roundedRectPath(ctx, rect.x - 3, rect.y - 3,
+        rect.x2 - rect.x + 6, rect.y2 - rect.y + 6, rr + 3)
+      ctx.stroke()
+      // resize-handles: vierkantjes op randen/hoeken, hover-markering
+      // via st.hover (zelfde conventie als cmapHover in cmap-modus)
+      const HR = 4
+      const hov = st.hover
+      for (const [dir, hp] of Object.entries(cp.handles)) {
+        const hOv = hov?.kind === 'resize' && hov.nodeId === node.id &&
+                    hov.mapId === mapId && hov.dir === dir
+        ctx.fillStyle = hOv ? CM_SELECTED : '#FFFFFF'
+        ctx.strokeStyle = hOv ? CM_SELECTED : CM_PLUS_BORDER
+        ctx.lineWidth = 1
+        ctx.fillRect(hp.x - HR, hp.y - HR, HR * 2, HR * 2)
+        ctx.strokeRect(hp.x - HR, hp.y - HR, HR * 2, HR * 2)
+      }
+      ctx.restore()
+    }
+  }
+}

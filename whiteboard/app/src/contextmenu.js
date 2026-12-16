@@ -347,6 +347,7 @@ export function openMathObjectMenu(app, e, o) {
       itm(animationPlaying(o) ? 'whiteboard.ctx.anim_pause' : 'whiteboard.ctx.anim_play',
         () => animationPlaying(o) ? app.pauseAnimation(o.id) : app.playAnimation(o.id)),
       itm('whiteboard.ctx.anim_stop', () => app.stopAnimation(o.id)),
+      itm('whiteboard.ctx.anim_present', () => app.presentAnimation(o.id)),
     ] : []),
     itm('whiteboard.ctx.properties', () => {
       app._renderMathProps?.()

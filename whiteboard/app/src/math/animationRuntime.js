@@ -79,6 +79,9 @@ export class AnimationRuntime {
     const t = Math.max(0, Math.trunc(time)); return this.loop ? t % this.duration : Math.min(t, this.duration)
   }
   setParameter (name, value) { if (!this.parameters.has(name)) throw new Error(`Onbekende parameter: ${name}`); if (typeof this.parameterDefinitions[name]?.expr === 'string' && this.parameterDefinitions[name].expr.trim()) throw new Error(`Parameter ${name} is afgeleid en niet bewerkbaar`); this.parameters.set(name, clampParameter(this.parameterDefinitions[name], value)); applyDerivedParameters(this.parameterDefinitions, this.parameters); return this.parameters.get(name) }
+  // WP-23D: volledige replay-reset — alle parameters (en de
+  // daaruit afgeleide waarden) terug naar de spec-defaults.
+  resetParameters () { this.parameters = normalizeParameters(this.parameterDefinitions); applyDerivedParameters(this.parameterDefinitions, this.parameters); return this.parameterValues() }
   parameterValues () { return Object.fromEntries(this.parameters) }
   stateAt (time) {
     const now = this.normalizeTime(time); const entities = new Map([...this.initial].map(([id, e]) => [id, clone(e)])); const camera = {}; const parameters = new Map(this.parameters)

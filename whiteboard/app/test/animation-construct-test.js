@@ -343,3 +343,101 @@ if (cB.stepIndex !== before)
   throw new Error('B: undo na done gevorderd')
 
 console.log('animation-construct: passed')
+
+// ================= WP-23D: snap_exact + reset =======================
+// De referentie-snaps: M exact op midpoint, MQ exact loodrecht —
+// de getoonde meetwaarden (MA=MB, PA=PB) zijn dan exact gelijk.
+const specC = {
+  format: 'MarwanaMathAnimation', schema_version: 1, id: 'cxc',
+  title_key: 'x', duration_ms: 10000, loop: false,
+  scene: {
+    coordinate_system: { xmin: -4, xmax: 30, ymin: -13, ymax: 13 },
+    parameters: {},
+    entities: [
+      { id: 'A', type: 'point', visible: true,
+        position: { x: 2, y: 0 } },
+      { id: 'B', type: 'point', visible: true,
+        position: { x: 18, y: 0 } },
+      { id: 'segAB', type: 'segment', visible: true,
+        points: [{ x: 2, y: 0 }, { x: 18, y: 0 }] },
+    ],
+  },
+  timeline: [], math: {}, provenance: { source: 'manual' },
+  interactions: [{
+    id: 'cxC', type: 'construct', at_ms: 4000,
+    prompt: 'Construeer de middellijn',
+    bounds: { xmin: 0, xmax: 26, ymin: -9, ymax: 9 },
+    steps: [
+      { id: 'M', action: 'place_point',
+        instruction: 'Plaats M in het midden',
+        snap_exact: true,
+        check: { kind: 'midpoint', points: ['@new', 'A', 'B'],
+                 tol: 0.7 } },
+      { id: 'Q', action: 'place_point',
+        instruction: 'Plaats Q naast AB',
+        check: { kind: 'not_on_segment', points: ['@new'],
+                 segment: 'segAB', tol: 0.5 } },
+      { id: 'lijn', action: 'connect',
+        instruction: 'Verbind M en Q',
+        must_include: ['M'],
+        snap_exact: true,
+        check: { kind: 'perpendicular', segment: '@new',
+                 segment2: 'segAB', tol_deg: 6 },
+        extend: true },
+    ],
+  }],
+}
+const entC = new Map(specC.scene.entities.map((e) => [e.id, e]))
+const builtC = []
+const icC = new AnimationInteractions(specC, {
+  state: () => ({ entities: entC, parameters: {} }),
+  setParameter: () => {}, render: () => {},
+  onParams: () => {}, pause: () => {}, play: () => {},
+  seek: () => {},
+  worldFromScreen: (x, y) => ({ x, y }),
+  screenOf: (w) => ({ x: w.x, y: w.y }),
+  bounds: () => ({ xmin: 0, xmax: 26, ymin: -9, ymax: 9 }),
+  syncBuilt: (m) => { builtC.push(m) },
+})
+icC.update(4500, true)
+// M bij (9.5,0): binnen tol 0.7 van midpoint → snap_exact → (10,0)
+icC.pointerDown(9.5, 0)
+const pM = icC.construct.points.get('M')
+if (!pM) throw new Error('C: M niet geplaatst')
+if (Math.abs(pM.x - 10) > 1e-9 || Math.abs(pM.y) > 1e-9)
+  throw new Error('C: M niet exact gesnapt: '
+    + pM.x + ',' + pM.y)
+// Q + scheve maar geldige MQ (5.7° < 6°) → snap exact verticaal
+icC.pointerDown(10, 4)
+icC.pointerDown(10, 0)
+icC.pointerDown(10.4, 4)   // ~5.7° scheef — check slaagt, snap corrigeert
+const seg = icC.construct.segs.get('seg_lijn')
+const pQ = icC.construct.points.get('Q')
+if (!seg || !pQ) throw new Error('C: connect mislukt')
+if (Math.abs(seg.b.x - 10) > 1e-9 || Math.abs(pQ.x - 10) > 1e-9)
+  throw new Error('C: MQ niet exact loodrecht gesnapt: '
+    + seg.b.x + ' / Q.x=' + pQ.x)
+// doortrokken lijn loopt exact door x=10
+const fullC = icC.construct.segs.get('full_seg_lijn')
+if (!fullC || Math.abs(fullC.a.x - 10) > 1e-9)
+  throw new Error('C: full-lijn niet op x=10')
+// rechthoekhoek exact 90°: hoek MQ met AB = 90
+if (icC.construct.done !== true)
+  throw new Error('C: constructie niet voltooid')
+
+// === WP-23D reset(): volledige schone herstart ====================
+icC.reset()
+if (icC.construct !== null) throw new Error('C: reset liet construct')
+if (icC.resolved.size !== 0 || icC.fired.size !== 0)
+  throw new Error('C: reset leegde resolved/fired niet')
+const lastBuilt = builtC[builtC.length - 1]
+if (!(lastBuilt instanceof Map) || lastBuilt.size !== 0)
+  throw new Error('C: reset leverde geen lege extraEntities')
+// na reset kan de constructie opnieuw starten en doorlopen
+icC.update(4500, true)
+if (!icC.construct) throw new Error('C: construct herstartte niet')
+icC.pointerDown(10, 0)
+if (icC.construct.stepIndex !== 1)
+  throw new Error('C: herstartte constructie stuk')
+
+console.log('animation-construct: passed')

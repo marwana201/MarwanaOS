@@ -47,8 +47,10 @@ export function uniPush(page, entry) {
     if (e.before === e.after) return false
   } else if (e.t === 'x') {
     const qd = netDiff(e.qDiff || {})
-    if (isDiffEmpty(qd) && e.mBefore === e.mAfter) return false
-    e = { t: 'x', qDiff: qd, mBefore: e.mBefore, mAfter: e.mAfter }
+    const cmapSame = e.cBefore == null || e.cBefore === e.cAfter
+    if (isDiffEmpty(qd) && e.mBefore === e.mAfter && cmapSame) return false
+    e = { t: 'x', qDiff: qd, mBefore: e.mBefore, mAfter: e.mAfter,
+          ...(e.cBefore != null ? { cBefore: e.cBefore, cAfter: e.cAfter } : {}) }
   } else {
     console.error('uniHist: onbekend entry-type', e && e.t)
     return false
@@ -97,10 +99,12 @@ function applyEntry(page, e, dir) {
     restoreConceptMaps(page, dir === 'undo' ? e.before : e.after)
     return true
   }
-  // 'x': qd eerst, daarna math; bij math-falen wordt qd gecompenseerd.
+  // 'x': qd eerst, daarna math, daarna cmap (WP-UNIVERSAL-SELECTION-01);
+  // bij een latere domein-falen worden eerdere gedomeinen gecompenseerd.
   const qdDiff = dir === 'undo' ? invertDiff(e.qDiff) : e.qDiff
   const mSnap = dir === 'undo' ? e.mBefore : e.mAfter
-  qdApply(page, qdDiff) // faalt → math onaangeroerd → gewoon doorlaten
+  const cSnap = e.cBefore != null ? (dir === 'undo' ? e.cBefore : e.cAfter) : null
+  qdApply(page, qdDiff) // faalt → math+cmap onaangeroerd → doorlaten
   try {
     restoreMathObjects(page, mSnap)
   } catch (err) {
@@ -108,6 +112,19 @@ function applyEntry(page, e, dir) {
       console.error('uniHist: x-compensatie (qd) mislukt', e2)
     }
     throw err
+  }
+  if (cSnap != null) {
+    try {
+      restoreConceptMaps(page, cSnap)
+    } catch (err) {
+      try { restoreMathObjects(page, dir === 'undo' ? e.mAfter : e.mBefore) } catch (e3) {
+        console.error('uniHist: x-compensatie (math) mislukt', e3)
+      }
+      try { qdApply(page, dir === 'undo' ? e.qDiff : invertDiff(e.qDiff)) } catch (e4) {
+        console.error('uniHist: x-compensatie (qd) mislukt', e4)
+      }
+      throw err
+    }
   }
   return true
 }

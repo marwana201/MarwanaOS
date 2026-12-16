@@ -21,11 +21,27 @@ import { compileFunc, funcY } from './func.js'
 import { FONTS, pageBounds, newId } from '../../../quickdraw/packages/core/src/index.js'
 import { isEditable } from '../dom.js'
 import { marqueeHits } from '../../../quickdraw/packages/core/src/shapes.js'
+import { clamp } from '../../../quickdraw/packages/core/src/geometry.js'
 import {
   cmapModeEnter, cmapModeExit, cmapDown, cmapMove, cmapUp,
   cmapKey, cmapDbl, cmapContextItems,
+  cmapRefs, cmapGestureActive, cmapSelectHit, cmapSelHas, cmapSelToggle,
+  cmapSelSet, cmapBeginNodeDrag, cmapBeginResize, cmapMarqueeHits,
+  cmapSelSnapshot, cmapSelRestore, cmapSelAssign, cmapSelectAll,
+  cmapSelCount, cmapSelNodes, cmapMapsJson,
+  cmapDeleteSelection, cmapDuplicateSelection,
 } from '../conceptmap/interact.js'
-import { renderConceptChrome } from '../conceptmap/render.js'
+import { restoreConceptMaps, abortConceptGesture } from '../conceptmap/model.js'
+import { renderConceptChrome, renderCmapSelection, cmapResizeCursor } from '../conceptmap/render.js'
+
+// tweevinger-camera in overlay-eigen modi (WP-TOUCH-01): dezelfde
+// classificatie als de QD-editor — pan (middelpunt-reis) en pinch
+// (afstandsverandering) zijn exclusieve, sticky modi; de eerste
+// PINCH_CLASSIFY_PX aan évidente beweging beslist. Een pan zoomt
+// nooit per ongeluk en een pinch pan niet.
+const ZOOM_MIN = 0.05
+const ZOOM_MAX = 8
+const PINCH_CLASSIFY_PX = 14
 
 export class MathOverlay {
   // hooks: { getEditor(), getPage(), getCfg(), onSceneChanged() }
@@ -54,6 +70,9 @@ export class MathOverlay {
     this._pickInfo = null // {x, y, fy} — live pick-voorvertoning
     this._pointers = new Set() // actieve pointerIds (multi-touch guard)
     this._activePid = null   // pointerId die de lopende interactie bezit
+    this._ptrPos = new Map() // pointerId → {x,y} overlay-rel (pinch-paren)
+    this._ptrType = new Map() // pointerId → pointerType ('touch'Only pinnet)
+    this._pinch = null       // lopende tweevinger-camera-gesture
     this._raf = 0 // geplande render-frame (pointermove-batching)
     // unified select (3C.9U2-A): overlay is enige pointer-eigenaar in
     // select-modus. QD-georiënteerde gebaren worden als synthetische
@@ -126,6 +145,7 @@ export class MathOverlay {
     this._qHold = null
     this._marquee = null
     this._geo = null
+    this._pinch = null // camera-gesture overleeft een moduswissel niet
     // unified select (3C.9U2-A): select-modus bedient QD shapes via
     // doorzetting — dat vereist QD's eigen 'select'-tool.
     // De vorige tool wordt bij verlaten van de modus hersteld.
@@ -139,6 +159,13 @@ export class MathOverlay {
       this._prevQdTool = null
     }
     this.selection.clear()
+    // cmap-selectie is net als de math-selectie runtime-state: 'select'
+    // en 'cmap' zijn de twee selectiemodi die 'm delen; elke andere
+    // modus (insert/none) reset hem zodat er geen onzichtbare
+    // selectieranden achterblijven
+    if (mode !== 'select' && mode !== 'cmap' && this._cmap) {
+      cmapSelAssign(this, null)
+    }
     this.canvas.style.pointerEvents = mode === 'none' ? 'none' : 'auto'
     this.canvas.style.cursor = mode === 'insert' ? 'crosshair'
       : (mode === 'select' || mode === 'cmap') ? 'default' : 'none'
@@ -640,6 +667,10 @@ export class MathOverlay {
     return page ? mathObjects(page) : []
   }
 
+  // SelectionCoordinator-facing: live cmap-node-selectie als
+  // [{mapId,nodeId}] — de coordinator mapped dit op 'c'-refs.
+  cmapRefs() { return cmapRefs(this) }
+
   // ---------- hit-test context ----------
   // env voor hitTestObject: schrmvaste objecten (expressie-tekst) worden
   // exact in CSS-px tested i.p.v. via de tol-schaal-benadering.
@@ -850,7 +881,11 @@ export class MathOverlay {
       if (r.d === 'q' && ed.store.has(r.id)) qIds.push(r.id)
       else if (r.d === 'm' && omap.has(r.id)) mIds.push(r.id)
     }
-    if (!qIds.length || !mIds.length) return false
+    // cmap-domein (WP-UNIVERSAL-SELECTION-01): live node-referenties;
+    // een gemengde sleep vereist ≥2 domeinen met leden
+    const cNodes = cmapSelNodes(this)
+    const doms = (qIds.length ? 1 : 0) + (mIds.length ? 1 : 0) + (cNodes.length ? 1 : 0)
+    if (doms < 2) return false
     // §7: een locked of verborgen object in de selectie blokkeert de
     // GEHELE  sleep — de groep blijft als één stuk intact
     for (const id of mIds) {
@@ -865,6 +900,9 @@ export class MathOverlay {
     if (!origQ.size) return false
     const origM = new Map()
     for (const id of mIds) origM.set(id, JSON.parse(JSON.stringify(omap.get(id))))
+    // cmap-originelen: node-objecten muteren live; x0/y0 = pre-drag
+    const origC = cNodes.map(({ map, node }) => ({ map, node, x0: node.x, y0: node.y }))
+    const cBefore = origC.length ? cmapMapsJson(this) : null
     // union-bounds van de hele selectie in pagina-ruimte
     const view = this._mathViewBounds()
     let b = null
@@ -878,6 +916,7 @@ export class MathOverlay {
       const pb = pageBounds(s)
       if (pb) eat(pb.x, pb.y, pb.x + pb.w, pb.y + pb.h)
     }
+    for (const en of origC) eat(en.x0, en.y0, en.x0 + en.node.w, en.y0 + en.node.h)
     for (const orig of origM.values()) {
       const mb = objectMathBounds(orig, { cfg, view })
       if (!mb) continue
@@ -897,7 +936,7 @@ export class MathOverlay {
       startPage: { x: pp.x, y: pp.y },
       startScreen: { sx, sy },
       moved: false, restored: false,
-      qIds, mIds, origQ, origM,
+      qIds, mIds, origQ, origM, origC, cBefore,
       tok: beginMathGesture(page), // {before: mBefore-snap}
       snapData: this._sceneSnapData(), // exact één scene per drag
       excludeIds: [...mIds, ...qIds.map((id) => 'q:' + id)],
@@ -975,6 +1014,12 @@ export class MathOverlay {
         o.pts = orig.pts.map((p) => ({ x: p.x, y: p.y }))
         translateObject(o, mdx, mdy)
       }
+      // cmap-nodes: directe pagina-positie uit originelen + delta
+      // (page-eenheden — zelfde dx/dy als QD)
+      for (const en of md.origC || []) {
+        en.node.x = en.x0 + dx
+        en.node.y = en.y0 + dy
+      }
       // G0-C: constructie-subtree herbuiten over de gesleepde ids
       this._geoPropagate(md.mIds)
     } catch (err) {
@@ -998,6 +1043,11 @@ export class MathOverlay {
     const page = md.page, ed = md.ed
     try { abortMathGesture(page, md.tok) } catch (err) {
       console.error('mdrag math-restore:', err)
+    }
+    // cmap-originelen terug — directe coördinaat-herstel, geen
+    // history (de geannuleerde sleep pusht nooit een entry)
+    for (const en of md.origC || []) {
+      try { en.node.x = en.x0; en.node.y = en.y0 } catch { /* node weg */ }
     }
     try {
       ed.store._pushUndo = () => true // slurp: restore-diff nooit pushen
@@ -1031,6 +1081,7 @@ export class MathOverlay {
       return
     }
     // commit: precies één {t:'x'}-item — composed qd-diff + math snaps
+    // (+ cmap-snapshots wanneer cmap-nodes meelsleven)
     try {
       const mAfter = JSON.stringify(this._objects())
       md.ed.store.endBatch() // patched _pushUndo → md.qDiff (compose)
@@ -1042,6 +1093,9 @@ export class MathOverlay {
         t: 'x',
         qDiff: md.qDiff || { added: {}, updated: {}, removed: {} },
         mBefore: md.tok.before, mAfter,
+        ...(md.origC?.length
+          ? { cBefore: md.cBefore, cAfter: cmapMapsJson(this) }
+          : {}),
       })
       if (!pushed) console.error('mdrag: uniPush weigerde entry')
     } catch (err) {
@@ -1078,7 +1132,9 @@ export class MathOverlay {
       if (r.d === 'q' && ed?.store?.has(r.id)) qIds.push(r.id)
       else if (r.d === 'm' && omap.has(r.id)) mIds.push(r.id)
     }
-    return { ed, qIds, mIds, omap, objs }
+    // cmap-domein: live nodes uit de runtime-selectie
+    const cNodes = cmapSelNodes(this)
+    return { ed, qIds, mIds, omap, objs, cNodes }
   }
 
   // uniPush met page-hook en history.js-fallback (zelfde als _mdragUp)
@@ -1109,6 +1165,8 @@ export class MathOverlay {
       for (const id of next) this.selection.add(id)
     }
     if (typeof ed.selectAll === 'function') ed.selectAll()
+    // cmap: álle nodes over álle maps (zelfde "alles"-semantiek)
+    cmapSelectAll(this)
     this.render()
     this.hooks.onSelectionChange?.()
     this._state()
@@ -1119,7 +1177,7 @@ export class MathOverlay {
     const page = this.hooks.getPage?.()
     const cfg = this.hooks.getCfg?.()
     if (!page || !cfg) return false
-    const { ed, qIds, mIds, omap } = this._mixedIds()
+    const { ed, qIds, mIds, omap, cNodes } = this._mixedIds()
     if (!ed?.store) return false
     // prepare: qd-assets overslaan (upstream duplicateSelection-pariteit),
     // verborgen math nooit dupliceren; locked → unlocked kopie (U3-A.1)
@@ -1133,7 +1191,10 @@ export class MathOverlay {
       const o = omap.get(id)
       if (o && o.visible !== false) mSrc.push(o)
     }
-    if (!qSrc.length && !mSrc.length) return false
+    // cmap-bronnodes (WP-UNIVERSAL-SELECTION-01); duplicatie zelf
+    // gebeurt pas in de commit-fase (direct, zonder eigen entry)
+    const cSrc = cNodes || []
+    if (!qSrc.length && !mSrc.length && !cSrc.length) return false
     const OFF = 16 // page-eenheden — identiek aan QD duplicateSelection
     let z = ed.store.maxZ()
     const qCopies = qSrc.map((s) => ({ ...s, id: newId(), x: s.x + OFF, y: s.y + OFF, z: ++z }))
@@ -1160,6 +1221,8 @@ export class MathOverlay {
     for (const c of mCopies) translateObject(c, mdx, mdy)
     // ---- commit ----
     const mBefore = JSON.stringify(mathObjects(page))
+    const cBefore = cSrc.length ? cmapMapsJson(this) : null
+    let cCopies = []
     let qDiff = null, ok = true
     const origPush = ed.store._pushUndo
     try {
@@ -1170,6 +1233,12 @@ export class MathOverlay {
       // G0-C: gekopieerde anchors + evt. hernoemde parents opnieuw
       // resolven — pts van constructies zijn solver-output
       resolveDependencies(objs)
+      // cmap: directe duplicatie (OFFSET in paginacoördinaten) —
+      //Incl. connecties tussen mee-gekopieerde nodes
+      if (cSrc.length) {
+        cCopies = cmapDuplicateNodesDirect(
+          page.extensions?.conceptmap?.maps || [], cSrc, OFF, OFF)
+      }
     } catch (err) {
       ok = false
       console.error('mixed duplicate commit mislukt:', err)
@@ -1188,6 +1257,11 @@ export class MathOverlay {
       try { restoreMathObjects(page, mBefore) } catch (e3) {
         console.error('mixed duplicate math-rollback:', e3)
       }
+      if (cBefore) {
+        try { restoreConceptMaps(page, cBefore) } catch (e4) {
+          console.error('mixed duplicate cmap-rollback:', e4)
+        }
+      }
       this._flushRender(); this._state()
       return false
     }
@@ -1196,12 +1270,23 @@ export class MathOverlay {
       t: 'x',
       qDiff: qDiff || { added: {}, updated: {}, removed: {} },
       mBefore, mAfter,
+      ...(cSrc.length ? { cBefore, cAfter: cmapMapsJson(this) } : {}),
     })
     if (!pushed) console.error('mixed duplicate: uniPush weigerde entry')
     // na duplicatie:uitsluitend de kopieën als gemengde selectie
     ed.setSelection(qCopies.map((c) => c.id))
     this.selection.clear()
     for (const c of mCopies) this.selection.add(c.id)
+    if (cSrc.length) {
+      const cm = new Map()
+      for (const c of cCopies) {
+        const cur = cm.get(c.mapId) || new Set()
+        cur.add(c.id); cm.set(c.mapId, cur)
+      }
+      cmapSelAssign(this, cm)
+    } else {
+      cmapSelAssign(this, null)
+    }
     this.hooks.onSceneChanged?.()
     this._flushRender()
     this.hooks.onSelectionChange?.()
@@ -1212,7 +1297,7 @@ export class MathOverlay {
   _mixedDelete() {
     const page = this.hooks.getPage?.()
     if (!page) return false
-    const { ed, qIds, mIds, omap } = this._mixedIds()
+    const { ed, qIds, mIds, omap, cNodes } = this._mixedIds()
     if (!ed?.store) return false
     // math: locked en verborgen blijvenALTijd behouden (spec §2)
     const delM = []
@@ -1223,9 +1308,12 @@ export class MathOverlay {
     // qd: alle geselecteerde shapes/verwijderbare records gaan mee
     // (assets incluidos — upstream deleteSelection-pariteit)
     const delQ = qIds.filter((id) => ed.store.has(id))
-    if (!delQ.length && !delM.length) return false // niets verwijderbaars
+    // cmap: alle geselecteerde nodes gaan mee (geen locked-concept)
+    const delC = cNodes || []
+    if (!delQ.length && !delM.length && !delC.length) return false // niets verwijderbaars
     // pre-state voor rollback + history
     const mBefore = JSON.stringify(mathObjects(page))
+    const cBefore = delC.length ? cmapMapsJson(this) : null
     const qdRecs = new Map()
     for (const id of delQ) { const r = ed.store.get(id); if (r) qdRecs.set(id, r) }
     const delMSet = new Set(delM)
@@ -1240,6 +1328,11 @@ export class MathOverlay {
       // G0-C: overgebleven constructies met dangling anchors
       // markeren als missing-parent (buiten mutateMath om)
       resolveDependencies(objs)
+      // cmap: directe mutatie zonder eigen history-entry — de
+      // composed 'x'-entry draagt cBefore/cAfter
+      if (delC.length) {
+        cmapRemoveNodesDirect(page.extensions?.conceptmap?.maps || [], delC)
+      }
     } catch (err) {
       ok = false
       console.error('mixed delete commit mislukt:', err)
@@ -1255,6 +1348,11 @@ export class MathOverlay {
       try { restoreMathObjects(page, mBefore) } catch (e3) {
         console.error('mixed delete math-rollback:', e3)
       }
+      if (cBefore) {
+        try { restoreConceptMaps(page, cBefore) } catch (e4) {
+          console.error('mixed delete cmap-rollback:', e4)
+        }
+      }
       this._flushRender(); this._state()
       return false
     }
@@ -1263,13 +1361,16 @@ export class MathOverlay {
       t: 'x',
       qDiff: qDiff || { added: {}, updated: {}, removed: {} },
       mBefore, mAfter,
+      ...(delC.length ? { cBefore, cAfter: cmapMapsJson(this) } : {}),
     })
     if (!pushed) console.error('mixed delete: uniPush weigerde entry')
     // selectie opschonen: qd is volledig weg; math-overlevers (locked)
     // blijven_geselecteerd — de set bevat na delete alleen nog
-    // niet-verwijderde ids
+    // niet-verwijderde ids; cmap-selectie klapt leeg (alle members
+    // zijn verwijderd)
     ed.setSelection([])
     for (const id of delM) this.selection.delete(id)
+    if (delC.length) cmapSelAssign(this, null)
     this.hooks.onSceneChanged?.()
     this._flushRender()
     this.hooks.onSelectionChange?.()
@@ -1355,6 +1456,22 @@ export class MathOverlay {
       ed.setSelection(mq.additive ? [...new Set([...mq.baseQ, ...qHits])] : qHits)
     }
     this._syncMathSelection(mq.additive ? [...mq.baseM, ...mHits] : mHits)
+    // cmap-nodes:zelfde marquee-semantiek — additief = union met de
+    // selectie van vóór de sleep, regulier = vervangen
+    const cHits = cmapMarqueeHits(this, rect)
+    if (mq.additive) {
+      const merged = new Map()
+      for (const [k, v] of mq.baseC || []) merged.set(k, new Set(v))
+      for (const [k, v] of cHits) {
+        const cur = merged.get(k) || new Set()
+        for (const id of v) cur.add(id)
+        merged.set(k, cur)
+      }
+      cmapSelAssign(this, merged)
+    } else {
+      cmapSelAssign(this, cHits)
+    }
+    this.hooks.onSelectionChange?.()
   }
 
   // Math-selectie synchroniseren zonder onnodige events
@@ -1390,8 +1507,120 @@ export class MathOverlay {
   }
   // pointercancel ende ook een sleep (blur/palm-loss) — expliciet
   // afhandelen zodat _pointers niet lekt
+  // ---------- tweevinger-camera (WP-TOUCH-01) ----------
+  // Overlay-eigen modi (select/insert/cmap) zijn pointer-eigenaar: de
+  // QD-pinching unreachable. De classificatie spiegelt editor.js:
+  // pinch op afstandsdelta, pan op middelpunt-reis — exclusief
+  // en sticky na PINCH_CLASSIFY_PX evidente beweging.
+  _pinchCandidates() {
+    const out = []
+    for (const [id, pos] of this._ptrPos) {
+      if (this._ptrType.get(id) !== 'touch') continue
+      out.push({ id, x: pos.sx, y: pos.sy })
+    }
+    // deterministische paar-volgorde (3+ contacten ⇒ stabiel paar)
+    out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    return out
+  }
+
+  _startPinch(cand) {
+    const ed = this.hooks.getEditor?.()
+    if (!ed?.setCamera) return
+    // doorgezette QD-gesture afbreken — twee vingers = camera, geen
+    // object-interactie (zelfde als _abortForPinch in de QD-editor)
+    if (this._qdFwd != null) {
+      try {
+        const pos = this._ptrPos.get(this._qdFwd)
+        const r = this.canvas.getBoundingClientRect()
+        ed.canvas.dispatchEvent(new PointerEvent('pointercancel', {
+          bubbles: true, cancelable: true, pointerId: this._qdFwd,
+          pointerType: 'touch', button: 0, buttons: 0,
+          clientX: r.left + (pos?.x ?? 0), clientY: r.top + (pos?.y ?? 0),
+        }))
+      } catch { /* synthese faalt → QD sessie valt via eigen cancel */ }
+      this._qdFwd = null
+    }
+    this._qHold = null
+    this._marquee = null
+    this._activePid = null
+    this._abortGestures() // math/cmap-drags terugdraaien
+    const [a, b] = cand
+    const dist = Math.hypot(a.x - b.x, a.y - b.y) || 1
+    const center = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
+    this._pinch = {
+      ids: cand.map((c) => c.id),
+      dist, center,
+      cam: { ...ed.camera },
+      mode: null, z: ed.camera.z,
+      ez: 0, ep: 0, prevDist: null, prevCenter: null,
+      anchor: null, pAnchor: null, zAtMode: 0, distAtMode: 0,
+    }
+  }
+
+  _pinchMove(e) {
+    const g = this._pinch
+    const ed = this.hooks.getEditor?.()
+    if (!g || !ed?.setCamera) { this._pinch = null; return }
+    const cand = this._pinchCandidates()
+    if (cand.length < 2) return // paar incompleet — wacht op up/herstel
+    const [a, b] = cand.slice(0, 2)
+    const dist = Math.hypot(a.x - b.x, a.y - b.y) || 1
+    const center = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
+    // paar-wissel (vinger erbij/eraf bij 3+ contacten): herankeren
+    // zodat dist/center niet springen — identiek aan QD editor.js
+    const ids = cand.slice(0, 2).map((c) => c.id)
+    if (ids[0] !== g.ids[0] || ids[1] !== g.ids[1]) {
+      g.ids = ids
+      g.prevDist = null
+      g.prevCenter = null
+      if (g.mode === 'pinch') {
+        g.zAtMode = ed.camera.z
+        g.distAtMode = dist
+        g.anchor = { ...center }
+        g.pAnchor = ed.screenToPage(center.x, center.y)
+      }
+    }
+    // classificatie: eerste die PINCH_CLASSIFY_PX evident scoort wint;
+    // de verliezer wordt deze sessie niet meer gehonoreerd
+    if (g.prevDist != null) {
+      g.ez += Math.abs(dist - g.prevDist)
+      g.ep += Math.hypot(center.x - g.prevCenter.x, center.y - g.prevCenter.y)
+    }
+    g.prevDist = dist
+    g.prevCenter = center
+    if (!g.mode && (g.ez > PINCH_CLASSIFY_PX || g.ep > PINCH_CLASSIFY_PX)) {
+      g.mode = g.ez >= g.ep ? 'pinch' : 'pan'
+      if (g.mode === 'pinch') {
+        // zoom-middelpunt: het pagina-punt onder de vinger-midden
+        // blijft pinned — zoom zonder onbedoelde pan
+        g.anchor = { ...center }
+        g.pAnchor = ed.screenToPage(center.x, center.y)
+        g.zAtMode = ed.camera.z
+        g.distAtMode = dist
+      }
+    }
+    let z = g.z, cx, cy
+    if (g.mode === 'pinch' && g.anchor) {
+      const dz = g.distAtMode ? dist / g.distAtMode : 1
+      z = clamp(g.zAtMode * dz, ZOOM_MIN, ZOOM_MAX)
+      cx = g.anchor.x / z - g.pAnchor.x
+      cy = g.anchor.y / z - g.pAnchor.y
+    } else {
+      // pan/onbeslist: zoom bevroren, het initiële pagina-punt blijft
+      // onder het meereizende middelpunt
+      const p0 = { x: g.center.x / g.cam.z - g.cam.x, y: g.center.y / g.cam.z - g.cam.y }
+      z = g.z
+      cx = center.x / z - p0.x
+      cy = center.y / z - p0.y
+    }
+    g.z = z
+    ed.setCamera({ z, x: cx, y: cy })
+  }
+
   _pointerGone(e) {
     this._pointers.delete(e.pointerId)
+    this._ptrPos.delete(e.pointerId)
+    this._ptrType.delete(e.pointerId)
     if (e.pointerId === this._qdFwd) {
       this._qdFwd = null
       this._activePid = null
@@ -1408,7 +1637,26 @@ export class MathOverlay {
     // interactie starten; extra contacten (tweede vinger, palm)
     // worden genegeerd — voorkomt onbedoelde object-selectie
     if (this._pointers.has(e.pointerId)) return
-    if (this._pointers.size > 0) return
+    // live posities bijhouden voor tweevinger-pair-detectie
+    this._ptrPos.set(e.pointerId, this._evPos(e))
+    this._ptrType.set(e.pointerId, e.pointerType || 'mouse')
+    // tweevinger-camera (WP-TOUCH-01): in overlay-eigen modi is de
+    // overlay pointer-eigenaar — twee touch-contacten sturen pan/pinch
+    // zelf met dezelfde classificatie als de QD-editor (afstand =
+    // pinch, middelpunt = pan; exclusief en sticky). De landing van de
+    // tweede vinger wint van een lopende select/drag/marquee.
+    const cand = this._pinchCandidates()
+    if (cand.length === 2 && !this._pinch) {
+      this._pointers.add(e.pointerId)
+      this._startPinch(cand)
+      return
+    }
+    if (this._pointers.size > 0) {
+      // extra contact (3e vinger/palm): meetellen voor latere
+      // pair-wissels, maar geen eigen interactie starten
+      this._pointers.add(e.pointerId)
+      return
+    }
     this._pointers.add(e.pointerId)
     this._activePid = e.pointerId
     // conceptmap-modus: eigen domein — geen math/QD-hit of insert
@@ -1512,6 +1760,49 @@ export class MathOverlay {
         // nooit per ongeluk een teken- of gum-sessie start.
         const ed = this.hooks.getEditor?.()
         if (ed && typeof ed.setTool === 'function' && ed.tool !== 'select') ed.setTool('select')
+        // conceptmap-hit (WP-UNIVERSAL-SELECTION-01): cmap staat qua
+        // content-objecten bóven math en onder QD-ink; net als math
+        // wint het van de QD-laag. Resize-handles zijn selectiemodus-
+        // manipulatie; plus/grip blijven 'cmap'-modus-affordances.
+        const cm = cmapSelectHit(this, sx, sy)
+        if (cm) {
+          const pp = ed?.screenToPage ? ed.screenToPage(sx, sy) : null
+          if (cm.kind === 'resize' && pp) {
+            cmapBeginResize(this, cm.map, cm.node, cm.dir, pp)
+            this._state()
+            return
+          }
+          if (cm.kind === 'node' && pp) {
+            const had = cmapSelHas(this, cm.map.id, cm.node.id)
+            if (e.shiftKey) {
+              // Shift = additief togglen over domeinen heen; geen drag
+              cmapSelToggle(this, cm.map.id, cm.node.id)
+              this.render()
+              this.hooks.onSelectionChange?.()
+              this._state()
+              return
+            }
+            if (!had) {
+              // single-domain-convergentie: klik op een nog niet
+              // geselecteerde node klapt de TOTALE selectie erop —
+              // zelfde regel als bij math/QD-hits
+              this.selection.clear()
+              ed?.setSelection?.([])
+              cmapSelSet(this, cm.map.id, cm.node.id)
+            }
+            // gemengde selectie → joint translate (U3-mdag); cmap-only
+            // → de native cmap-node-drag (deferred, drempel 4px)
+            if (page && this._mixedSelection() && this._tryStartMdrag(e)) {
+              this._state()
+              return
+            }
+            cmapBeginNodeDrag(this, sx, sy, pp)
+            this.render()
+            this.hooks.onSelectionChange?.()
+            this._state()
+            return
+          }
+        }
         const qd = this._qdPick(sx, sy)
         if (qd) {
           if (mixed0) {
@@ -1547,6 +1838,7 @@ export class MathOverlay {
           x0: pp?.x ?? 0, y0: pp?.y ?? 0, sx, sy,
           baseQ: ed?.selection ? [...ed.selection] : [],
           baseM: [...this.selection],
+          baseC: cmapSelSnapshot(this),
         }
       }
       this.render()
@@ -1556,9 +1848,20 @@ export class MathOverlay {
   }
 
   _move(e) {
+    // live positie voor tweevinger-pair-detectie bij elke contact
+    this._ptrPos.set(e.pointerId, this._evPos(e))
+    // tweevinger-camera wint van álle object-interacties
+    if (this._pinch) { this._pinchMove(e); return }
     // aan QD overgedragen gebaar: events.spiegel naar ed.canvas
     if (e.pointerId === this._qdFwd) { this._forward(e, 'pointermove'); return }
     if (this.mode === 'cmap') { cmapMove(this, e); return }
+    // universele select: een lopend cmap-gebaar (node-sleep/resize/
+    // connect) in select-modus loopt via dezelfde cmap-machine
+    if (this.mode === 'select' && cmapGestureActive(this) &&
+        e.pointerId === this._activePid) {
+      cmapMove(this, e)
+      return
+    }
     if (this.mdrag) { this._mdragMove(e); return }
     if (this.mode === 'insert' && this.armed) {
       if (this.armed.construct) this.armed.cursor = this._toMath(e)
@@ -1676,13 +1979,43 @@ export class MathOverlay {
             (o.type === 'function' && this._hitFunctionPx(o, sx, sy, this._tolPx(), 90))) hit = o
       }
       this.hover = hit?.id || null
-      this.canvas.style.cursor = hit ? 'move' : 'default'
+      if (hit) {
+        this.canvas.style.cursor = 'move'
+      } else {
+        // cmap-hover in select-modus: node → 'move', resize-handle →
+        // richtingscursor; hover-state voedt renderCmapSelection
+        const cm = cmapSelectHit(this, sx, sy)
+        const cs = this._cmap
+        if (cs && cm) {
+          cs.hover = cm.kind === 'resize'
+            ? { kind: 'resize', mapId: cm.map.id, nodeId: cm.node.id, dir: cm.dir }
+            : { kind: 'node', mapId: cm.map.id, nodeId: cm.node.id }
+          this.canvas.style.cursor = cm.kind === 'resize'
+            ? cmapResizeCursor(cm.dir) : 'move'
+        } else if (cs) {
+          cs.hover = null
+          this.canvas.style.cursor = 'default'
+        } else {
+          this.canvas.style.cursor = 'default'
+        }
+      }
       this._queueRender()
     }
   }
 
   _up(e) {
     this._pointers.delete(e.pointerId)
+    this._ptrPos.delete(e.pointerId)
+    this._ptrType.delete(e.pointerId)
+    // tweevinger-camera: ≥2 touch-kandidaten over? dan loopt het paar
+    // door; anders eindigt de gesture — een achtergebleven vinger
+    // start géén object-interactie (geen "dode" sleep na pinch)
+    if (this._pinch) {
+      if (this._pinchCandidates().length >= 2) return
+      this._pinch = null
+      this._activePid = null
+      return
+    }
     // doorgezette QD-gesture_beëindigen: spiegel de up naar ed.canvas
     if (e.pointerId === this._qdFwd) {
       this._qdFwd = null
@@ -1695,6 +2028,14 @@ export class MathOverlay {
     if (this._activePid != null && e.pointerId !== this._activePid) return
     this._activePid = null
     if (this.mode === 'cmap') {
+      cmapUp(this, e)
+      this._flushRender()
+      this._state()
+      return
+    }
+    // universele select: cmap-gebaar (sleep/resize) committen of
+    // annuleren — zelfde pad als in 'cmap'-modus
+    if (this.mode === 'select' && cmapGestureActive(this)) {
       cmapUp(this, e)
       this._flushRender()
       this._state()
@@ -1793,6 +2134,17 @@ export class MathOverlay {
     const page = this.hooks.getPage?.()
     if (!page) { this.drag = null; this.vdrag = null; return false }
     let changed = false
+    // cmap-gebaar in select-modus (WP-UNIVERSAL-SELECTION-01): node-
+    // sleep/resize leven in de cmap-runtime; open token afbreken en
+    // posities herstellen zodat Escape/moduswissel geen half-sleep
+    // achterlaat. Connect/marquee zijn visueel — gewoon droppen.
+    const cs = this._cmap
+    if (cs) {
+      if (cs.drag) { if (cs.drag.tok) changed = abortConceptGesture(page, cs.drag.tok) || changed; cs.drag = null }
+      if (cs.resize) { if (cs.resize.tok) changed = abortConceptGesture(page, cs.resize.tok) || changed; cs.resize = null }
+      cs.connect = null
+      cs.marquee = null
+    }
     if (this.drag?.tok) changed = abortMathGesture(page, this.drag.tok) || changed
     if (this.vdrag?.tok) changed = abortMathGesture(page, this.vdrag.tok) || changed
     this.drag = null
@@ -1821,6 +2173,15 @@ export class MathOverlay {
     }
     if (this.mode !== 'select') return
     const { sx, sy } = this._evPos(e)
+    // cmap-node: cmap-contextmenu (kleur/wijzigen/dupliceren/delete);
+    // cmapContextItems selecteert de node eerst als dat nog niet zo is
+    const cmHit = cmapSelectHit(this, sx, sy)
+    if (cmHit?.kind === 'node') {
+      e.preventDefault(); e.stopPropagation()
+      const items = cmapContextItems(this, e)
+      if (items) this.hooks.onCmapMenu?.(e, items)
+      return
+    }
     const m = this._toMath(e)
     const objs = this._objects()
     const env = this._hitEnv(sx, sy)
@@ -1850,6 +2211,13 @@ export class MathOverlay {
     }
     // dubbelklik op een formule in select-modus → editor openen
     if (this.mode === 'select') {
+      // cmap-node: inline teksteditor (zelfde als cmap-modus);
+      // cmap staat visueel boven math-objecten → cmap wint de hit
+      if (cmapDbl(this, e)) {
+        e.stopPropagation(); e.preventDefault()
+        this._state()
+        return
+      }
       const m = this._toMath(e)
       const { sx, sy } = this._evPos(e)
       const env = this._hitEnv(sx, sy)
@@ -1922,9 +2290,12 @@ export class MathOverlay {
       stop()
       return
     }
-    // Ctrl+D: gemengde selectie → één compound duplicate (U3-D).
-    // Single-domain laat de toets door naar de QD-native handler.
-    if (meta && !e.altKey && k === 'd' && this.mode === 'select' && this._mixedSelection()) {
+    // Ctrl+D: gemengde of cmap-selectie → duplicate over de domeinen
+    // (U3-D + WP-UNIVERSAL-SELECTION-01; cmap-only levert een 'x'-
+    // entry met alleen cmap-snaps). Single-domain QD/math laat de
+    // toets door naar de native handler.
+    if (meta && !e.altKey && k === 'd' && this.mode === 'select' &&
+        (this._mixedSelection() || cmapSelCount(this))) {
       this._abortGestures()
       this._mixedDuplicate()
       stop()
@@ -1958,6 +2329,7 @@ export class MathOverlay {
         }
         this.selection.clear()
         this.hooks.getEditor()?.setSelection?.([])
+        cmapSelAssign(this, null)
         this.render(); this.hooks.onSelectionChange?.()
       }
       this._state()
@@ -1965,12 +2337,21 @@ export class MathOverlay {
     } else if (e.key === 'Enter' && this.mode === 'insert' && this.armed?.type === 'polygon' && this.armed.pts.length >= 3) {
       this._finishInsert(); stop()
     } else if ((e.key === 'Delete' || e.key === 'Backspace') && this.mode === 'select' &&
-        (this.selection.size || this._mixedSelection())) {
-      // gemengde selectie: compound delete over beide domeinen (U3-D);
-      // locked/verborgen math blijft behouden, qd gaat mee
+        (this.selection.size || this._mixedSelection() || cmapSelCount(this))) {
+      // gemengde selectie: compound delete over alle domeinen (U3-D +
+      // cmap); locked/verborgen math blijft behouden, qd+cmap gaan mee
       if (this._mixedSelection()) {
         this._abortGestures()
         this._mixedDelete()
+        stop()
+        return
+      }
+      // cmap-only selectie: eigen domain-delete (history 'c'-entry)
+      if (cmapSelCount(this) && !this.selection.size) {
+        this._abortGestures()
+        cmapDeleteSelection(this)
+        this._flushRender()
+        this._state()
         stop()
         return
       }
@@ -2132,6 +2513,11 @@ export class MathOverlay {
       ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y)
       ctx.setLineDash([])
     }
+
+    // cmap-selectie in de universele select-modus (WP-UNIVERSAL-
+    // SELECTION-01): selectieranden + resize-handles; plus/grip en
+    // connect-preview blijven 'cmap'-modus-eigen
+    if (this.mode === 'select') renderCmapSelection(ctx, this)
 
     // snap-hulplijnen (3C.9S1): subtiele volledige-span assen op de
     // gesnapte uitlijningspositie. Overlay-only — deze canvas komt

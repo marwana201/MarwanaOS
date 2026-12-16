@@ -36,6 +36,13 @@ import { mathObjects } from './math/objects.js'
 
 export const qRef = (id) => ({ d: 'q', id })
 export const mRef = (id) => ({ d: 'm', id })
+// conceptmap-node: mapId + nodeId in één ref; '::' is veilig omdat
+// beide id's alfanumeriek zijn ('cm…'/'n…')
+export const cRef = (mapId, nodeId) => ({ d: 'c', id: mapId + '::' + nodeId })
+export const parseCRef = (id) => {
+  const i = typeof id === 'string' ? id.indexOf('::') : -1
+  return i > 0 ? { mapId: id.slice(0, i), nodeId: id.slice(i + 2) } : null
+}
 export const refKey = (r) => (r ? r.d + ':' + r.id : '')
 
 export class SelectionCoordinator {
@@ -82,6 +89,20 @@ export class SelectionCoordinator {
       for (const o of mathObjects(page)) ids.add(o.id)
       for (const id of msel) {
         if (ids.has(id)) push('m', id)
+      }
+    }
+    // Conceptmap-kant (WP-TOUCH-AND-UNIVERSAL-SELECTION-01): node-id's
+    // uit de cmap-runtime-selectie; pruning via de live maps zodat
+    //undo/verwijderde nodes nooit stale refs opleveren
+    const crefs = mo?.cmapRefs?.()
+    if (crefs?.length) {
+      const live = new Set()
+      for (const m of page.extensions?.conceptmap?.maps || []) {
+        for (const n of m.nodes || []) live.add(m.id + '::' + n.id)
+      }
+      for (const r of crefs) {
+        const k = r.mapId + '::' + r.nodeId
+        if (live.has(k)) push('c', k)
       }
     }
     return out

@@ -252,6 +252,12 @@ export function applyConceptResize(node, dir, dx, dy, base = null) {
     font = Math.max(NODE_FONT_MIN, Math.min(NODE_FONT_MAX,
       fontBase * Math.sqrt(areaRatio)))
   }
+  // eindslag: h moet de gewrapte tekst op de EINDfont bevatten
+  // (nodeNeededHeight na de drag rekent met node.font = font)
+  const needHFinal = Math.max(NODE_MIN_H, Math.ceil(
+    wrapNodeText(node.text, Math.max(24, w - NODE_PAD_X * 2), font).length *
+    (font * 1.3) + NODE_PAD_Y * 2))
+  h = Math.min(NODE_MAX_H, Math.max(h, needHFinal))
   node.x = ax - fx * w
   node.y = ay - fy * h
   node.w = w

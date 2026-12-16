@@ -124,3 +124,89 @@ if (log3.played < 1) throw new Error('play-hook niet aangeroepen')
 ic3._applyEffect(predDef.choices[1])  // zonder effect → geen crash
 
 console.log('animation-interactions: passed')
+
+// ================= WP-23E: class_question ==========================
+// Klassikale vraag: pauzeert, geen keuzes, 'Verder' hervat.
+const cqSpec = {
+  format: 'MarwanaMathAnimation', schema_version: 1, id: 'cq',
+  title_key: 'x', duration_ms: 10000, loop: false,
+  scene: { coordinate_system: { xmin: -4, xmax: 30,
+    ymin: -13, ymax: 13 }, parameters: {}, entities: [] },
+  timeline: [], math: {}, provenance: { source: 'manual' },
+  interactions: [{
+    id: 'vc1', type: 'class_question', at_ms: 5000,
+    prompt: 'Wat denken jullie?',
+    note: 'Docent vraagt mondeling',
+    purpose: 'klassikale denkpauze',
+    student_action: 'kijkt en denkt na',
+    expected_discovery: 'observatie',
+    feedback_strategy: 'mondeling',
+    success_criteria: 'klas benoemt observatie',
+    common_misconceptions: 'te snel doorgaan',
+  }],
+}
+const cqLog = { paused: 0, played: 0 }
+const icQ = new AnimationInteractions(cqSpec, {
+  state: () => ({ entities: new Map(), parameters: {} }),
+  render: () => {}, onParams: () => {},
+  pause: () => { cqLog.paused++ },
+  play: () => { cqLog.played++ }, seek: () => {},
+  worldFromScreen: (x, y) => ({ x, y }),
+  screenOf: (w) => ({ x: w.x, y: w.y }),
+  syncBuilt: () => {},
+})
+icQ.update(4000, true)
+if (cqLog.paused !== 0) throw new Error('cq te vroeg gevuurd')
+icQ.update(5100, true)
+if (!icQ.fired.has('vc1')) throw new Error('cq niet gevuurd')
+if (cqLog.paused !== 1) throw new Error('cq pauzeerde niet')
+// geen DOM in harness → _showClassPanel returnt null, maar de
+// DOM-vrije _classContinue moet resolved + play doen.
+icQ._classContinue({ id: 'vc1' }, null)
+if (!icQ.resolved.has('vc1')) throw new Error('cq niet resolved')
+if (cqLog.played !== 1) throw new Error('cq hervatte niet')
+icQ.update(5200, true)
+if (icQ.fired.size !== 1) throw new Error('cq refirede')
+
+// update() idem: class_question zit in de gevuurde types
+const cqLog2 = { played: 0 }
+const icQ2 = new AnimationInteractions({
+  ...cqSpec,
+  interactions: [{ id: 'h', type: 'class_question',
+    at_ms: 100, prompt: 'pauze' }],
+}, {
+  state: () => ({ entities: new Map(), parameters: {} }),
+  render: () => {}, onParams: () => {},
+  pause: () => {}, play: () => { cqLog2.played++ }, seek: () => {},
+})
+icQ2.update(200, true)
+icQ2._classContinue({ id: 'h' }, null)
+if (cqLog2.played !== 1) throw new Error('cq2 play-hook mist')
+
+// ================= WP-23F: dismissPanel ============================
+// Docent-seek sluit transient panels (qa/class), niet de
+// construct-panel; state (fired/resolved) blijft onaangeroerd.
+if (typeof icQ.dismissPanel !== 'function')
+  throw new Error('dismissPanel ontbreekt')
+icQ.panelKind = 'class'; icQ.panelEl = { remove: () => {} }
+icQ.dismissPanel()
+if (icQ.panelKind !== null || icQ.panelEl !== null)
+  throw new Error('class-panel niet gesloten door dismissPanel')
+icQ.panelKind = 'qa'; icQ.panelEl = { remove: () => {} }
+icQ.dismissPanel()
+if (icQ.panelKind !== null) throw new Error('qa-panel niet gesloten')
+icQ.panelKind = 'construct'; icQ.panelEl = { remove: () => {} }
+icQ.dismissPanel()
+if (icQ.panelKind !== 'construct' || !icQ.panelEl)
+  throw new Error('construct-panel ten onrechte gesloten')
+// geen panel → no-op, geen crash
+icQ.panelKind = null; icQ.panelEl = null
+icQ.dismissPanel()
+// state blijft: resolved 'vc1' is nog steeds present
+if (!icQ.resolved.has('vc1')) throw new Error('dismissPanel wisht resolved')
+// _closePanel reset ook panelKind
+icQ.panelKind = 'qa'; icQ.panelEl = { remove: () => {} }
+icQ._closePanel()
+if (icQ.panelKind !== null) throw new Error('closePanel reset panelKind niet')
+
+console.log('animation-interactions: passed')

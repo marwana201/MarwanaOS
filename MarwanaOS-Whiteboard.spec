@@ -22,6 +22,11 @@ extra_hiddenimports = [
     # het frozen exe moet de account/JWT-laag zelf meehebben.
     'core',
     *collect_submodules('core.connected'),
+    # STABLE-01: /__wb_animlib importeert deze modules lazy in de
+    # request-handler; expliciet meebundelen voor de frozen build.
+    'core.animation_library',
+    'core.ai_lab',
+    'core.math_animation',
 ]
 
 a = Analysis(

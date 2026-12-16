@@ -203,6 +203,10 @@ export function cmapDown(ov, e) {
 export function cmapMove(ov, e) {
   const s = ov._cmap
   if (!s) return
+  // multi-touch guard: only the pointer that started the gesture may
+  // drive a live drag/resize/connect/marquee — extra contacts ignored
+  const busy = s.drag || s.resize || s.connect || s.marquee
+  if (busy && ov._activePid != null && e.pointerId !== ov._activePid) return
   const { sx, sy } = evPos(ov, e)
   const p = pagePt(ov, sx, sy)
   if (!p) return
@@ -715,4 +719,212 @@ function cmapChromeHitLocal(ov, sx, sy) {
     }
   }
   return null
+}
+
+// ---------- universele select-modus (WP-TOUCH-AND-UNIVERSAL-SELECTION-01) ------
+// De QD-'select'-tool activeert de unified select-laag van de
+// MathOverlay; cmapNodes zijn daar FIRST-CLASS objecten. Deze helpers
+// stellen de cmap-runtime state beschikbaar zonder de 'cmap'-modus
+// (plus/grip/inline-editor) te forceren: selecteren, sleepen, resizen,
+// marquee en context zijn universeel; inhoud bewerken loopt via
+// dubbelklik of het cmap-menu.
+
+// Live cmap-selectie als platte [{mapId,nodeId}] voor de
+// SelectionCoordinator ('c'-refs).
+export function cmapRefs(ov) {
+  const s = ov._cmap
+  if (!s?.sel?.size) return []
+  const out = []
+  for (const [mapId, ids] of s.sel) {
+    for (const nodeId of ids) out.push({ mapId, nodeId })
+  }
+  return out
+}
+
+// Is er een lopend cmap-gebaar (sleep/resize/connect)? De unified
+// select-laag routeert pointer-events hierheen zolang dit waar is.
+export function cmapGestureActive(ov) {
+  const s = ov._cmap
+  return !!(s && (s.drag || s.resize || s.connect))
+}
+
+// Hit-test voor de universele select-laag. Retourneert:
+//   {kind:'resize', map, node, dir}  — resize-handle van een
+//     GSELECTEERDE node (8 grepen, zelfde hitbox als cmap-modus)
+//   {kind:'node', map, node}         — node-rect (topmost)
+//   null                             — geen cmap-interactie hier
+// Plus/grip blijven 'cmap'-modus-affordances; in select-modus zijn
+// alleen manipulatie-handles (resize) universeel.
+export function cmapSelectHit(ov, sx, sy) {
+  const s = cmapState(ov)
+  const maps = mapsOf(ov)
+  if (!maps.length) return null
+  // 1) resize-handles van geselecteerde nodes (schermpx, zoals
+  //    cmapChromeHitLocal maar alleen het resize-deel)
+  for (const [mapId, ids] of s.sel) {
+    const map = maps.find((m) => m.id === mapId)
+    if (!map) continue
+    for (const nodeId of ids) {
+      const node = (map.nodes || []).find((n) => n.id === nodeId)
+      if (!node) continue
+      const cp = cmapChromePoints(ov, node)
+      if (!cp) continue
+      for (const [dir, hp] of Object.entries(cp.handles)) {
+        if (Math.hypot(sx - hp.x, sy - hp.y) <= 6) {
+          return { kind: 'resize', map, node, dir }
+        }
+      }
+    }
+  }
+  // 2) node-hit in paginacoördinaten
+  const p = pagePt(ov, sx, sy)
+  if (!p) return null
+  const hit = cmapNodeAtPage(maps, p.x, p.y)
+  return hit ? { kind: 'node', map: hit.map, node: hit.node } : null
+}
+
+// Selectie-primitieven voor de unified laag. De domein-overstijgende
+// "klap naar één object"-regel (QD+math+cmap leegmaken) blijft de
+// verantwoordelijkheid van de aanroeper; hier alleen cmap-state.
+export function cmapSelHas(ov, mapId, nodeId) {
+  return !!cmapState(ov).sel.get(mapId)?.has(nodeId)
+}
+
+// Shift-klik: toggle binnen de cmap-selectie, andere domeinen
+// ongemoeid (additief).
+export function cmapSelToggle(ov, mapId, nodeId) {
+  const s = cmapState(ov)
+  const ids = selGet(s, mapId)
+  ids.has(nodeId) ? ids.delete(nodeId) : ids.add(nodeId)
+  if (!ids.size) s.sel.delete(mapId)
+}
+
+// Gewone klik: cmap-selectie klapt naar dit ene node. De aanroeper
+// wist vooraf QD- en math-selectie (single-domain-convergentie).
+export function cmapSelSet(ov, mapId, nodeId) {
+  const s = cmapState(ov)
+  s.sel.clear()
+  selGet(s, mapId).add(nodeId)
+}
+
+// Start een node-sleep voor de HELE cmap-selectie (zelfde deferred
+// gesture als cmapDown: drempel 4px, tok pas bij echte sleep).
+export function cmapBeginNodeDrag(ov, sx, sy, p) {
+  const s = cmapState(ov)
+  s.drag = {
+    started: false, moved: false, tok: null, entries: null,
+    last: { x: p.x, y: p.y }, sx0: sx, sy0: sy,
+  }
+}
+
+// Start een resize van één node (8-richtingen), base-snapshot voor
+// drift-vrije cumulatieve deltas — identiek aan cmapDown's tak.
+export function cmapBeginResize(ov, map, node, dir, p) {
+  const s = cmapState(ov)
+  const page = pageOf(ov)
+  s.resize = {
+    mapId: map.id, nodeId: node.id, dir,
+    tok: page ? beginConceptGesture(page) : null,
+    base: { x: node.x, y: node.y, w: node.w, h: node.h, font: nodeFont(node) },
+    p0: { x: p.x, y: p.y }, moved: false,
+  }
+}
+
+// Marquee-hit over cmap-nodes voor de UNIFIED rubberrect (page-
+// coördinaten {x,y,w,h}). Retourneert Map<mapId, Set<nodeId>>.
+export function cmapMarqueeHits(ov, rect) {
+  const out = new Map()
+  const x2 = rect.x + rect.w, y2 = rect.y + rect.h
+  for (const map of mapsOf(ov)) {
+    const ids = new Set()
+    for (const n of map.nodes || []) {
+      const nr = nodeRect(n)
+      if (nr.x <= x2 && nr.x2 >= rect.x && nr.y <= y2 && nr.y2 >= rect.y) ids.add(n.id)
+    }
+    if (ids.size) out.set(map.id, ids)
+  }
+  return out
+}
+
+// Snapshot/herstel van de cmap-selectie voor marquee base/additief.
+export function cmapSelSnapshot(ov) {
+  return snapshotSel(cmapState(ov))
+}
+export function cmapSelRestore(ov, snap) {
+  const s = cmapState(ov)
+  s.sel = new Map()
+  for (const [k, v] of snap || []) s.sel.set(k, new Set(v))
+}
+export function cmapSelAssign(ov, map) {
+  cmapState(ov).sel = map instanceof Map
+    ? new Map([...map].map(([k, v]) => [k, new Set(v)]))
+    : new Map()
+}
+
+// Ctrl+A: alle cmap-nodes selecteren (maps zonder nodesoverslaan).
+export function cmapSelectAll(ov) {
+  const s = cmapState(ov)
+  s.sel.clear()
+  for (const map of mapsOf(ov)) {
+    if (!map.nodes?.length) continue
+    const ids = selGet(s, map.id)
+    for (const n of map.nodes) ids.add(n.id)
+  }
+}
+
+// Aantal geselecteerde cmap-nodes (voor chip/acties).
+export function cmapSelCount(ov) {
+  return selCount(cmapState(ov))
+}
+
+// Geselecteerde cmap-nodes als [{map, node}] — voor mixed translate/
+// delete/duplicate over domeinen. Leeft op de live maps-array.
+export function cmapSelNodes(ov) {
+  const out = []
+  for (const map of mapsOf(ov)) {
+    const ids = ov._cmap?.sel.get(map.id)
+    if (!ids?.size) continue
+    for (const n of map.nodes || []) if (ids.has(n.id)) out.push({ map, node: n })
+  }
+  return out
+}
+
+// JSON-snapshot van maps[] voor 'x'-history entries (cBefore/cAfter).
+export function cmapMapsJson(ov) {
+  return JSON.stringify(mapsOf(ov) || [])
+}
+
+// Directe mutatie ZONDER eigen history-entry — voor composed 'x'-
+// commits (mixed drag/delete/duplicate). Herstel via restoreConceptMaps.
+export function cmapRemoveNodesDirect(maps, pairs) {
+  // pairs: [{map, node}] — removeConceptNode op de live maps
+  for (const { map, node } of pairs) {
+    if (map && node) removeConceptNode(map, node.id)
+  }
+}
+
+// Directe duplicatie zonder history-entry; returned de kopie-ids per
+// map voor selectiestaat-herstel. dx/dy in paginacoördinaten.
+export function cmapDuplicateNodesDirect(maps, pairs, dx, dy) {
+  const byMap = new Map()
+  for (const { map, node } of pairs) {
+    if (!byMap.has(map)) byMap.set(map, [])
+    byMap.get(map).push(node.id)
+  }
+  const copies = []
+  for (const [map, ids] of byMap) {
+    const r = duplicateConceptNodes(map, ids, dx, dy)
+    for (const n of r?.nodes || []) copies.push({ mapId: map.id, id: n.id })
+  }
+  return copies
+}
+
+// Single-domain cmap delete/duplicate voor de unified select-laag —
+// wrappers om de cmap-modus-privates met dezelfde semantics (history
+// via mutateConceptMaps → 'c'-entry, scene-refresh, selection-clear).
+export function cmapDeleteSelection(ov) {
+  cmapDeleteSel(ov)
+}
+export function cmapDuplicateSelection(ov) {
+  cmapDuplicateSel(ov)
 }

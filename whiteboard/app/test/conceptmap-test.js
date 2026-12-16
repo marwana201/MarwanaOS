@@ -388,13 +388,15 @@ async function run() {
     const mo = app.mathOverlay
     const cv = mo.canvas
 
-    report('toolbar-knop #tb-cmap bestaat', !!document.getElementById('tb-cmap'))
-
-    // toolbar-klik → nieuwe map + cmap-modus + editor open
-    document.getElementById('tb-cmap').click()
+    // Conceptmap staat in het echte product in het QD-invoegmenu
+    // (geoExtras); #tb-cmap is alleen een test-local dom-element.
+    // Het menu-pad en insertConceptMapAtViewCenter zijn identiek —
+    // hier direct aangeroepen (zelfde als menu-onSelect).
+    insertConceptMapAtViewCenter(mo)
     await sleep(30)
     report('klik → cmap-modus', mo.mode === 'cmap')
-    report('klik → map aangemaakt', mapsOf(page).length === 1)
+    report('klik → map aangemaakt', mapsOf(page).length === 1,
+      `maps=${mapsOf(page).length} pid=${page.page_id} ovpid=${mo.hooks.getPage?.()?.page_id}`)
     report('klik → editor open', !!document.querySelector('.cmap-editor'))
     report('klik → node geselecteerd', cmapState(mo).sel.size === 1)
 
@@ -413,7 +415,8 @@ async function run() {
     ptr('pointerdown', cv, plusPos.x, plusPos.y); await sleep(10)
     ptr('pointerup', cv, plusPos.x, plusPos.y); await sleep(20)
     const nodes1 = allNodes(page)
-    report('plus → extra node', nodes1.length === 2, `nodes=${nodes1.length}`)
+    report('plus → extra node', nodes1.length === 2,
+      `nodes=${nodes1.length} maps=${mapsOf(page).length} ids=${nodes1.map((n) => n.id).join(',')}`)
     report('plus → automatische verbinding', allConns(page).length === 1)
     const newNode = nodes1.find((n) => n.id !== n0.id)
     report('plus → nieuw blok rechts', newNode && newNode.x >= n0.x + n0.w - 1)

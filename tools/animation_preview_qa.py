@@ -646,11 +646,53 @@ JSON.stringify(((window.__mathAnimationPreview.store.runtime.spec
                           and pb_v.startswith("PB = ")
                           and pa_v[5:] == pb_v[5:],
                           f"PA={pa_v} PB={pb_v}")
+                    # WP-23D: geen reveal-ghost meer — de
+                    #constraints maken de lijn exact correct,
+                    # dus een ghost zou visueel samenvallen.
                     ghost = eval_js(window, """
 (() => { const s = window.__mathAnimationPreview.store;
   return s.extraEntities.has('cxg_bisector') })()""")
-                    check("ghost bisector revealed", ghost is True)
+                    check("no coinciding ghost bisector", ghost is False)
                     save_shot(window, "09_construct_done")
+
+                    # WP-23E: class_question — klassikale vraag
+                    # pauzeert zonder individuele invoer; de
+                    # docent gaat verder via 'Verder ▸'.
+                    cq_at = eval_js(window, """
+(() => { const s = window.__mathAnimationPreview.store;
+  const q = (s.runtime.spec.interactions||[])
+    .find(i => i.type === 'class_question');
+  return q ? q.at_ms : null })()""")
+                    if cq_at is not None:
+                        eval_js(window, f"""
+(() => {{ const s = window.__mathAnimationPreview.store;
+  s.playback.seek({int(cq_at) - 200}); s.playback.play();
+  return 1 }})()""")
+                        ok_cq = wait_for(window, """
+!!document.querySelector('.math-class-question')""", 15)
+                        check("class question panel appears",
+                              ok_cq)
+                        if ok_cq:
+                            has_go = eval_js(window, """
+[...document.querySelectorAll(
+  '.math-class-question button')]
+  .some(b => /Verder/.test(b.textContent))""")
+                            check("class question has Verder "
+                                  "button (no choices)",
+                                  has_go is True)
+                            eval_js(window, """
+(() => { const b = [...document.querySelectorAll(
+    '.math-class-question button')]
+    .find(x => /Verder/.test(x.textContent));
+  if (b) b.dispatchEvent(new MouseEvent('click',
+    {bubbles:true})); return 1 })()""")
+                            time.sleep(0.4)
+                            resumed = eval_js(window, """
+(() => { const s = window.__mathAnimationPreview.store;
+  return s.playback.playing })()""")
+                            check("class question resumes "
+                                  "playback", resumed is True)
+                            save_shot(window, "10b_class_question")
 
                     # WP-23B: begripscontrole — predict-panel op
                     # 9500ms, kies het correcte antwoord.
@@ -673,6 +715,37 @@ JSON.stringify(((window.__mathAnimationPreview.store.runtime.spec
                         check("predict panel appears",
                               ok_pr)
                         if ok_pr:
+                            # WP-23F: docent-seek via het command-pad
+                            # (playhead/prev/next/scene-chip) sluit
+                            # een open transient panel; unresolved
+                            # → bij terugseek heractiveert hij.
+                            dism = eval_js(window, f"""
+(() => {{ const s = window.__mathAnimationPreview.store;
+  const ic = window.__mathAnimationPreview.getInteractions();
+  const before = ic ? ic.panelKind : null;
+  s.command({{command:'seek', payload:{{value: 0}}}});
+  const after = ic ? {{kind: ic.panelKind,
+    panel: !!document.querySelector(
+      '.math-interaction-panel:not(.math-construct-panel)')}} : null;
+  s.playback.seek({int(pred_at) - 200}); s.playback.play();
+  return JSON.stringify({{before, after}}) }})()""")
+                            try:
+                                dism = json.loads(dism or "{}")
+                            except Exception:
+                                dism = {}
+                            check("teacher seek dismisses panel",
+                                  dism.get("before") == "qa"
+                                  and (dism.get("after") or {})
+                                  .get("kind") is None
+                                  and (dism.get("after") or {})
+                                  .get("panel") is False,
+                                  str(dism)[:120])
+                            ok_pr2 = wait_for(window, """
+[...document.querySelectorAll(
+  '.math-interaction-panel:not(.math-construct-panel) button')]
+  .some(b => /PA = PB/.test(b.textContent))""", 15)
+                            check("unresolved predict refires after "
+                                  "seek-back", ok_pr2)
                             ans = eval_js(window, """
 (() => { const btns = [...document.querySelectorAll(
     '.math-interaction-panel button')];
@@ -684,9 +757,79 @@ JSON.stringify(((window.__mathAnimationPreview.store.runtime.spec
                             check("correct answer clickable",
                                   "ok:" in str(ans), str(ans)[:100])
                             save_shot(window, "10_predict_answer")
+                            # WP-23F: resolved interactie refirede
+                            # NIET bij navigatie — docente seek
+                            # terug voor at_ms + play forward.
+                            eval_js(window, f"""
+(() => {{ const s = window.__mathAnimationPreview.store;
+  s.command({{command:'seek',
+    payload:{{value: {int(pred_at) - 300}}}}});
+  s.playback.play(); return 1 }})()""")
+                            time.sleep(2.0)
+                            no_refire = eval_js(window, """
+(() => { const s = window.__mathAnimationPreview.store;
+  const ic = window.__mathAnimationPreview.getInteractions();
+  return JSON.stringify({
+    pos: Math.round(s.playback.position),
+    resolved: ic ? ic.resolved.size : -1,
+    qaPanel: !!document.querySelector(
+      '.math-interaction-panel:not(.math-construct-panel)') })
+})()""")
+                            try:
+                                no_refire = json.loads(no_refire or "{}")
+                            except Exception:
+                                no_refire = {}
+                            check("resolved predict does not refire "
+                                  "on navigation",
+                                  no_refire.get("qaPanel") is False
+                                  and (no_refire.get("pos") or 0)
+                                  > int(pred_at),
+                                  str(no_refire)[:120])
                     eval_js(window, """
 (() => { const s = window.__mathAnimationPreview.store;
   s.playback.pause(); return 1 })()""")
+
+                    # WP-23D: volledige replay-reset — stop moet
+                    # constructie, answers en extraEntities
+                    # volledig wissen; play start opnieuw.
+                    rst = eval_js(window, """
+(() => { const s = window.__mathAnimationPreview.store;
+  const ic = window.__mathAnimationPreview.getInteractions();
+  s.command({command:'stop'});
+  return JSON.stringify({
+    pos: s.playback.position,
+    playing: s.playback.playing,
+    built: s.extraEntities ? s.extraEntities.size : -1,
+    construct: !!(ic && ic.construct),
+    resolved: ic ? ic.resolved.size : -1,
+    fired: ic ? ic.fired.size : -1 }) })()""")
+                    try:
+                        rst = json.loads(rst or "{}")
+                    except Exception:
+                        rst = {}
+                    check("replay: stop resets position",
+                          rst.get("pos") == 0
+                          and rst.get("playing") is False,
+                          str(rst)[:120])
+                    check("replay: construct state cleared",
+                          rst.get("construct") is False
+                          and rst.get("built") == 0,
+                          str(rst)[:120])
+                    check("replay: answers cleared",
+                          rst.get("resolved") == 0
+                          and rst.get("fired") == 0,
+                          str(rst)[:120])
+                    # replay: construct moet opnieuw kunnen starten
+                    eval_js(window, """
+(() => { const s = window.__mathAnimationPreview.store;
+  s.playback.seek(3700); s.playback.play(); return 1 })()""")
+                    ok_re = wait_for(window, """
+(() => { const ic = window.__mathAnimationPreview
+  .getInteractions();
+  return !!(ic && ic.construct && !ic.construct.done)
+    })()""", 15)
+                    check("replay: construct refires", ok_re)
+                    save_shot(window, "11_replay_construct")
 
         # 10. console-fouten tijdens interacties
         errs = eval_js(window, "JSON.stringify(window.__qaErrors||[])")

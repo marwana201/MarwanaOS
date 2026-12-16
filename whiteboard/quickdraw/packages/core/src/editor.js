@@ -13,6 +13,9 @@ import { boundsUnion, boundsExpand, boundsContain, clamp, rotWith } from './geom
 
 const ZOOM_MIN = 0.05
 const ZOOM_MAX = 8
+// tweevinger-classificatie: pas na deze cumulatieve evidente beweging
+// (css-px) wordt pan vs pinch beslist — kleine ruis deciding nooit
+const PINCH_CLASSIFY_PX = 14
 const HANDLE = 8 // screen px
 const RESIZE_CURSORS = {
   tl: 'nwse-resize', br: 'nwse-resize', tr: 'nesw-resize', bl: 'nesw-resize',
@@ -355,11 +358,19 @@ export class Editor {
   // pointers eligible for the two-finger pinch: in pen mode the pen itself
   // never counts — only fingers steer the camera
   _pinchPoints() {
+    return this._pinchPtrs().map((p) => p.p)
+  }
+  // idem, maar met pointerId's — de pinch-sessie moet de samenstelling
+  // van het paar kunnen detecteren (vinger bij pinch wisselen)
+  _pinchPtrs() {
     const pts = []
     for (const [id, p] of this._pointers) {
       if (this.penMode && this._ptrType.get(id) === 'pen') continue
-      pts.push(p)
+      pts.push({ id, p })
     }
+    // deterministische volgorde: een wisselend paar (3+ vingers) mag de
+    // pinch-basis nooit op map-invoegvolgorde laten schommelen
+    pts.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     return pts
   }
   setStyle(key, value) {
@@ -559,15 +570,27 @@ export class Editor {
     // taken back, it was the start of a zoom, not a mark. While the pen is
     // down in pen mode, landing fingers are a resting palm, never a pinch.
     if (!this.penMode || e.pointerType !== 'pen') {
-      const pp = this._pinchPoints()
+      const pptrs = this._pinchPtrs()
+      const pp = pptrs.map((x) => x.p)
       if (pp.length === 2 && !(this.penMode && this._penDown)) {
         this._abortForPinch()
         const [a, b] = pp
         this.session = {
           type: 'pinch',
+          ids: pptrs.slice(0, 2).map((x) => x.id),
           dist: Math.hypot(a.x - b.x, a.y - b.y),
           center: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
           cam: { ...this.camera },
+          // tweefinger-classificatie (WP-TOUCH-01): pan en zoom zijn
+          // exclusieve modi. De eerste PINCH_CLASSIFY_PX aan évidente
+          // beweging beslist (afstand = pinch, middelpunt = pan); daarna
+          // is de modus sticky — kleine meetruis zoomt nooit per ongeluk.
+          mode: null,          // null | 'pan' | 'pinch'
+          z: this.camera.z,    // huidige (bevroren) zoom
+          ez: 0, ep: 0,        // gecumuleerde evidente px per modality
+          prevDist: null, prevCenter: null,
+          anchor: null, pAnchor: null, // pinch: vast zoom-middelpunt
+          zAtMode: 0, distAtMode: 0,
         }
         return
       }
@@ -623,16 +646,67 @@ export class Editor {
 
     switch (ss.type) {
       case 'pinch': {
-        const pp = this._pinchPoints()
-        if (pp.length < 2) return
-        const [a, b] = pp
+        const pptrs = this._pinchPtrs()
+        if (pptrs.length < 2) return
+        const [a, b] = pptrs.slice(0, 2).map((x) => x.p)
         const dist = Math.hypot(a.x - b.x, a.y - b.y) || 1
         const center = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
-        const z = clamp(ss.cam.z * (dist / ss.dist), ZOOM_MIN, ZOOM_MAX)
-        // keep the page point under the initial pinch center pinned, then pan
-        // with the center as it travels
-        const p0 = { x: ss.center.x / ss.cam.z - ss.cam.x, y: ss.center.y / ss.cam.z - ss.cam.y }
-        this.setCamera({ z, x: center.x / z - p0.x, y: center.y / z - p0.y })
+        // paar-wissel (vinger toegevoegd/verwijderd bij 3+ contacten): de
+        // pinch-basis herankeren zodat dist/center niet.springen
+        const ids = pptrs.slice(0, 2).map((x) => x.id)
+        if (ss.ids && (ids[0] !== ss.ids[0] || ids[1] !== ss.ids[1])) {
+          ss.ids = ids
+          ss.prevDist = null
+          ss.prevCenter = null
+          if (ss.mode === 'pinch') {
+            ss.zAtMode = this.camera.z
+            ss.distAtMode = dist
+            ss.anchor = { ...center }
+            ss.pAnchor = this.screenToPage(center.x, center.y)
+          }
+        }
+
+        // voldoe classif: evid-verzameling (pan = center-reis,
+        // pinch = afstand-verandering). Uitsluitend de eerste die de
+        // drempel haalt; de verliezer wordt deze sessie niet meer
+        // honor (geen pan+zoom tegelijk, geen oscillatie).
+        if (ss.prevDist != null) {
+          ss.ez += Math.abs(dist - ss.prevDist)
+          ss.ep += Math.hypot(center.x - ss.prevCenter.x, center.y - ss.prevCenter.y)
+        }
+        ss.prevDist = dist
+        ss.prevCenter = center
+        if (!ss.mode && (ss.ez > PINCH_CLASSIFY_PX || ss.ep > PINCH_CLASSIFY_PX)) {
+          ss.mode = ss.ez >= ss.ep ? 'pinch' : 'pan'
+          if (ss.mode === 'pinch') {
+            // zoom-middelpunt: het pagina-punt onder het huidige
+            // middelpunt blijft pinned — zoom zonder mee-verplaatsing
+            ss.anchor = { ...center }
+            const ap = this.screenToPage(center.x, center.y)
+            ss.pAnchor = ap
+            ss.zAtMode = this.camera.z
+            ss.distAtMode = dist
+          }
+        }
+
+        let z = ss.z
+        let cx, cy
+        if (ss.mode === 'pinch' && ss.anchor) {
+          // zoom rond het stabiele middelpunt; centre travel negeert
+          const dz = ss.distAtMode ? dist / ss.distAtMode : 1
+          z = clamp(ss.zAtMode * dz, ZOOM_MIN, ZOOM_MAX)
+          cx = ss.anchor.x / z - ss.pAnchor.x
+          cy = ss.anchor.y / z - ss.pAnchor.y
+        } else {
+          // pan/onbeslist: zoom bevroren, middelpunt volgt de vingers —
+          // het initiële pagina-punt blijft onder de middelpunt
+          const p0 = { x: ss.center.x / ss.cam.z - ss.cam.x, y: ss.center.y / ss.cam.z - ss.cam.y }
+          z = ss.z
+          cx = center.x / z - p0.x
+          cy = center.y / z - p0.y
+        }
+        ss.z = z
+        this.setCamera({ z, x: cx, y: cy })
         return
       }
       case 'panning': {
@@ -708,7 +782,14 @@ export class Editor {
     const ss = this.session
     if (!ss) return
     if (ss.type === 'pinch') {
-      if (this._pinchPoints().length < 2) this.session = null
+      const rest = this._pinchPtrs()
+      if (rest.length >= 2) return // coupleert verder (pair re-ankert in move)
+      // één vinger over: ga naadloos over in pan i.p.v. de vinger te
+      // negeren tot hij-ligt — geen "dode" Sleep na een pinch
+      const last = rest.length === 1 && this._ptrType.get(rest[0].id) === 'touch'
+        ? rest[0].p : null
+      this.session = last ? { type: 'panning', last: { ...last } } : null
+      if (last) this._syncCursor('grabbing')
       return
     }
     // a palm lift in pen mode must not end the pen's live stroke

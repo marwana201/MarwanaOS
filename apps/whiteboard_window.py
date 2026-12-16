@@ -98,7 +98,13 @@ def _own_hwnd():
         def _cb(hwnd, _lp):
             wpid = ctypes.c_ulong(0)
             user32.GetWindowThreadProcessId(hwnd, ctypes.byref(wpid))
-            if wpid.value != pid or user32.GetWindow(hwnd, 4):
+            # GEEN GetWindow(GW_OWNER)-filter: _apply_owner_once zet
+            # GWLP_HWNDPARENT (=owner) op dit venster, waarna een
+            # owner-check het voor élke latere call onvindbaar maakt —
+            # frame-apply en de first-show bleven dan falen en de
+            # maximize()-fallback dekte de MarwanaOS-taakbalk. pid+titel
+            # is binnen dit single-window proces al uniek.
+            if wpid.value != pid:
                 return True
             n = user32.GetWindowTextLengthW(hwnd)
             if not n:
@@ -746,6 +752,34 @@ class _Handler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if self.path == "/__wb_animlib" or \
+                self.path.startswith("/__wb_animlib?"):
+            # ANIMATION_24D: standalone animatiebibliotheek —
+            # read-only lijst; ?id=… levert de volledige spec voor
+            # invoeging. Zelfde localhost-contract als de rest.
+            from urllib.parse import urlparse, parse_qs
+            qs = parse_qs(urlparse(self.path).query)
+            eid = (qs.get("id") or [""])[0]
+            try:
+                from core import animation_library as alib
+                if eid:
+                    entry = alib.get(eid)
+                    body = json.dumps(
+                        {"ok": entry is not None,
+                         "entry": entry}).encode()
+                else:
+                    items = alib.list_entries()
+                    body = json.dumps(
+                        {"ok": True, "items": items}).encode()
+            except Exception as exc:
+                body = json.dumps({"ok": False,
+                                   "error": str(exc)}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path == "/__wb_pending":
             with _pending_lock:
                 items = _pending[:]
@@ -872,6 +906,34 @@ class _Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         global _shown_once
+        if self.path == "/__wb_animlib":
+            # ANIMATION_24E: beheer-acties op de bibliotheek —
+            # {"action":"rename"|"delete", "id":…, "name":…}.
+            # Alleen deze twee acties; de spec zelf is read-only
+            # via GET (invoeging maakt een snapshot).
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                data = json.loads(self.rfile.read(n) or b"{}")
+                from core import animation_library as alib
+                action = data.get("action")
+                eid = str(data.get("id") or "")
+                if action == "rename":
+                    entry = alib.rename(eid, str(data.get("name") or ""))
+                    ok = entry is not None
+                elif action == "delete":
+                    ok = alib.delete(eid)
+                else:
+                    ok = False
+                body = json.dumps({"ok": ok}).encode()
+            except Exception as exc:
+                body = json.dumps({"ok": False,
+                                   "error": str(exc)}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path == "/__wb_geometry":
             # Live werkgebied-update van de shell (rect wijzigde na
             # spawn, of warmup-host had geen env). Sla op en pas direct

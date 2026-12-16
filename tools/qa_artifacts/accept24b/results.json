@@ -1,0 +1,107 @@
+[
+ {
+  "check": "wb host bereikbaar",
+  "ok": true,
+  "detail": ""
+ },
+ {
+  "check": "lesdocument actief",
+  "ok": true,
+  "detail": "Les: de loodrechte middellijn"
+ },
+ {
+  "check": "5 dia's",
+  "ok": true,
+  "detail": "['01 — Introductie', '02 — Verkenning', '03 — Animatie', '04 — Redenering', '05 — Conclusie']"
+ },
+ {
+  "check": "exact 1 animatie, op dia 3",
+  "ok": true,
+  "detail": "[2]"
+ },
+ {
+  "check": "overlay getoond",
+  "ok": true,
+  "detail": ""
+ },
+ {
+  "check": "embed geïnitialiseerd",
+  "ok": true,
+  "detail": ""
+ },
+ {
+  "check": "duur > 0",
+  "ok": true,
+  "detail": "{\"dur\":12000}"
+ },
+ {
+  "check": "play werkt",
+  "ok": true,
+  "detail": ""
+ },
+ {
+  "check": "pause werkt",
+  "ok": true,
+  "detail": ""
+ },
+ {
+  "check": "construct-paneel verschijnt",
+  "ok": false,
+  "detail": "panels=0"
+ },
+ {
+  "check": "class_question-paneel verschijnt",
+  "ok": true,
+  "detail": "panels=1"
+ },
+ {
+  "check": "stop reset naar 0",
+  "ok": true,
+  "detail": "pos=0"
+ },
+ {
+  "check": "replay refire class_question (reset schoon)",
+  "ok": true,
+  "detail": "panels=1"
+ },
+ {
+  "check": "Escape sluit presentatie",
+  "ok": false,
+  "detail": ""
+ },
+ {
+  "check": "heropenen werkt",
+  "ok": true,
+  "detail": ""
+ },
+ {
+  "check": "backdrop-sluit werkt",
+  "ok": true,
+  "detail": ""
+ },
+ {
+  "check": "X-knop sluit",
+  "ok": true,
+  "detail": ""
+ },
+ {
+  "check": "overlay verdwijnt op alle andere dia's",
+  "ok": true,
+  "detail": "[True, True, True, True]"
+ },
+ {
+  "check": "object intact na paginacyclus",
+  "ok": true,
+  "detail": ""
+ },
+ {
+  "check": "herpresentatie na paginacyclus init",
+  "ok": true,
+  "detail": ""
+ },
+ {
+  "check": "position_ms gesynchroniseerd",
+  "ok": true,
+  "detail": "pos=4200"
+ }
+]

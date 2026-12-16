@@ -328,6 +328,7 @@ export class LibraryView {
     this.el = null
     this.level = null        // null=home | {bookId} | {bookId,chapterId}
     this.query = ''
+    this.selected = new Set() // docIds — multi-select voor bulk-acties
     this._drag = null
     this._menu = null
     this._modal = null
@@ -348,6 +349,7 @@ export class LibraryView {
 
   hide() {
     this._closeMenu(); this._closeModal()
+    this.selected.clear()
     if (this.el) { this.el.remove(); this.el = null }
     document.removeEventListener('keydown', this._onKey)
   }
@@ -356,6 +358,7 @@ export class LibraryView {
     if (this._modal) { this._closeModal(); return }
     if (this._menu) { this._closeMenu(); return }
     if (this.query) { this.query = ''; this.render(); return }
+    if (this.selected.size) { this.selected.clear(); this.render(); return }
     if (this.level?.chapterId) { this.level = { bookId: this.level.bookId }; this.render(); return }
     if (this.level?.bookId) { this.level = null; this.render(); return }
     this.hide() // home → terug naar het bord
@@ -465,9 +468,10 @@ export class LibraryView {
   }
 
   // generieke kaart/rij met ⋯-menu
-  _itemShell({ kind, id, title, sub, onOpen, menu, draggable = true }) {
+  _itemShell({ kind, id, title, sub, onOpen, menu, draggable = true, selectable = false }) {
     const it = this._el('div', 'lib-item')
     it.dataset.kind = kind; it.dataset.id = id
+    if (selectable && this.selected.has(id)) it.classList.add('selected')
     if (draggable) {
       it.draggable = true
       it.addEventListener('dragstart', (e) => {
@@ -477,6 +481,31 @@ export class LibraryView {
         it.classList.add('dragging')
       })
       it.addEventListener('dragend', () => { this._drag = null; it.classList.remove('dragging'); this._clearDropMarks() })
+    }
+    if (selectable) {
+      const sel = this._el('label', 'lib-sel')
+      const cb = document.createElement('input')
+      cb.type = 'checkbox'
+      cb.checked = this.selected.has(id)
+      cb.title = 'Les selecteren'
+      cb.setAttribute('aria-label', 'Les selecteren')
+      // checkbox is eigen control: geen open-trigger, geen drag-start
+      cb.addEventListener('click', (e) => e.stopPropagation())
+      cb.addEventListener('change', () => {
+        if (cb.checked) this.selected.add(id); else this.selected.delete(id)
+        // zelfde les kan op home twee keer staan (recent + losse les) —
+        // houd álle instanties visueel en qua checkbox synchroon
+        const on = this.selected.has(id)
+        this.el?.querySelectorAll(`.lib-item[data-kind="lesson"][data-id="${id}"]`)
+          .forEach((el) => {
+            el.classList.toggle('selected', on)
+            const c = el.querySelector('.lib-sel input')
+            if (c) c.checked = on
+          })
+        this._syncSelBar()
+      })
+      sel.appendChild(cb)
+      it.appendChild(sel)
     }
     const main = this._el('button', 'lib-item-main')
     main.type = 'button'
@@ -530,10 +559,56 @@ export class LibraryView {
   render() {
     if (!this.el) return
     this.el.innerHTML = ''
-    if (this.query.trim()) { this._renderSearch(); return }
-    if (this.level?.chapterId) { this._renderChapter(); return }
-    if (this.level?.bookId) { this._renderBook(); return }
+    // selectie opschonen van docIds die niet meer bestaan
+    if (this.selected.size) {
+      const valid = new Set(this._docs().map((d) => d.document_id))
+      for (const id of [...this.selected]) if (!valid.has(id)) this.selected.delete(id)
+    }
+    if (this.query.trim()) { this._renderSearch(); this._syncSelBar(); return }
+    if (this.level?.chapterId) { this._renderChapter(); this._syncSelBar(); return }
+    if (this.level?.bookId) { this._renderBook(); this._syncSelBar(); return }
     this._renderHome()
+    this._syncSelBar()
+  }
+
+  // ---------- multi-select ----------
+  _selBar() {
+    const bar = this._el('div', 'lib-selbar')
+    bar.appendChild(this._el('span', 'lib-selbar-count',
+      `${this.selected.size} les${this.selected.size === 1 ? '' : 'sen'} geselecteerd`))
+    const mk = (label, cls, fn) => {
+      const b = this._el('button', `btn lib-btn ${cls}`, label)
+      b.type = 'button'
+      b.onclick = fn
+      return b
+    }
+    bar.appendChild(mk('Verwijder…', 'danger', () => this._selDelete()))
+    bar.appendChild(mk('Verplaats naar…', '', () => this._selMove()))
+    bar.appendChild(mk('Wis selectie', '', () => { this.selected.clear(); this.render() }))
+    return bar
+  }
+
+  _syncSelBar() {
+    this.el?.querySelector('.lib-selbar')?.remove()
+    if (this.selected.size && this.el) this.el.appendChild(this._selBar())
+  }
+
+  async _selDelete() {
+    const ids = [...this.selected]
+    if (!ids.length) return
+    const ok = await this._confirm(
+      `${ids.length} les${ids.length === 1 ? '' : 'sen'} verwijderen?`,
+      'De documenten worden definitief uit de bibliotheek verwijderd. Deze actie kan niet ongedaan worden gemaakt.',
+      'Verwijderen')
+    if (!ok) return
+    for (const id of ids) await this.actions.deleteLesson?.(id)
+    this.selected.clear()
+    this.render()
+  }
+
+  _selMove() {
+    const ids = [...this.selected]
+    if (ids.length) this._pickLessonTarget(ids)
   }
 
   _chrome() {
@@ -625,6 +700,7 @@ export class LibraryView {
           sub: r.where ? this._pathOf(r.where) : 'Recente les',
           onOpen: () => this._openLesson(r.id),
           menu: (x, y) => this._lessonMenu(x, y, r.id),
+          selectable: true,
         })
         card.classList.add('lib-card')
         row.appendChild(card)
@@ -676,6 +752,7 @@ export class LibraryView {
           kind: 'lesson', id: l.id, title: l.name, sub: this._fmtDate(l.modified_at),
           onOpen: () => this._openLesson(l.id),
           menu: (x, y) => this._lessonMenu(x, y, l.id),
+          selectable: true,
         }))
       }
       this._makeDroppable(grid, ['lesson'], (d, idx) => {
@@ -701,6 +778,7 @@ export class LibraryView {
           sub: [r.where ? this._pathOf(r.where) : 'Losse les', this._fmtDate(r.modified_at)].filter(Boolean).join(' · '),
           onOpen: () => this._openLesson(r.id),
           menu: (x, y) => this._lessonMenu(x, y, r.id),
+          selectable: true,
         })
         list.appendChild(row)
       }
@@ -801,6 +879,7 @@ export class LibraryView {
         kind: 'lesson', id: l.id, title: l.name, sub: this._fmtDate(l.modified_at),
         onOpen: () => this._openLesson(l.id),
         menu: (x, y) => this._lessonMenu(x, y, l.id),
+        selectable: true,
       }))
     }
     this._makeDroppable(list, ['lesson'], (d, idx) => {
@@ -839,6 +918,7 @@ export class LibraryView {
         kind: 'lesson', id: h.id, title: h.name, sub: h.path,
         onOpen: () => this._openLesson(h.id),
         menu: (x, y) => this._lessonMenu(x, y, h.id),
+        selectable: true,
       }))
     }
     body.appendChild(list)
@@ -1063,7 +1143,8 @@ export class LibraryView {
     this._menuFor(x, y, items)
   }
 
-  async _pickLessonTarget(docId) {
+  async _pickLessonTarget(docIds) {
+    if (!Array.isArray(docIds)) docIds = [docIds]
     const targets = []
     for (const b of this.store.data.books) {
       for (const c of b.chapters) targets.push({ label: `${b.name} › ${c.name}`, chapter: c })
@@ -1074,7 +1155,7 @@ export class LibraryView {
     const dlg = document.createElement('div')
     dlg.className = 'modal lib-modal lib-modal-wide'
     const done = () => wrap.remove()
-    dlg.innerHTML = `<div class="modal-title">Verplaats les naar…</div>` +
+    dlg.innerHTML = `<div class="modal-title">${docIds.length > 1 ? `Verplaats ${docIds.length} lessen naar…` : 'Verplaats les naar…'}</div>` +
       `<div class="lib-picklist">${targets.map((t, i) =>
         `<button class="lib-menu-item" data-i="${i}">${esc(t.label)}</button>`).join('')}</div>` +
       `<div class="modal-actions"><button class="btn lib-btn" data-a="cancel">Annuleren</button></div>`
@@ -1082,7 +1163,7 @@ export class LibraryView {
     dlg.querySelectorAll('[data-i]').forEach((b) => {
       b.onclick = () => {
         const t = targets[Number(b.dataset.i)]
-        this.store.moveLesson(docId, t.chapter ? { chapter: t.chapter } : null)
+        for (const id of docIds) this.store.moveLesson(id, t.chapter ? { chapter: t.chapter } : null)
         done(); this.render()
       }
     })

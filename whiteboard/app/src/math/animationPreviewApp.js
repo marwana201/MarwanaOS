@@ -3,7 +3,7 @@ import { CanvasAnimationRenderer } from './animationRenderer.js'
 import { AnimationInteractions } from './animationInteractions.js'
 import { parseExpr } from './expr.js'
 export class PreviewDocumentStore {
-  constructor (canvas = null, onState = () => {}, onSpec = () => {}) { this.canvas=canvas; this.ctx=canvas?.getContext?.('2d'); this.runtime=null; this.playback=null; this.renderer=new CanvasAnimationRenderer(); this.disposed=false; this.raf=0; this.done=new Set(); this.onState=onState; this.onSpec=onSpec; this.bounds=null; this.extraEntities=new Map() }
+  constructor (canvas = null, onState = () => {}, onSpec = () => {}) { this.canvas=canvas; this.ctx=canvas?.getContext?.('2d'); this.runtime=null; this.playback=null; this.renderer=new CanvasAnimationRenderer(); this.disposed=false; this.raf=0; this.done=new Set(); this.onState=onState; this.onSpec=onSpec; this.bounds=null; this.extraEntities=new Map(); this.resetHooks=[]; this.seekHooks=[] }
   // WP-23: student-geconstrueerde entiteiten (punten/segmenten uit
   // interacties) worden bovenop de playback-state gemerged.
   render () { if (!this.ctx || !this.playback) return; const c=this.canvas; this.ctx.clearRect(0,0,c.width,c.height); const st=this.playback.state(); if(this.extraEntities&&this.extraEntities.size&&st.entities instanceof Map){st.entities=new Map([...st.entities,...this.extraEntities])} this.renderer.render(this.ctx,st,{cam:this._camera(),dpr:1,cfg:null}) }
@@ -47,7 +47,23 @@ export class PreviewDocumentStore {
     return{xmin:x0-pad,xmax:x1+pad,ymin:y0-pad,ymax:y1+pad}
   }
   refit () { this.bounds=this.fitBounds()||this.bounds; this.render() }
-  command ({id, command, payload={}}) { if(this.disposed) throw Error('preview_disposed'); if(id&&this.done.has(id)) return; if(id)this.done.add(id); if(['initialize_preview','update_animation'].includes(command)){assertAnimationSpec(payload.spec);this.playback?.dispose();this.runtime=new AnimationRuntime(payload.spec);this.playback=new AnimationPlayback(this.runtime,1);this.extraEntities.clear();this.bounds=this.fitBounds()||payload.spec.scene?.coordinate_system||null;this.onSpec(payload.spec)} else if(command==='set_parameter'){this.runtime.setParameter(payload.name,payload.value);this.bounds=this.fitBounds()||this.bounds} else if(command==='play')this.playback.play(); else if(command==='pause')this.playback.pause(); else if(command==='stop')this.playback.stop(); else if(command==='seek')this.playback.seek(payload.value); else if(command==='set_speed')this.playback.setSpeed(payload.value); else if(command==='dispose_preview'){this.dispose();return}else throw Error('unknown_command'); this.render(); this.onState(this.state()) }
+  command ({id, command, payload={}}) { if(this.disposed) throw Error('preview_disposed'); if(id&&this.done.has(id)) return; if(id)this.done.add(id); if(['initialize_preview','update_animation'].includes(command)){assertAnimationSpec(payload.spec);this.playback?.dispose();this.runtime=new AnimationRuntime(payload.spec);this.playback=new AnimationPlayback(this.runtime,1);this.extraEntities.clear();this.bounds=this.fitBounds()||payload.spec.scene?.coordinate_system||null;this.onSpec(payload.spec)} else if(command==='set_parameter'){this.runtime.setParameter(payload.name,payload.value);this.bounds=this.fitBounds()||this.bounds} else if(command==='play'){this._maybeReplayReset();this.playback.play()} else if(command==='pause')this.playback.pause(); else if(command==='stop')this._fullReset(); else if(command==='seek'){this.playback.seek(payload.value);for(const fn of this.seekHooks){try{fn()}catch{/* negeer */}}} else if(command==='set_speed')this.playback.setSpeed(payload.value); else if(command==='dispose_preview'){this.dispose();return}else throw Error('unknown_command'); this.render(); this.onState(this.state()) }
+  // WP-23D — één consistente resetstrategie voor de volledige
+  // animatiestatus: playback terug naar 0, parameters naar
+  // spec-defaults, interactie-state (constructie, drag,
+  // predict/choice, extraEntities, panels) via resetHooks,
+  // daarna één render. Replay = zelfde pad.
+  _fullReset () {
+    if (!this.playback) return
+    this.playback.stop()
+    this.runtime?.resetParameters?.()
+    for (const fn of this.resetHooks) { try { fn() } catch { /* negeer */ } }
+  }
+  _maybeReplayReset () {
+    const dur = this.runtime?.duration || 0
+    const pos = this.playback?.position || 0
+    if (pos >= dur - 1) this._fullReset()
+  }
   state () { const st=this.playback?.state?.(); return { time_ms:this.playback?.position || 0, duration_ms:this.runtime?.duration || 0, playing:!!this.playback?.playing, speed:this.playback?.speed || 1, parameters:st?.parameters||{} } }
   start () { if (typeof requestAnimationFrame !== 'function') return; const frame=()=>{if(this.disposed)return;if(this.playback?.playing){this.playback.tick(16);this.render();this.onState(this.state())}this.raf=requestAnimationFrame(frame)};this.raf=requestAnimationFrame(frame) }
   dispose () { this.disposed=true; if(typeof cancelAnimationFrame==='function')cancelAnimationFrame(this.raf); this.playback?.dispose(); this.done.clear() }
@@ -176,4 +192,11 @@ if (typeof document !== 'undefined') {
       syncBuilt:(m)=>{store.extraEntities=m instanceof Map?m:new Map()},
     })
   }
-  const store=new PreviewDocumentStore(document.getElementById('preview'),(s)=>{if(time)time.textContent=`${s.time_ms} / ${s.duration_ms} ms`;if(range){range.max=s.duration_ms||1;range.value=s.time_ms}markScene(s.time_ms||0);syncPlaybackParams(s.parameters||{});interactions?.update?.(s.time_ms||0,s.playing===true)},(spec)=>{buildParams(spec);buildScenes(spec);buildInteractions(spec)}); const bridge=new PreviewBridge(store,{token,onStatus:(state,detail)=>{if(status)status.textContent=detail?`${state}: ${detail}`:state}}); store.start(); bridge.start(); document.getElementById('play')?.addEventListener('click',()=>bridge.send(store.playback?.playing?'pause':'play')); document.getElementById('stop')?.addEventListener('click',()=>bridge.send('stop')); range?.addEventListener('input',()=>bridge.send('seek',{value:Number(range.value)})); document.getElementById('speed')?.addEventListener('change',(e)=>bridge.send('set_speed',{value:Number(e.target.value)})); window.addEventListener('beforeunload',()=>{bridge.stop();interactions?.dispose();store.dispose()}); window.__mathAnimationPreview={store,bridge,getInteractions:()=>interactions} }
+  const store=new PreviewDocumentStore(document.getElementById('preview'),(s)=>{if(time)time.textContent=`${s.time_ms} / ${s.duration_ms} ms`;if(range){range.max=s.duration_ms||1;range.value=s.time_ms}markScene(s.time_ms||0);syncPlaybackParams(s.parameters||{});interactions?.update?.(s.time_ms||0,s.playing===true)},(spec)=>{buildParams(spec);buildScenes(spec);buildInteractions(spec)}); // WP-23D: stop/replay reset de volledige interactie-state
+  store.resetHooks.push(()=>interactions?.reset?.()); store.seekHooks.push(()=>interactions?.dismissPanel?.()); const bridge=new PreviewBridge(store,{token,onStatus:(state,detail)=>{if(status)status.textContent=detail?`${state}: ${detail}`:state}}); store.start(); bridge.start(); document.getElementById('play')?.addEventListener('click',()=>bridge.send(store.playback?.playing?'pause':'play')); document.getElementById('stop')?.addEventListener('click',()=>bridge.send('stop')); range?.addEventListener('input',()=>bridge.send('seek',{value:Number(range.value)})); document.getElementById('speed')?.addEventListener('change',(e)=>bridge.send('set_speed',{value:Number(e.target.value)}));
+  // WP-23E: docente tempo — ‹/› springt tussen de didactische
+  // momenten (timeline-events + interactie-at_ms), zodat de
+  // docent een stap kan herhalen of overslaan zonder te slepen.
+  const stepTimes=()=>{const s=new Set();const sp=store.runtime?.spec||{};(sp.timeline||[]).forEach(e=>{if(Number.isInteger(e?.at_ms))s.add(e.at_ms)});(sp.interactions||[]).forEach(i=>{if(Number.isInteger(i?.at_ms))s.add(i.at_ms)});return[...s].sort((a,b)=>a-b)};
+  const stepBy=(dir)=>{const ts=stepTimes();if(!ts.length)return;const pos=store.playback?.position||0;let t=null;if(dir>0){t=ts.find(x=>x>pos+40)}else{for(let i=ts.length-1;i>=0;i--){if(ts[i]<pos-40){t=ts[i];break}}}if(t!==null)bridge.send('seek',{value:t})};
+  document.getElementById('prevStep')?.addEventListener('click',()=>stepBy(-1));document.getElementById('nextStep')?.addEventListener('click',()=>stepBy(1)); window.addEventListener('beforeunload',()=>{bridge.stop();interactions?.dispose();store.dispose()}); window.__mathAnimationPreview={store,bridge,getInteractions:()=>interactions} }
