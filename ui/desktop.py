@@ -896,6 +896,23 @@ class Desktop:
         ]
         self._apply_tray_visibility()
 
+        # Tutorial targets (Phase 8) — registration only, no behavior
+        # change.  These widgets live as long as the desktop itself;
+        # <Destroy> auto-unregisters them if the shell ever rebuilds.
+        try:
+            from ui.tutorials.widget_targets import tag as _ttag
+            _ttag(self.frame, "desktop.surface", app_id="Desktop",
+                  role="desktop-surface")
+            _ttag(self.taskbar, "desktop.taskbar", app_id="Desktop",
+                  role="taskbar")
+            _ttag(self.start_button, "desktop.start_button",
+                  app_id="Desktop", role="start-button")
+            _ttag(self.search_button, "desktop.search_button",
+                  app_id="Desktop", role="search-button")
+            _ttag(self.home_button, "desktop.home_button",
+                  app_id="Desktop", role="show-desktop")
+        except Exception:
+            pass
 
         # Update notification badge on events — must run on the GUI thread:
         # notification_service publishes from worker threads, and calling
@@ -1988,13 +2005,36 @@ class Desktop:
             except Exception:
                 m = None
             if m is not None:
-                return (rect.left <= m.left + 2 and rect.top <= m.top + 2
-                        and rect.right >= m.right - 2
-                        and rect.bottom >= m.bottom - 2)
-            sw = u32.GetSystemMetrics(0)
-            sh = u32.GetSystemMetrics(1)
-            return (rect.left <= 2 and rect.top <= 2
-                    and rect.right >= sw - 2 and rect.bottom >= sh - 2)
+                covers = (rect.left <= m.left + 2 and rect.top <= m.top + 2
+                          and rect.right >= m.right - 2
+                          and rect.bottom >= m.bottom - 2)
+            else:
+                sw = u32.GetSystemMetrics(0)
+                sh = u32.GetSystemMetrics(1)
+                covers = (rect.left <= 2 and rect.top <= 2
+                          and rect.right >= sw - 2 and rect.bottom >= sh - 2)
+            if not covers:
+                return False
+            # Rect-only is niet genoeg: een GEMAXIMALISEERD venster
+            # bedekt het scherm ook (inclusief onzichtbare resize-rand
+            # ~8px per zijde) — zonder deze check verdween de taskbar
+            # elke keer dat een app gemaximaliseerd was. Echte
+            # fullscreen-oppervlakken (F11, games, whiteboard ⛶) zijn
+            # topmost of borderless; normale vensters hebben
+            # WS_CAPTION/WS_THICKFRAME en zijn niet topmost.
+            try:
+                style = u32.GetWindowLongW(hwnd, -16)    # GWL_STYLE
+                exstyle = u32.GetWindowLongW(hwnd, -20)  # GWL_EXSTYLE
+                WS_CAPTION = 0x00C00000
+                WS_THICKFRAME = 0x00040000
+                WS_EX_TOPMOST = 0x00000008
+                bordered = bool(style & (WS_CAPTION | WS_THICKFRAME))
+                topmost = bool(exstyle & WS_EX_TOPMOST)
+                if bordered and not topmost:
+                    return False
+            except Exception:
+                pass
+            return True
         except Exception:
             return False
 

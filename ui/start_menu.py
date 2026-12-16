@@ -13,7 +13,7 @@ from core.search_engine import SearchResult, search as universal_search
 from core import nav_groups
 from ui import glass
 from ui.design import (
-    ACCENT, animated_hover, font, icon_badge, primary, resolve,
+    ACCENT, font, icon_badge, primary, resolve,
     section_label, style_entry, style_scroll, theme_name, theme_palette,
 )
 from ui.focus import schedule_focus
@@ -143,17 +143,11 @@ class StartMenu:
                     or self._stale:
                 self._stale = False
                 self.render()
-            from ui.motion import slide_rise
-            slide_rise(self._win, dy=10)
+            # Geen open-animatie: direct tonen = instant.
             self._focus_job = schedule_focus(self.search, 30)
             return
         self._build()
         self._position()
-        from ui.motion import slide_rise
-        # VLOEIENDHEID F-14: use shared defaults — step timing derives
-        # from the configured motion speed (~190ms normal) instead of a
-        # hardcoded 3x16ms (~48ms) that ignored the speed preference.
-        slide_rise(self._win, dy=10)
         self._focus_job = schedule_focus(self.search, 30)
 
     def _build(self):
@@ -179,6 +173,16 @@ class StartMenu:
                                    height=44, corner_radius=22)
         style_entry(self.search, font=font("body"))
         self.search.pack(fill="x", padx=22)
+        # Tutorial targets (Phase 8): the menu is transient — each open()
+        # re-registers; <Destroy> auto-unregisters on close.
+        try:
+            from ui.tutorials.widget_targets import tag as _ttag
+            _ttag(self.menu, "desktop.start_menu", app_id="Desktop",
+                  role="start-menu")
+            _ttag(self.search, "desktop.start_menu.search",
+                  app_id="Desktop", role="start-menu-search")
+        except Exception:
+            pass
         from core import text_limits
         text_limits.guard_paste(self.search, "search")
         self.search.bind("<KeyRelease>", self.changed)
@@ -213,8 +217,10 @@ class StartMenu:
         self.render_nav()
         self.render()
         try:
+            # direct=True: pure directe wheel-scroll — geen eased glide,
+            # nul input-lag. Het menu moet aanvoelen als native scroll.
             glass.bind_panel_scroll(
-                self.menu, self.content._parent_canvas)
+                self.menu, self.content._parent_canvas, direct=True)
         except Exception:
             pass
 
@@ -265,9 +271,8 @@ class StartMenu:
                 pass
             self.closing = False
 
-        from ui.motion import slide_drop
-        slide_drop(self._win if self._win is not None else menu,
-                   dy=8, on_done=done)
+        # Geen sluit-animatie: direct verbergen — instant en responsief.
+        done()
 
     def _quick_action(self, parent, label, command):
         btn = ctk.CTkButton(
@@ -353,13 +358,14 @@ class StartMenu:
             return
         self.selected = 0
         # Debounce: rebuilding hundreds of card widgets per keystroke makes
-        # typing feel laggy; wait for a short pause instead.
+        # typing feel laggy; wait for a short pause instead. 80 ms is de
+        # sweet spot — merkbaar direct, nog steeds geen rebuild-storm.
         if self._render_job:
             try:
                 self.menu.after_cancel(self._render_job)
             except Exception:
                 pass
-        self._render_job = self.menu.after(120, self._render_now)
+        self._render_job = self.menu.after(80, self._render_now)
 
     def _render_now(self):
         self._render_job = None
@@ -530,12 +536,6 @@ class StartMenu:
             star.place(relx=1.0, x=-6, y=6, anchor="ne")
 
         self._bind_card_click(cardw, item)
-        animated_hover(
-            cardw,
-            cardw.cget("fg_color"),
-            self._tok("surface_active_hover") if chosen else self._tok("surface_hover"),
-            recursive=True,
-        )
         return cardw
 
     def grid(self, items, highlight=False, meta=None):
@@ -561,9 +561,11 @@ class StartMenu:
                 self._stale = True
                 return
             try:
-                # bigger batches fill the grid faster; 8 keeps the UI
+                # bigger batches fill the grid faster; 24 keeps the UI
                 # responsive while cutting visible fill time ~40%.
-                batch = 14 if getattr(self, "_warming", False) else 8
+                # Warmup (verborgen) mag larger: alles is klaar vóór de
+                # gebruiker het menu ooit opent — "altijd geladen".
+                batch = 28 if getattr(self, "_warming", False) else 12
                 for _ in range(batch):
                     if not queue:
                         return

@@ -448,10 +448,6 @@ def register_builtin_widgets() -> None:
                   permissions=("system_metrics",)),
         # Quick-access launch widgets — explicit buttons only, no
         # background work, no network, no credentials.
-        WidgetDef("ai_access", tr("dl.ai_access"), tr("dl.ai_access_desc"),
-                  "Applications", (0.22, 0.15), min_size=(220, 110),
-                  config_defaults={"app": "MarwanAI"},
-                  permissions=("app_launch",)),
         WidgetDef("notes_access", tr("dl.notes_access"), tr("dl.notes_access_desc"),
                   "Productivity", (0.22, 0.15), min_size=(220, 110),
                   config_defaults={"app": "Notes"},

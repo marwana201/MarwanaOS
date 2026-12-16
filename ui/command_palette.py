@@ -43,6 +43,16 @@ class CommandPalette(ctk.CTkToplevel):
                                   height=44)
         style_entry(self.query, font=font("body"))
         self.query.pack(fill="x", padx=24)
+        # Tutorial targets (Phase 8): the palette is transient — each
+        # open re-registers; <Destroy> auto-unregisters on close.
+        try:
+            from ui.tutorials.widget_targets import tag as _ttag
+            _ttag(self, "desktop.command_palette", app_id="Desktop",
+                  role="command-palette")
+            _ttag(self.query, "desktop.command_palette.query",
+                  app_id="Desktop", role="palette-query")
+        except Exception:
+            pass
         from core import text_limits
         text_limits.guard_paste(self.query, "search")
         self.query.bind("<KeyRelease>", self.refresh)

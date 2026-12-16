@@ -467,7 +467,7 @@ def panel_scroll_active() -> bool:
         return False
 
 
-def bind_panel_scroll(container, canvas):
+def bind_panel_scroll(container, canvas, *, direct=False):
     """Mouse-wheel scrolling for popup panels — works over EVERY widget.
 
     Bound ONCE on the panel's toplevel: Tk dispatch runs widget → class
@@ -476,6 +476,11 @@ def bind_panel_scroll(container, canvas):
     binds silently died on refresh, which made scroll feel different
     per panel). Returning "break" stops CTkScrollableFrame's own
     ``bind_all("<MouseWheel>")`` handler so exactly one scroll fires.
+
+    ``direct=True`` skips the eased glide entirely: every wheel delta is
+    applied instantly (100% direct + 0% animation). That is the most
+    responsive mode — zero input lag, no trailing motion — and is used
+    by panels that must feel native (start menu).
     """
     try:
         import customtkinter as ctk
@@ -561,6 +566,18 @@ def bind_panel_scroll(container, canvas):
                 return "break"
             view_frac = max(0.001, bottom - top)
             max_top = max(0.0, 1.0 - view_frac)
+
+            if direct:
+                # Direct mode: elke delta wordt direct toegepast — geen
+                # animatie-job, geen na-loop, nul input-lag.
+                px = -float(event.delta) * (_PX_PER_NOTCH / 120.0)
+                try:
+                    canvas.yview_moveto(_clamp01(
+                        min(max_top, max(0.0, top + px / height))))
+                    _mark_scroll()
+                except Exception:
+                    pass
+                return "break"
 
             st = _state
             if st["job"] is None:
