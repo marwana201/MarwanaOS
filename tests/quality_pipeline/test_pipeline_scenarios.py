@@ -143,4 +143,7 @@ rc = ti.run_quality_pipeline("m-cancel", "Bereken 12*8.", "12*8 = 96.",
 check("E10 annulering -> error", "geannuleerd" in (rc.error or "").casefold())
 
 print(f"\n=== {PASS} PASS / {FAIL} FAIL ===")
-sys.exit(1 if FAIL else 0)
+# STABLE-01: sys.exit alleen als script — bij pytest-import mag de
+# module niet SystemExit gooien (anders INTERNALERROR bij collection).
+if __name__ == "__main__":
+    sys.exit(1 if FAIL else 0)

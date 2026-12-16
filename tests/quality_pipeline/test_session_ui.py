@@ -124,4 +124,5 @@ lbl, _ = mc._quality_ai_review_status({"ai_review": {"verdict": "approved"}})
 check("UI: ai verdict", "approved" in lbl.casefold() or "Goedgekeurd" in lbl)
 
 print(f"\n=== {PASS} PASS / {FAIL} FAIL ===")
-sys.exit(1 if FAIL else 0)
+if __name__ == "__main__":
+    sys.exit(1 if FAIL else 0)

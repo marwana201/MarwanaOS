@@ -169,6 +169,31 @@ class TestLauncher(unittest.TestCase):
     def test_host_cmd_dev(self):
         cmd = gs._host_cmd()
         self.assertEqual(cmd[-2:], ["-m", "apps.geogebra_window"])
+        self.assertFalse(Path(cmd[0]).name == "MarwanaOS-Geogebra.exe")
+
+    def test_host_cmd_frozen(self):
+        # WP-REL-07: frozen resolutie is <dir van exe>\MarwanaOS-Geogebra.exe —
+        # geen hardcoded dev-pad, geen project-root-afhankelijkheid.
+        import sys as _sys
+        from unittest import mock
+        fake_exe = Path(tempfile.mkdtemp()) / "MarwanaOS.exe"
+        fake_exe.write_bytes(b"MZ")
+        with mock.patch.object(_sys, "frozen", True, create=True), \
+                mock.patch.object(_sys, "executable", str(fake_exe)):
+            cmd = gs._host_cmd()
+        self.assertEqual(len(cmd), 1)
+        self.assertEqual(Path(cmd[0]).name, "MarwanaOS-Geogebra.exe")
+        self.assertEqual(Path(cmd[0]).parent, fake_exe.parent)
+
+    def test_open_falls_back_when_host_cannot_start(self):
+        # ontbrekende/ falende exe → geen crash, browser-fallback, None.
+        from unittest import mock
+        opened = []
+        with mock.patch.object(gs, "_ensure_host", return_value=None), \
+                mock.patch("webbrowser.open", lambda url: opened.append(url)):
+            res = gs.open_geogebra_studio()
+        self.assertIsNone(res)
+        self.assertEqual(opened, ["https://www.geogebra.org"])
 
     def test_status_initial(self):
         st = gs.geogebra_status()

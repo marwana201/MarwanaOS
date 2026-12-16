@@ -98,4 +98,5 @@ check("rules: results geldig",
       results <= {"pass","fail","unknown"})
 
 print(f"\n=== {PASS} PASS / {FAIL} FAIL ===")
-sys.exit(1 if FAIL else 0)
+if __name__ == "__main__":
+    sys.exit(1 if FAIL else 0)

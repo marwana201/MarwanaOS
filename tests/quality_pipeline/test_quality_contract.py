@@ -176,4 +176,5 @@ params = list(inspect.signature(ti.QualityReport).parameters)
 check("task is laatste constructor-veld", params[-1] == "task")
 
 print(f"\n=== {PASS} PASS / {FAIL} FAIL ===")
-sys.exit(1 if FAIL else 0)
+if __name__ == "__main__":
+    sys.exit(1 if FAIL else 0)
