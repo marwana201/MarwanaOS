@@ -28,7 +28,7 @@ from typing import Any
 
 import customtkinter as ctk
 
-from core import audit_chain, text_limits
+from core import audit_chain, broadcast_keys, text_limits
 from core.auto_update import auto_update_service
 from core.boot_marker import MARKER_DIR
 from core.broadcast_service import (
@@ -691,7 +691,10 @@ class OwnerConsoleController:
                 T("owner.warn.audit", count=chain["error_count"]), BAD_COLOR))
         if not owner_auth_service.is_provisioned():
             warnings.append((T("owner.warn.unprovisioned"), WARN_COLOR))
-        warnings.append((T("owner.warn.unsigned_feed"), MUTED_COLOR))
+        if broadcast_keys.owner_key_status().get("available"):
+            warnings.append((T("owner.warn.signed_feed"), OK_COLOR))
+        else:
+            warnings.append((T("owner.warn.unsigned_feed"), MUTED_COLOR))
         return warnings
 
     # ========================================================
@@ -704,15 +707,32 @@ class OwnerConsoleController:
 
         self._page_header(frame, T("owner.bc.title"))
 
-        # Integrity warning — digest is NOT a signature
-        warn_card = ctk.CTkFrame(frame, fg_color="#1A1410", corner_radius=8,
-                                 border_width=1, border_color="#4A3A20")
-        warn_card.pack(fill="x", pady=(0, 10))
-        ctk.CTkLabel(
-            warn_card, text="⚠ " + T("owner.bc.digest_warning"),
-            font=("Segoe UI", 10), text_color=WARN_COLOR, anchor="w",
-            justify="left", wraplength=900,
-        ).pack(fill="x", padx=14, pady=8)
+        # Signing status — ed25519 when a key exists, honest warning otherwise
+        key_status = broadcast_keys.owner_key_status()
+        if key_status.get("available"):
+            status_card = ctk.CTkFrame(frame, fg_color="#0F1A14", corner_radius=8,
+                                      border_width=1, border_color="#1E4A30")
+            status_card.pack(fill="x", pady=(0, 10))
+            ctk.CTkLabel(
+                status_card,
+                text=T("owner.bc.signing_active", key_id=key_status["key_id"]),
+                font=("Segoe UI", 10), text_color=OK_COLOR, anchor="w",
+                justify="left", wraplength=900,
+            ).pack(fill="x", padx=14, pady=8)
+        else:
+            warn_card = ctk.CTkFrame(frame, fg_color="#1A1410", corner_radius=8,
+                                     border_width=1, border_color="#4A3A20")
+            warn_card.pack(fill="x", pady=(0, 10))
+            ctk.CTkLabel(
+                warn_card, text="⚠ " + T("owner.bc.digest_warning"),
+                font=("Segoe UI", 10), text_color=WARN_COLOR, anchor="w",
+                justify="left", wraplength=900,
+            ).pack(fill="x", padx=14, pady=8)
+            ctk.CTkLabel(
+                warn_card, text=T("owner.bc.signing_missing"),
+                font=("Segoe UI", 10), text_color=MUTED_COLOR, anchor="w",
+                justify="left", wraplength=900,
+            ).pack(fill="x", padx=14, pady=(0, 8))
 
         # ---------- compose form ----------
         form_card = self._card(frame)
@@ -1067,9 +1087,17 @@ class OwnerConsoleController:
 
         footer = ctk.CTkFrame(card, fg_color="transparent")
         footer.pack(fill="x", padx=14, pady=(0, 8))
-        sig_label = T("owner.bc.sig_digest", prefix=bc.signature[:12]) if bc.signature else T("owner.bc.sig_none")
+        if bc.signature_alg == "ed25519" and bc.signature:
+            sig_label = T("owner.bc.sig_signed", prefix=bc.signature[:12])
+            sig_color = OK_COLOR
+        elif bc.signature:
+            sig_label = T("owner.bc.sig_digest", prefix=bc.signature[:12])
+            sig_color = MUTED_COLOR
+        else:
+            sig_label = T("owner.bc.sig_none")
+            sig_color = MUTED_COLOR
         ctk.CTkLabel(footer, text=f"ID: {bc.id} | {sig_label}",
-                     font=("Consolas", 9), text_color=MUTED_COLOR,
+                     font=("Consolas", 9), text_color=sig_color,
                      anchor="w").pack(side="left")
         if bc.retracted_at:
             ctk.CTkLabel(footer, text=T("owner.bc.retracted_at",
