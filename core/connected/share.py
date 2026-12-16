@@ -72,18 +72,12 @@ class ShareService:
             data = fn(token, *args, **kwargs)
             return ShareResult(True, "ok", "", data=data)
         except AuthError:
-            session = self._session()
-            try:
-                tokens = self._client.refresh(session.refresh_token)
-            except OfflineError as e:
-                return ShareResult(False, "offline", e.message,
-                                   offline=True)
-            except AuthError as e:
-                self._sessions.clear()
-                return ShareResult(False, e.code, e.message)
-            except ConnectedError as e:
-                return ShareResult(False, e.code, e.message)
-            self._auth._accept_tokens(tokens)
+            # Gecoördineerde refresh (single-flight) — zie chat._call.
+            outcome = self._auth.refresh_session(token)
+            if not outcome.ok:
+                return ShareResult(
+                    False, outcome.code, outcome.message,
+                    offline=outcome.offline)
             new_token = self._valid_token()
             if not new_token:
                 return ShareResult(False, "no_session",

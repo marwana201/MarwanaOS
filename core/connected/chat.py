@@ -118,18 +118,14 @@ class ChatService:
             data = fn(token, *args, **kwargs)
             return ChatResult(True, "ok", "", data=data)
         except AuthError:
-            session = self._session()
-            try:
-                tokens = self._client.refresh(session.refresh_token)
-            except OfflineError as e:
-                return ChatResult(False, "offline", e.message,
-                                  offline=True)
-            except AuthError as e:
-                self._sessions.clear()
-                return ChatResult(False, e.code, e.message)
-            except ConnectedError as e:
-                return ChatResult(False, e.code, e.message)
-            self._auth._accept_tokens(tokens)
+            # Gecoördineerde refresh (single-flight) — een eigen
+            # client.refresh hier zou het geroteerde token opnieuw
+            # kunnen aanbieden → reuse-detectie → uitlog overal.
+            outcome = self._auth.refresh_session(token)
+            if not outcome.ok:
+                return ChatResult(
+                    False, outcome.code, outcome.message,
+                    offline=outcome.offline)
             new_token = self._valid_token()
             if not new_token:
                 return ChatResult(False, "no_session",
@@ -351,15 +347,15 @@ class ChatService:
                 # Clean EOF — server closed; reconnect.
                 self._set_status("reconnecting", gen)
             except AuthError:
-                # Access token rejected mid-stream — refresh once.
-                session = self._session()
-                try:
-                    tokens = self._client.refresh(session.refresh_token)
-                    self._auth._accept_tokens(tokens)
-                except Exception:
-                    self._set_status("signed_out", gen)
-                    self._stop.wait(15)
+                # Access token rejected mid-stream — gecoördineerde
+                # refresh (single-flight), zie _call.
+                outcome = self._auth.refresh_session(token)
+                if outcome.ok:
                     continue
+                self._set_status("reconnecting" if outcome.offline
+                                 else "signed_out", gen)
+                self._stop.wait(15)
+                continue
             except (OfflineError, TimeoutError, OSError,
                     ConnectedError) as e:
                 self._set_status("offline" if isinstance(

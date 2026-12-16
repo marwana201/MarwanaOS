@@ -73,18 +73,12 @@ class AdminAccountService:
             data = fn(token, *args, **kwargs)
             return AdminResult(True, "ok", "", data=data)
         except AuthError:
-            # Access token rejected — refresh once and retry once.
-            session = self._session()
-            try:
-                tokens = self._client.refresh(session.refresh_token)
-            except OfflineError as e:
-                return AdminResult(False, "offline", e.message, offline=True)
-            except AuthError as e:
-                self._auth._sessions.clear()
-                return AdminResult(False, e.code, e.message)
-            except ConnectedError as e:
-                return AdminResult(False, e.code, e.message)
-            self._auth._accept_tokens(tokens)
+            # Gecoördineerde refresh (single-flight) — zie chat._call.
+            outcome = self._auth.refresh_session(token)
+            if not outcome.ok:
+                return AdminResult(
+                    False, outcome.code, outcome.message,
+                    offline=outcome.offline)
             new_token = self._valid_token()
             if not new_token:
                 return AdminResult(False, "no_session",

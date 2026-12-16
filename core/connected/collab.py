@@ -85,18 +85,14 @@ class CollabService:
             data = fn(token, *args, **kwargs)
             return CollabResult.success(data)
         except AuthError:
-            session = self._session()
-            try:
-                tokens = self._client.refresh(session.refresh_token)
-            except OfflineError as e:
-                return CollabResult(False, "offline", e.message,
-                                    offline=True)
-            except AuthError as e:
-                self._sessions.clear()
-                return CollabResult(False, e.code, e.message)
-            except ConnectedError as e:
-                return CollabResult(False, e.code, e.message)
-            self._auth._accept_tokens(tokens)
+            # Gecoördineerde refresh (single-flight) — een eigen
+            # client.refresh hier zou het geroteerde token opnieuw
+            # kunnen aanbieden → reuse-detectie → uitlog overal.
+            outcome = self._auth.refresh_session(token)
+            if not outcome.ok:
+                return CollabResult(
+                    False, outcome.code, outcome.message,
+                    offline=outcome.offline)
             new_token = self._valid_token()
             if not new_token:
                 return CollabResult(False, "no_session",
@@ -259,14 +255,14 @@ class CollabService:
                         self._dispatch(evt)
                 self._set_status("reconnecting")
             except AuthError:
-                session = self._session()
-                try:
-                    tokens = self._client.refresh(session.refresh_token)
-                    self._auth._accept_tokens(tokens)
-                except Exception:
-                    self._set_status("signed_out")
-                    self._stop.wait(15)
+                # Gecoördineerde refresh (single-flight) — zie _call.
+                outcome = self._auth.refresh_session(token)
+                if outcome.ok:
                     continue
+                self._set_status("reconnecting" if outcome.offline
+                                 else "signed_out")
+                self._stop.wait(15)
+                continue
             except (OfflineError, TimeoutError, OSError,
                     ConnectedError):
                 self._set_status("reconnecting")

@@ -68,18 +68,12 @@ class WorkspaceService:
             data = fn(token, *args, **kwargs)
             return WorkspaceResult(True, "ok", "", data=data)
         except AuthError:
-            session = self._session()
-            try:
-                tokens = self._client.refresh(session.refresh_token)
-            except OfflineError as e:
-                return WorkspaceResult(False, "offline", e.message,
-                                       offline=True)
-            except AuthError as e:
-                self._sessions.clear()
-                return WorkspaceResult(False, e.code, e.message)
-            except ConnectedError as e:
-                return WorkspaceResult(False, e.code, e.message)
-            self._auth._accept_tokens(tokens)
+            # Gecoördineerde refresh (single-flight) — zie chat._call.
+            outcome = self._auth.refresh_session(token)
+            if not outcome.ok:
+                return WorkspaceResult(
+                    False, outcome.code, outcome.message,
+                    offline=outcome.offline)
             new_token = self._valid_token()
             if not new_token:
                 return WorkspaceResult(False, "no_session",

@@ -37,12 +37,24 @@ class _Sessions:
 
 
 class _Auth:
-    def __init__(self):
+    def __init__(self, client=None):
+        self._client = client
         self.accepted = []
 
     def restore_session(self):
         from core.connected.notifications import NotificationResult
         return NotificationResult(True, "ok", "")
+
+    def refresh_session(self, rejected_token=""):
+        """Mimic AccountAuthService.refresh_session for the stream loop."""
+        from core.connected.auth import AuthOutcome
+        if self._client is None:
+            return AuthOutcome(False, "no_session", "no client")
+        try:
+            self._client.refresh("fake-refresh")
+        except Exception as err:
+            return AuthOutcome(False, "error", str(err))
+        return AuthOutcome(True, "ok", "")
 
     def _accept_tokens(self, tokens):
         self.accepted.append(tokens)
@@ -92,7 +104,7 @@ class _FakeClient:
 
 def _svc(script):
     client = _FakeClient(script)
-    return NotificationService(client=client, auth=_Auth(),
+    return NotificationService(client=client, auth=_Auth(client),
                                sessions=_Sessions()), client
 
 

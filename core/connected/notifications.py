@@ -206,16 +206,16 @@ class NotificationService:
                 self._set_sse(False)
                 self._set_status("reconnecting", gen)
             except AuthError:
-                # Access token rejected mid-stream — refresh once.
-                session = self._session()
-                try:
-                    tokens = self._client.refresh(session.refresh_token)
-                    self._auth._accept_tokens(tokens)
-                except Exception:
-                    self._set_sse(False)
-                    self._set_status("signed_out", gen)
-                    self._stop.wait(15)
+                # Access token rejected mid-stream — gecoördineerde
+                # refresh (single-flight), zie _call.
+                outcome = self._auth.refresh_session(token)
+                if outcome.ok:
                     continue
+                self._set_sse(False)
+                self._set_status("reconnecting" if outcome.offline
+                                 else "signed_out", gen)
+                self._stop.wait(15)
+                continue
             except (OfflineError, TimeoutError, OSError,
                     ConnectedError) as e:
                 self._set_sse(False)
@@ -261,18 +261,12 @@ class NotificationService:
             data = fn(token, *args, **kwargs)
             return NotificationResult(True, "ok", "", data=data)
         except AuthError:
-            session = self._session()
-            try:
-                tokens = self._client.refresh(session.refresh_token)
-            except OfflineError as e:
-                return NotificationResult(False, "offline", e.message,
-                                          offline=True)
-            except AuthError as e:
-                self._sessions.clear()
-                return NotificationResult(False, e.code, e.message)
-            except ConnectedError as e:
-                return NotificationResult(False, e.code, e.message)
-            self._auth._accept_tokens(tokens)
+            # Gecoördineerde refresh (single-flight) — zie chat._call.
+            outcome = self._auth.refresh_session(token)
+            if not outcome.ok:
+                return NotificationResult(
+                    False, outcome.code, outcome.message,
+                    offline=outcome.offline)
             new_token = self._valid_token()
             if not new_token:
                 return NotificationResult(False, "no_session",

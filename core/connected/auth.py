@@ -45,6 +45,17 @@ class AccountAuthService:
         self._listeners_lock = threading.Lock()
         self._restoring = False
         self._restore_started = False
+        # Single-flight refresh state. The backend ROTATES refresh tokens
+        # and treats a replayed token as reuse → revokes ALL sessions.
+        # Every connected service used to call /auth/refresh on its own
+        # 401, so two services presenting the same refresh token raced:
+        # the loser triggered reuse-detection and the user was logged
+        # out "sometimes". ``_refresh_done`` lets concurrent callers
+        # share ONE refresh attempt instead.
+        self._refreshing = False
+        self._refresh_done = threading.Event()
+        self._refresh_done.set()
+        self._last_refresh_outcome: AuthOutcome | None = None
 
     # ------------------------------------------- auth-state listeners
     def add_listener(self, fn) -> None:
@@ -106,6 +117,12 @@ class AccountAuthService:
             pass
 
     def _accept_tokens(self, tokens: TokenPair) -> AuthOutcome:
+        # Een response zonder refresh_token zou is_authenticated=False
+        # maken — functioneel uitloggen. Weiger zo'n half-paar.
+        if not tokens.access_token or not tokens.refresh_token:
+            return AuthOutcome(
+                False, "bad_response",
+                "Token response incomplete (missing token pair).")
         user = {}
         try:
             user = self._client.me(tokens.access_token)
@@ -176,21 +193,83 @@ class AccountAuthService:
             return None
 
     def _try_refresh(self, session: AccountSession) -> AuthOutcome:
+        # Gecoördineerd via refresh_session(): één /auth/refresh per
+        # in-flight moment, gedeeld door alle services.
+        return self.refresh_session()
+
+    def refresh_session(self, rejected_token: str = "") -> AuthOutcome:
+        """Refresh the access token exactly once, process-wide.
+
+        Concurrent callers (chat/collab/notifications/… all hitting 401
+        at the same time) wait for the in-flight attempt and receive
+        its outcome — they never present the same refresh token twice,
+        which the backend would classify as token reuse and answer by
+        revoking every session (the random auto-logout users saw).
+
+        ``rejected_token`` is the access token the caller's request was
+        rejected with. A locally-valid token that the server refused
+        (revoked early, clock skew) still triggers a refresh; a token
+        that was ALREADY rotated by a concurrent refresh does not —
+        the caller simply retries with the fresh one.
+        """
+        with self._lock:
+            session = self._sessions.get()
+            if not session.is_authenticated:
+                return AuthOutcome(False, "no_session", "Not signed in.")
+            fresh_enough = session.access_valid() and (
+                not rejected_token
+                or session.access_token != rejected_token)
+            if fresh_enough:
+                return AuthOutcome(True, "ok", "")
+            if self._refreshing:
+                waiter = True
+            else:
+                self._refreshing = True
+                self._refresh_done.clear()
+                self._last_refresh_outcome = None
+                waiter = False
+        if waiter:
+            self._refresh_done.wait()
+            with self._lock:
+                outcome = self._last_refresh_outcome
+            if outcome is not None:
+                return outcome
+            # No recorded outcome (shouldn't happen) — re-check state.
+            s2 = self._sessions.get()
+            if s2.is_authenticated and s2.access_valid():
+                return AuthOutcome(True, "ok", "")
+            return AuthOutcome(False, "no_session",
+                               "Account session unavailable.")
+        outcome: AuthOutcome
         try:
-            tokens = self._client.refresh(session.refresh_token)
-        except OfflineError as err:
-            return AuthOutcome(False, "offline", err.message, offline=True)
-        except AuthError as err:
-            # Refresh rejected — drop the dead session locally.
-            self._sessions.clear()
-            self._notify()
-            return AuthOutcome(False, err.code, err.message)
-        except ConnectedError as err:
-            return AuthOutcome(False, err.code, err.message)
-        return self._accept_tokens(tokens)
+            session = self._sessions.get()
+            try:
+                tokens = self._client.refresh(session.refresh_token)
+            except OfflineError as err:
+                outcome = AuthOutcome(
+                    False, "offline", err.message, offline=True)
+            except AuthError as err:
+                # Refresh rejected — the session is genuinely dead.
+                self._sessions.clear()
+                self._notify()
+                outcome = AuthOutcome(False, err.code, err.message)
+            except ConnectedError as err:
+                outcome = AuthOutcome(False, err.code, err.message)
+            else:
+                outcome = self._accept_tokens(tokens)
+        finally:
+            with self._lock:
+                self._last_refresh_outcome = outcome
+                self._refreshing = False
+                self._refresh_done.set()
+        return outcome
 
     # ------------------------------------------------------------ logout
     def logout(self) -> AuthOutcome:
+        # Wacht op een lopende refresh — landt die ná de clear, dan
+        # herschrijft _accept_tokens de sessie en lijkt de uitlog
+        # mislukt te zijn.
+        self._refresh_done.wait()
         session = self._sessions.get()
         if session.is_authenticated:
             try:
