@@ -181,3 +181,144 @@ compatibiliteit en lifecycle zijn getoetst; de enige open post is
 de 60-min soak-growth-classificatie. F4 mag starten; de soak-CSV
 moet bij voltooiing (~17:05) nog geïnterpreteerd worden
 (PASS <10% priv-growth / WARNING 10–25% / FAIL >25% of runaway).
+
+---
+
+## Definitieve soak-einduitslag (2026-10-03)
+
+Run-3 (**voltooid**, 60.1 min, 6/6 geplande monsters,
+`tools/_soak_fase3.csv`):
+
+| min | procs | WS MB | Priv MB | cpu_s (cumulatief) |
+|---:|---:|---:|---:|---:|
+| 0 | 1 | 81 | 58 | 1.0 |
+| 10 | 1 | 38 | 160 | 28.8 |
+| 20 | 1 | 33 | 159 | 37.2 |
+| 30 | 1 | 33 | 159 | 45.3 |
+| 45 | 1 | 34 | 159 | 58.0 |
+| 60 | 1 | 30 | 159 | 73.8 |
+
+**Analyse**:
+- **Private Bytes-growth: 0 MB over 50 min** (160→159→159→159).
+  De 58→160-sprong t=0→10 is boot-initialisatie (imports/heap-
+ -grown), niet een leak — daarna volkomen vlak.
+- **Working Set 81→30 MB**: Windows trimmt idle pagina's naar
+  standby; private bytes (de judge) blijven stabiel →
+  **geen memory leak**.
+- **CPU**: ~8–16 cpu-sec per interval ≈ **~1.4–1.8% van één core**
+  idle-gemiddeld — lager dan de F2-meting (3.1%, die boot meette).
+- **Processen: stabiel op 1** — nul orphan/spawn-growth; Job
+  Objects + lazy loading houden de boom schoon.
+
+**Eindclassificatie: PASS** — stabiel geheugengebruik over 60 min.
+
+**Voorbehoud**: idle-scenario; open/sluit-cycli en whiteboard-gebruik
+Golden in deze run niet gestresst (wel apart Geverifieerd in F1.5:
+shutdown/orphan-tests).
+
+## Eindconclusie FASE 3.5 — **GO voor FASE 4**
+
+Acceptatiecriteria gehaald: ≥60 min data, controleerbare punten,
+geheugengroei geclassificeerd (PASS, 0 MB/50min), geen lifecycle-fouten
+(Job Objects actief). Architectuur breed compatibel; open F4-posten:
+pywebview/pythonnet op x64 verifiëren, message-only window voor
+taskbar-events, WebView2-cacheonderzoek.
+
+---
+
+## Definitieve soak-resultaten — Run-3 (2026-10-03)
+
+Bron: `tools/_soak_fase3.csv` — 6/6 geplande monsters, duur 60.1 min.
+Alle waarden hieronder zijn controleerbaar tegen de CSV.
+
+### Meetwaarden
+
+| Min | Processen | WS MB | Private Bytes MB | CPU-s (cumulatief) |
+|---:|---:|---:|---:|---:|
+| 0 | 1 | 81 | 58 | 1.0 |
+| 10 | 1 | 38 | 160 | 28.8 |
+| 20 | 1 | 33 | 159 | 37.2 |
+| 30 | 1 | 33 | 159 | 45.3 |
+| 45 | 1 | 34 | 159 | 58.0 |
+| 60 | 1 | 30 | 159 | 73.8 |
+
+### Private memory analyse
+
+- t=0→10: 58→160 MB — **initialisatiegroei** (imports, heap-opbouw,
+  first-paint allocaties). Geen claim dat de opstartfase zelf
+  growth-vrij is.
+- t=10→60: 160→159 MB — **praktisch constant** (−1 MB over 50 min,
+  binne ruis/marge).
+- **Classificatie: PASS** — idle Private Bytes-stabiliteit. Geen
+  aanwijzing voor structurele geheugenlekkage in idle.
+
+### Working Set analyse
+
+- 81→30 MB daling = **resident memory footprint-trimming**: Windows
+  pagina's out-of Working Set idle System Working Set-druk.
+- WS is **geen** standalone leak-indicator; Private Bytes is de
+  primaire metric → WS-classificatie: PASS (stabiel-laag).
+
+### CPU analyse (intervalgewijs)
+
+| Interval | ΔCPU-s | Duur | Belasting (% van één core) |
+|---|---:|---:|---:|
+| 0–10 min | 27.8 | 600 s | 4.63% (initialisatie) |
+| 10–20 min | 8.4 | 600 s | 1.40% |
+| 20–30 min | 8.1 | 600 s | 1.35% |
+| 30–45 min | 12.7 | 900 s | 1.41% |
+| 45–60 min | 15.8 | 900 s | 1.76% |
+
+**Idle-gemiddelde (10–60 min, exclusief initialisatie):
+45.0 cpu-s / 3000 s = 1.50% van één core.**
+Classificatie: **PASS**.
+
+### Processen
+
+- Procesaantal **1 op alle zes meetpunten** — geen procesgroei, geen
+  orphan-growth, geen onverwachte spawns in deze reeks.
+- Scope-beperking: dit geldt **uitsluitend** voor de idle-soak;
+  subprocess-lifecycle-scenario's (whiteboard-spawn/kill-cycli,
+  backend_host) zijn apart Geverifieerd in F1.5, niet hier.
+
+### Testbeperkingen (belangrijk)
+
+Deze run was **uitsluitend een idle-soak**. De volgende scenario's
+zijn **NIET TESTED**:
+
+- Herhaald openen/sluiten van applicaties
+- Whiteboard openen/sluiten
+- Grote Whiteboard-documenten
+- Herhaalde WebView2-lifecycle-cycli
+- Langdurige actieve interactie
+- Geheugengroei onder zware belasting
+- GPU-geheugengedrag
+
+Een geslaagde idle-soak is **geen** volledige runtime-stabiliteits-
+validatie.
+
+### Eindclassificatiesoverzicht
+
+| Onderdeel | Resultaat |
+|---|---|
+| Idle Private Bytes-stabiliteit | **PASS** |
+| Working Set-stabiliteit | **PASS** |
+| Idle CPU na initialisatie | **PASS** |
+| Gemeten processtabiliteit | **PASS** |
+| Actieve app-cycli | **NOT TESTED** |
+| Whiteboard langdurig gebruik | **NOT TESTED** |
+| Belastingsscenario's | **NOT TESTED** |
+
+### Eindconclusie
+
+- **Soak-resultaat**: 60.1 min, 6/6 monsters, run voltooid.
+- **Geheugenclassificatie**: PASS — 0 MB private growth over
+  t=10→60; init-groei 58→160 MB is opstartfase, geen leak.
+- **CPU-classificatie**: PASS — 1.50% van één core idle-gem.
+- **Testbeperkingen**: idle-only; actieve/belasting-scenario's
+  açık — plan die als onderdeel van het stabiliteitstraject.
+- **FASE 4-besluit**: **definitieve GO** — de idle-soak is de
+  baseline; F4 (Universal Compatibility & Hardware Adaptation)
+  mag starten met de expliciete bepaling dat actieve lifecycle-
+  en belastingstests later in het stabiliteitstraject moeten
+  volgen.

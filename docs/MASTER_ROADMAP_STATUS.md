@@ -1,7 +1,7 @@
 # MarwanaOS Master Roadmap Status
 
 Living status document — updated as workstreams progress.
-Last updated: 2026-12-13 · HEAD `594fc4c` (local `main`; `origin/main` `7eedca7`)
+Last updated: 2026-12-15 · HEAD `9b56b26` (`main` = `origin/main`)
 
 ## Current priority (owner decision, 2026-12-11)
 
@@ -24,6 +24,7 @@ approval; no destructive Git ops; preserve all parallel WIP.
 | 4 | International website (`marwanaos-website`, separate repo) | ✅ **Complete pending owner actions** — WP-17B production release SUCCESS (`main` `4bdd4d3` live on Cloudflare Pages, 14/14 pages verified); WP-18 final audit PASS WITH LIMITATIONS (technical SEO/a11y/perf green; GSC/Bing/screenreader = owner actions only). Re-verified 2026-12-12: `check_i18n` 25/25 PASS. `functions/` intentionally unpublished (Share Functions, 404 on prod by design) | Owner actions only: GSC verification + sitemap, Bing import, NVDA checklist; optional WP-WEB-19 content phase |
 | 5 | MarwanAI Reimagined | ✅ R4H GO WITH LIMITATIONS + **ANIMATION_01–05 complete** (NL→animation specs, lesson placement, conversational editing, GUI acceptance, dynamic parameters/sliders — all uncommitted, owner-review pending). **WP-MARWANAI-IPC-GUARD-01 (2026-12-12):** R4h cosmetic IPC edge fixed — malformed POSTs now 400 instead of blank Math Studio window; web suites re-verified **153/153 PASS** (`docs/marwanai/REIMAGINED_IPC_GUARD_01_REPORT.md`) | **Owner action:** accept limitations + authorize commit WP for module (`apps/marwanai_web/`, `marwana_chat_parts/`, `marwana_ai.py` deletion, animation WIP) |
 | 6 | AI Math Animations | ✅ Release-ready (PASS WITH LIMITATIONS) + committed through `eb80456`; ANIMATION_01–05 extended scope complete (uncommitted). **WP-MATHANIM-PLAYBACK-01 (2026-12-12):** whiteboard playback-trigger gap closed — context-menu Play/Pause/Stop for animation objects + `animationPlaying()` + V8 menu test (`docs/AI_MATH_ANIMATIONS_PLAYBACK_01_REPORT.md`) | Owner product acceptance; optional: slider-position persistence, Increment-3.5 transfer rework, real-browser visual QA |
+| 7 | Whiteboard UX + frozen Share (WP-WHITEBOARD-UX-01 t/m -13) | ✅ **CLOSED — OWNER ACCEPTED 2026-12-15** — contextmenu + clipboard-image paste `1cfbced`, locales in frozen datas `5769118`, Share hiddenimports in frozen build `9b56b26` (all on `origin/main`, verified). Owner practical test: whiteboard works, share-links created, public links open directly with no noticeable wait | None for UX scope — see known limitations below |
 
 ### Connected 13 program — completed WPs
 
@@ -66,6 +67,15 @@ collab presence, standalone app removal.
   resolves a uvicorn-capable interpreter (project `.venv` first,
   `sys.executable` fallback, clear error when none). Launch via
   `.venv` still recommended; running backend unaffected.
+- **Whiteboard-UX known limitations (accepted, non-blocking):**
+  pre-existing baseline test fails — history-keys Escape→select
+  re-entry (1) and conceptmap resize (2); separate WPs proposed.
+  Render cold-start (~30-60s free-tier spin-down) can delay the
+  *first* share creation/open — infrastructure limitation, not a
+  viewer defect; opening existing links is direct (owner-verified).
+  Frozen whiteboard share requires `MARWANA_CONNECTED_BASE_URL`
+  (or `connected.base_url` config) — `core.config` is not bundled;
+  without it share targets `localhost:8000`.
 
 ---
 
