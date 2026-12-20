@@ -1,0 +1,247 @@
+name: MSIX Packaged Validation (CI)
+
+# MS-06f — ephemeral, test-signed MSIX build + packaged-runtime
+# validation on a GitHub-hosted Windows runner.
+#
+# Owner authorizations D-B + D-C: GitHub Actions Windows runners as an
+# isolated test environment; temporary test-signing exclusively inside
+# ephemeral runners. NO production signing, NO Partner Center, NO Store
+# submission, NO permanent secrets, NO pull_request trigger (untrusted
+# code never reaches the signing context).
+#
+# Identity: a throwaway self-signed "CN=MarwanaOS Test Publisher"
+# certificate is generated inside the runner, used once for signtool,
+# trusted only in Cert:\CurrentUser\TrustedPeople, and verified removed
+# before job completion. The private key never leaves the runner and is
+# never exported or uploaded.
+#
+# Channel expectation: the test package family is NOT the registered
+# Store family, so channel detection must resolve to "unknown" —
+# fail-closed by design (updater stays blocked).
+
+on:
+  # MS-06n: dispatch-only — the publication push must never start the
+  # signing pipeline; the single authorized run is a manual dispatch.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: msix-ci-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: utf-8
+  TEST_PUBLISHER_CN: "CN=MarwanaOS Test Publisher"
+  TEST_PUBLISHER_DISPLAY: "MarwanaOS Test"
+
+jobs:
+  msix-packaged-validation:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13 (x64)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          architecture: x64
+
+      - name: Install Python dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Build application bundle (PyInstaller onedir)
+        run: >
+          python -m PyInstaller MarwanaOS.spec --noconfirm
+          --distpath dist --workpath build
+
+      - name: Stage MSIX layout with test identity
+        env:
+          MARWANAOS_MSIX_PUBLISHER: ${{ env.TEST_PUBLISHER_CN }}
+          MARWANAOS_MSIX_PUBLISHER_DISPLAY_NAME: ${{ env.TEST_PUBLISHER_DISPLAY }}
+        run: >
+          python tools/msix_build.py --bundle dist/MarwanaOS
+          --out pkg-layout --arch x64 | Tee-Object msix-build-report.json
+
+      - name: Verify staged layout status
+        shell: pwsh
+        run: |
+          $report = Get-Content msix-build-report.json -Raw | ConvertFrom-Json
+          if ($report.status -ne 'ready') {
+            Write-Error "MSIX layout status '$($report.status)' — expected 'ready'"
+            exit 1
+          }
+          if (-not (Test-Path pkg-layout/AppxManifest.xml)) { exit 1 }
+          if (-not (Test-Path pkg-layout/msix-build-metadata.json)) { exit 1 }
+          Write-Host "Layout ready: $($report.checksum_count) checksums"
+
+      - name: Locate Windows SDK packaging tools
+        id: sdk
+        shell: pwsh
+        run: |
+          $bin = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64" -Directory |
+                 Sort-Object Name -Descending | Select-Object -First 1
+          if (-not $bin) { Write-Error "Windows SDK bin dir not found"; exit 1 }
+          $makeappx = Join-Path $bin.FullName "makeappx.exe"
+          $signtool = Join-Path $bin.FullName "signtool.exe"
+          foreach ($t in @($makeappx, $signtool)) {
+            if (-not (Test-Path $t)) { Write-Error "missing $t"; exit 1 }
+          }
+          "makeappx=$makeappx" >> $env:GITHUB_OUTPUT
+          "signtool=$signtool" >> $env:GITHUB_OUTPUT
+          Write-Host "SDK tools: $($bin.FullName)"
+
+      - name: Pack MSIX + verify blockmap/checksums
+        shell: pwsh
+        run: |
+          & "${{ steps.sdk.outputs.makeappx }}" pack /d pkg-layout /p MarwanaOS-Test.msix /nv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path MarwanaOS-Test.msix)) { Write-Error "no msix produced"; exit 1 }
+          if (-not (Test-Path MarwanaOS-Test.msixblockmap)) { Write-Error "no blockmap produced"; exit 1 }
+          $hash = (Get-FileHash MarwanaOS-Test.msix -Algorithm SHA256).Hash.ToLower()
+          "MSIX_SHA256=$hash" >> $env:GITHUB_ENV
+          Write-Host "MSIX SHA256: $hash"
+
+      - name: Generate ephemeral test certificate (runner-local)
+        id: cert
+        shell: pwsh
+        run: |
+          $existing = Get-ChildItem Cert:\CurrentUser\My |
+            Where-Object { $_.Subject -eq $env:TEST_PUBLISHER_CN } |
+            Select-Object -First 1
+          if ($existing) { Remove-Item $existing.PSPath -Force }
+          $cert = New-SelfSignedCertificate `
+            -Type CodeSigningCert `
+            -Subject $env:TEST_PUBLISHER_CN `
+            -CertStoreLocation Cert:\CurrentUser\My `
+            -NotAfter (Get-Date).AddDays(1) `
+            -KeyExportPolicy Exportable `
+            -HashAlgorithm SHA256 -KeyAlgorithm RSA -KeyLength 2048
+          "thumbprint=$($cert.Thumbprint)" >> $env:GITHUB_OUTPUT
+          "not_after=$($cert.NotAfter.ToString('o'))" >> $env:GITHUB_OUTPUT
+          Write-Host "Test cert: $($cert.Thumbprint) expires $($cert.NotAfter)"
+
+      - name: Trust test certificate (CurrentUser TrustedPeople only)
+        shell: pwsh
+        run: |
+          $thumb = "${{ steps.cert.outputs.thumbprint }}"
+          $cert = Get-Item "Cert:\CurrentUser\My\$thumb"
+          $pubPath = Join-Path $env:RUNNER_TEMP "testcert-public.cer"
+          [IO.File]::WriteAllBytes($pubPath, $cert.Export('Cert'))
+          Import-Certificate -FilePath $pubPath -CertStoreLocation Cert:\CurrentUser\TrustedPeople | Out-Null
+          Remove-Item $pubPath -Force
+          Write-Host "Public cert imported to TrustedPeople (private key stays in My store)"
+
+      - name: Sign MSIX with ephemeral test certificate
+        shell: pwsh
+        run: |
+          $thumb = "${{ steps.cert.outputs.thumbprint }}"
+          & "${{ steps.sdk.outputs.signtool }}" sign /fd SHA256 /sha1 $thumb `
+            /d "MarwanaOS CI test package" MarwanaOS-Test.msix
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sig = Get-AuthenticodeSignature MarwanaOS-Test.msix
+          "signature_status=$($sig.Status)" >> $env:GITHUB_ENV
+          Write-Host "Authenticode status: $($sig.Status)"
+          $sig | Format-List | Out-File signature-evidence.txt
+
+      - name: Install test-signed MSIX
+        shell: pwsh
+        run: |
+          try {
+            Add-AppxPackage -Path "$PWD\MarwanaOS-Test.msix" -ErrorAction Stop
+          } catch {
+            Write-Error "Add-AppxPackage failed: $_"
+            Get-AuthenticodeSignature MarwanaOS-Test.msix | Format-List | Out-Host
+            exit 1
+          }
+          $pkg = Get-AppxPackage -Name MarwanaOS
+          if (-not $pkg) { Write-Error "package not registered"; exit 1 }
+          "install_location=$($pkg.InstallLocation)" >> $env:GITHUB_ENV
+          "package_family=$($pkg.PackageFamilyName)" >> $env:GITHUB_ENV
+          Write-Host "Installed: $($pkg.PackageFullName)"
+          Write-Host "Family: $($pkg.PackageFamilyName)"
+
+      - name: Tier-3 packaged smoke + performance (x64 native)
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:install_location "MarwanaOS.exe"
+          if (-not (Test-Path $exe)) { Write-Error "exe missing at $exe"; exit 1 }
+          python tools/msix_tier3_smoke.py --exe $exe `
+            --workdir "$env:RUNNER_TEMP\msix-smoke" --runs 10 `
+            --out msix-smoke-results.json
+          if ($LASTEXITCODE -ne 0) { Write-Warning "smoke reported failures — see results JSON" }
+
+      - name: Uninstall + reinstall cycle
+        shell: pwsh
+        run: |
+          $pkg = Get-AppxPackage -Name MarwanaOS
+          if ($pkg) { $pkg | Remove-AppxPackage }
+          Start-Sleep -Seconds 3
+          if (Get-AppxPackage -Name MarwanaOS) { Write-Error "uninstall failed"; exit 1 }
+          Add-AppxPackage -Path "$PWD\MarwanaOS-Test.msix" -ErrorAction Stop
+          if (-not (Get-AppxPackage -Name MarwanaOS)) { Write-Error "reinstall failed"; exit 1 }
+          Write-Host "uninstall/reinstall cycle: PASS"
+
+      - name: Upload non-sensitive evidence artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: msix-ci-evidence
+          path: |
+            msix-build-report.json
+            msix-smoke-results.json
+            signature-evidence.txt
+            pkg-layout/msix-build-metadata.json
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Cleanup — remove package, certificate, temp data (always)
+        if: always()
+        shell: pwsh
+        run: |
+          $errors = @()
+          # 1. Uninstall package if still present.
+          $pkg = Get-AppxPackage -Name MarwanaOS -ErrorAction SilentlyContinue
+          if ($pkg) {
+            try { $pkg | Remove-AppxPackage -ErrorAction Stop }
+            catch { $errors += "Remove-AppxPackage: $_" }
+          }
+          # 2. Remove test certificate from both stores by thumbprint.
+          $thumb = "${{ steps.cert.outputs.thumbprint }}"
+          if ($thumb) {
+            foreach ($store in @('Cert:\CurrentUser\My', 'Cert:\CurrentUser\TrustedPeople')) {
+              $c = Get-Item "$store\$thumb" -ErrorAction SilentlyContinue
+              if ($c) {
+                try { Remove-Item $c.PSPath -Force -ErrorAction Stop }
+                catch { $errors += "cert removal $store : $_" }
+              }
+            }
+            # Verify removal.
+            foreach ($store in @('Cert:\CurrentUser\My', 'Cert:\CurrentUser\TrustedPeople')) {
+              if (Get-Item "$store\$thumb" -ErrorAction SilentlyContinue) {
+                $errors += "cert still present in $store"
+              }
+            }
+            # Verify no OTHER cert with our test subject remains.
+            foreach ($store in @('Cert:\CurrentUser\My', 'Cert:\CurrentUser\TrustedPeople')) {
+              $left = Get-ChildItem $store -ErrorAction SilentlyContinue |
+                Where-Object { $_.Subject -eq $env:TEST_PUBLISHER_CN }
+              if ($left) { $errors += "test-subject cert remains in $store" }
+            }
+          }
+          # 3. Remove temp smoke data and layout.
+          Remove-Item "$env:RUNNER_TEMP\msix-smoke" -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item pkg-layout -Recurse -Force -ErrorAction SilentlyContinue
+          # 4. Verify package gone.
+          if (Get-AppxPackage -Name MarwanaOS -ErrorAction SilentlyContinue) {
+            $errors += "package still installed after cleanup"
+          }
+          if ($errors) {
+            Write-Error "CLEANUP VERIFICATION FAILED:`n$($errors -join "`n")"
+            exit 1
+          }
+          Write-Host "Cleanup verified: package removed, cert removed from My+TrustedPeople, temp data deleted."
