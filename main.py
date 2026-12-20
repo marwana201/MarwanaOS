@@ -459,9 +459,16 @@ class MarwanaOS(ctk.CTk):
         self.after(1200, self._write_boot_marker_once)
 
     def _warm_start_menu(self):
-        """Hidden pre-build of the start menu (see StartMenu.warmup)."""
+        """Hidden pre-build of the launcher (see warmup()).
+
+        E-04R.3: warms the ECLIPSE launcher; falls back to the legacy
+        StartMenu warmup when the launcher mount failed."""
         try:
             desk = getattr(self, "desktop", None)
+            launcher = getattr(desk, "launcher", None)
+            if launcher is not None:
+                launcher.warmup()
+                return
             menu = getattr(desk, "start_menu_controller", None)
             if menu is not None:
                 menu.warmup()
@@ -943,11 +950,35 @@ def main():
     if _INSTANCE_MUTEX is None:
         import tkinter as tk
         from tkinter import messagebox
+        # MS-06d.1 P3b: identify the running channel when reliably known;
+        # never expose paths, mutex names or internal identifiers.
+        try:
+            from core.distribution_channel import read_channel_marker
+            _ch = read_channel_marker()
+        except Exception:
+            _ch = ""
+        _suffix = {
+            "github": " (GitHub-versie)",
+            "store": " (Microsoft Store-versie)",
+        }.get(_ch, "")
         root = tk.Tk()
         root.withdraw()
-        messagebox.showinfo("MarwanaOS", "MarwanaOS draait al.")
+        messagebox.showinfo(
+            "MarwanaOS",
+            "MarwanaOS draait al" + _suffix + ".\n\n"
+            "Sluit eerst het openstaande MarwanaOS-venster, of werk "
+            "verder in dat venster.\n\n"
+            "MarwanaOS kan niet tweemaal tegelijk starten — dit voorkomt "
+            "dat instellingen en gegevens door elkaar lopen.")
         root.destroy()
         return
+
+    # MS-06d.1 P3b: record this instance's channel for second launches.
+    try:
+        from core.distribution_channel import write_channel_marker
+        write_channel_marker()
+    except Exception:
+        pass
 
     app = MarwanaOS()
 

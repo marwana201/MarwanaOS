@@ -67,7 +67,7 @@ DEFAULT_CONFIG = {
     "wallpaper": "wallpaper.png",
 
     "hotkey": "<Alt-a>",
-    "palette_hotkey": "<Control-space>",
+    "palette_hotkey": "<Control-k>",
     "favorites": [],
     "recent_apps": [],
     "updates": {"auto_check_on_startup": True, "channel": "stable"},
@@ -135,6 +135,11 @@ DEFAULT_CONFIG = {
         },
     },
     "taskbar": {"acrylic_glass": True},
+    # E-04R.4 D-2: Floating Glass intensity for ECLIPSE panels.
+    # {"preset": off|soft|balanced|deep|custom, "value": 0..100|null}
+    # Resolved by ui.eclipse_desktop.material; missing/malformed data
+    # falls back to "balanced". No settings UI in this phase.
+    "desktop": {"glass_intensity": {"preset": "balanced", "value": None}},
 
     "notifications": {
         "enabled": True,
@@ -161,7 +166,7 @@ DEFAULT_CONFIG = {
 }
 
 
-_NESTED_KEYS = ("motion", "personalization", "boot", "ai", "chat", "notifications", "updates", "accessibility")
+_NESTED_KEYS = ("motion", "personalization", "boot", "ai", "chat", "notifications", "updates", "accessibility", "desktop")
 _cache_lock = threading.RLock()
 _cached_config = None
 _cached_mtime_ns = None
@@ -229,6 +234,17 @@ def _merge_config(data):
     config["motion"]["enabled"] = bool(enabled and not reduced)
     config["motion"]["speed"] = speed
     config["boot"]["reduced_motion"] = reduced
+
+    # E-04R.2.2: legacy Command Palette shortcut migration. The owner
+    # decision is Ctrl+K-only; a stored "<Control-space>" is the legacy
+    # default persisted by ordinary save_config merges and cannot be
+    # distinguished from a deliberate user choice — owner policy accepts
+    # migrating it too. Idempotent: runs inside the pure merge, so the
+    # effective value is Ctrl+K on every load and the file is rewritten
+    # with the migrated value on the next ordinary save_config call.
+    # No alias is created and no other key is touched.
+    if config.get("palette_hotkey") == "<Control-space>":
+        config["palette_hotkey"] = "<Control-k>"
     return config
 
 
@@ -337,9 +353,10 @@ def save_config(config):
     global _cached_config, _cached_mtime_ns
 
     from core.storage import write_json
+    from core.data_lock import data_lock
     merged = _merge_config(config)
 
-    with _cache_lock:
+    with _cache_lock, data_lock():
         config_path = _active_config_file()
         # VLOEIENDHEID F-22: skip the disk write when the merged result is
         # identical to what is already cached — the file content is

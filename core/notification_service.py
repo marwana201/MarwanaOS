@@ -443,14 +443,18 @@ class NotificationService:
 
     def _save_history(self) -> None:
         """Atomically persist notifications to local JSON storage."""
-        data = [n.to_dict() for n in self._notifications if n.persistent]
-        import json
-        payload = json.dumps(data, indent=2)
-        atomic_write(NOTIFICATIONS_FILE, payload)
+        from core.data_lock import data_lock
+        with data_lock():
+            data = [n.to_dict() for n in self._notifications if n.persistent]
+            import json
+            payload = json.dumps(data, indent=2)
+            atomic_write(NOTIFICATIONS_FILE, payload)
 
     def _load_history(self) -> None:
         """Load history from storage and prune expired items based on retention policy."""
-        raw = read_json(NOTIFICATIONS_FILE, default=[])
+        from core.data_lock import data_lock
+        with data_lock():
+            raw = read_json(NOTIFICATIONS_FILE, default=[])
         if not isinstance(raw, list):
             raw = []
 

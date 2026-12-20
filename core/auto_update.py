@@ -209,6 +209,51 @@ class AutoUpdateService:
         current_ver = get_version()
         status: UpdateCheckStatus
 
+        # MS-06b: Store-packaged installs must never self-update via the
+        # GitHub channel — the Store owns their updates. Detection is
+        # fail-safe: "store" and "unknown" (packaged with unexpected
+        # family, or contradictory signals) both deny the updater.
+        # Unpackaged installs resolve to "github" and are unaffected.
+        from core.distribution_channel import (
+            detect_distribution_channel,
+            updater_permitted,
+        )
+        dist_channel = detect_distribution_channel()
+        if not updater_permitted(dist_channel):
+            logger.info(
+                "Update check skipped: distribution channel '%s' is not "
+                "served by the GitHub updater.", dist_channel)
+            status = UpdateCheckStatus(
+                checked_at=datetime.now().isoformat(),
+                current_version=current_ver,
+                latest_version=None,
+                is_available=False,
+                error_message=(
+                    "Updates for this installation are managed by the "
+                    "Microsoft Store, not the GitHub updater."),
+                manifest_verified=None,
+                channel=dist_channel,
+            )
+            with self._lock:
+                self._last_status = status
+                self._is_checking = False
+            event_bus.publish(
+                SystemEvents.UPDATE_CHECK_COMPLETED,
+                data={
+                    "current_version": status.current_version,
+                    "latest_version": status.latest_version,
+                    "is_available": status.is_available,
+                    "error": status.error_message,
+                },
+                publisher="AutoUpdateService",
+            )
+            if on_complete:
+                try:
+                    on_complete(status)
+                except Exception as cb_err:
+                    logger.error("Error in on_complete update callback: %s", cb_err)
+            return
+
         # Prefer the cryptographically signed release manifest.  Any failure
         # (missing manifest, invalid signature, network error) safely falls
         # back to the unsigned version-pointer check below.
@@ -394,6 +439,15 @@ class AutoUpdateService:
         import os
         import subprocess
         import sys
+
+        # MS-06b: never hand off to the GitHub updater outside the github
+        # distribution channel (Store installs update via the Store).
+        from core.distribution_channel import updater_permitted
+        if not updater_permitted():
+            logger.warning(
+                "install_update denied: distribution channel does not "
+                "permit the GitHub updater.")
+            return False
 
         status = self.get_last_status()
         if status is None or not status.is_available or not status.latest_version:

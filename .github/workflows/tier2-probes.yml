@@ -1,0 +1,54 @@
+name: Tier-2 Isolated Runtime Probes
+
+# MS-06a — executes the authorized Tier-2 unpackaged probes on a
+# GitHub-hosted Windows x64 runner: DPAPI round-trip, Job Object
+# kill-on-close, loopback IPC, channel detection, synthetic migration
+# copy/verify/rollback.
+#
+# Boundaries: NO MSIX install, NO certificate stores, NO admin, NO
+# production data, NO %LOCALAPPDATA%\MarwanaOS access. All test data is
+# synthetic inside a temp dir removed at exit.
+#
+# Evidence honesty: results record platform.machine(); emulated
+# execution is labelled, never reported as native x64 validation.
+# BLOCKED results fail the job — a skipped mandatory probe is never
+# silently counted as PASS.
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tier2-probes:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: utf-8
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13 (x64)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          architecture: x64
+
+      - name: Run Tier-2 probes
+        run: python tools/tier2_probes.py
+
+      - name: Upload probe evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tier2-probe-results-${{ github.run_id }}
+          path: tools/tier2_probe_results.json
+          retention-days: 30
+          if-no-files-found: warn

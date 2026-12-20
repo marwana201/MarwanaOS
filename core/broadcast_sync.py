@@ -71,7 +71,8 @@ def pull_remote_broadcasts() -> tuple[int, str]:
     if not isinstance(payload, list):
         return 0, "Remote feed has an unexpected format."
 
-    with _lock:
+    from core.data_lock import data_lock
+    with _lock, data_lock():
         local = _read_store()
         known = {item.get("id") for item in local if isinstance(item, dict)}
         added = 0

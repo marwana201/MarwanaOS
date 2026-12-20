@@ -1,0 +1,56 @@
+name: MSIX Static Validation
+
+# MS-06b — static MSIX packaging validation on a GitHub-hosted Windows
+# runner. Validates manifest generation, package layout assembly,
+# app-inventory gate, distribution-channel detection and synthetic
+# migration — all without publisher identity, certificates, MSIX
+# installation or Partner Center access.
+#
+# Boundaries: NO makeappx pack, NO signing, NO install, NO certificate
+# stores, NO admin, NO production data, NO %LOCALAPPDATA%\MarwanaOS.
+# The publisher CN is unavailable; the expected result is an explicit
+# 'identity_blocked' status — never a placeholder identity.
+#
+# Evidence honesty: static validation only. No packaged-runtime,
+# Store-signed or native-x64 claims are made by this workflow.
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  msix-static:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: utf-8
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13 (x64)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          architecture: x64
+
+      - name: MSIX packaging unit tests
+        run: >
+          python -m unittest
+          tools.test_distribution_channel
+          tools.test_msix_manifest
+          tools.test_msix_package
+          tools.test_store_migration
+
+      - name: Validate-only packaging check (x64)
+        run: python tools/msix_build.py --validate-only --arch x64
+
+      - name: Validate-only packaging check (arm64 spec)
+        run: python tools/msix_build.py --validate-only --arch arm64

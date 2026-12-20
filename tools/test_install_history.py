@@ -24,6 +24,28 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core import install_history as ih  # noqa: E402
 
+# MS-06d.2 Fase 3: MARWANAOS_DATA_DIR is process-global and every test
+# module binds it at IMPORT time — in a combined unittest run the LAST
+# import wins, so this module's tests would read another module's temp
+# profile. core.config.data_root() honors the variable at CALL time,
+# so re-asserting it in setUpModule isolates this module regardless of
+# import order; tearDownModule restores the previous value for the
+# modules that run after us.
+_SAVED_DATA_DIR_ENV = None
+
+
+def setUpModule():
+    global _SAVED_DATA_DIR_ENV
+    _SAVED_DATA_DIR_ENV = os.environ.get("MARWANAOS_DATA_DIR")
+    os.environ["MARWANAOS_DATA_DIR"] = str(_TMP)
+
+
+def tearDownModule():
+    if _SAVED_DATA_DIR_ENV is None:
+        os.environ.pop("MARWANAOS_DATA_DIR", None)
+    else:
+        os.environ["MARWANAOS_DATA_DIR"] = _SAVED_DATA_DIR_ENV
+
 
 def _reset_profile():
     import shutil

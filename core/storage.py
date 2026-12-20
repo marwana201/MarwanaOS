@@ -26,11 +26,11 @@ def atomic_write(path: str | Path, content: str | bytes, encoding: str = "utf-8"
     Writes first to a sibling temporary file, flushes/syncs, and uses os.replace.
     """
     target = Path(path).resolve()
-    target.parent.mkdir(parents=True, exist_ok=True)
 
     # Temporary file in the same directory to ensure same filesystem partition for atomic rename
     temp_file = None
     try:
+        target.parent.mkdir(parents=True, exist_ok=True)
         is_binary = isinstance(content, bytes)
         mode = "wb" if is_binary else "w"
         

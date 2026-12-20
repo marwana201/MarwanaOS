@@ -214,8 +214,11 @@ def _resolve_public_key(message: dict[str, Any]) -> tuple[str | None, str]:
 
     if not trusted:
         # Bootstrap: first broadcast ever seen becomes the trust root.
-        trusted[key_id] = pubkey_b64
-        _save_trusted_keys(trusted)
+        from core.data_lock import data_lock
+        with data_lock():
+            trusted = _load_trusted_keys()
+            trusted[key_id] = pubkey_b64
+            _save_trusted_keys(trusted)
         logger.info("Trusted broadcast signing key pinned (TOFU): %s", key_id)
         return pubkey_b64, ""
 

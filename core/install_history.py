@@ -416,12 +416,14 @@ def clear_pending_release_range() -> bool:
     """Acknowledge that all releases inside the pending range have been
     durably decided in tutorial progress.  Safe to call when no range is
     pending (no-op write avoided)."""
-    state = load_history()
-    install = state.get("install", {})
-    if not install.get("pending_release_range"):
-        return True
-    install["pending_release_range"] = None
-    return _save_history(state)
+    from core.data_lock import data_lock
+    with data_lock():
+        state = load_history()
+        install = state.get("install", {})
+        if not install.get("pending_release_range"):
+            return True
+        install["pending_release_range"] = None
+        return _save_history(state)
 
 
 def compare_versions(a: str | None, b: str | None) -> int | None:
@@ -468,91 +470,99 @@ def record_boot(version: str | None = None,
     try:
         if proc_start is None:
             proc_start = _process_start_time()
-        state = load_history()
-        install = state["install"]
-
-        # Never overwrite a newer schema — unknown future data wins.
-        if int(state.get("schema_version") or 0) > SCHEMA_VERSION:
-            logger.warning(
-                "Install history schema v%s is newer than supported v%s; "
-                "skipping record_boot to avoid data loss.",
-                state.get("schema_version"), SCHEMA_VERSION)
-            result["reason"] = "future_schema"
-            return result
-
-        current_version = version or get_version()
-        boot_id = _boot_id(proc_start)
-        if install.get("last_counted_boot_id") == boot_id:
-            result["reason"] = "duplicate_boot_id"
-            return result
-
-        timestamp = (now or datetime.now()).isoformat(timespec="seconds")
-
-        # --- one-time classification -------------------------------------
-        if not install.get("profile_class"):
-            profile, evidence = classify_profile(proc_start)
-            install["profile_class"] = profile
-            install["classified_at"] = timestamp
-            install["classification_evidence"] = evidence
-
-        # --- write-once first-seen fields --------------------------------
-        if install.get("first_seen_at") is None:
-            if install["profile_class"] == PROFILE_NEW:
-                install["first_seen_at"] = timestamp
-                install["first_seen_version"] = current_version
-                install["first_seen_source"] = FIRST_SEEN_OBSERVED
-            else:
-                earliest = _earliest_evidence_timestamp(proc_start)
-                if earliest is not None:
-                    install["first_seen_at"] = datetime.fromtimestamp(
-                        earliest).isoformat(timespec="seconds")
-                    install["first_seen_source"] = FIRST_SEEN_BACKFILLED
-                else:
-                    install["first_seen_source"] = FIRST_SEEN_UNKNOWN
-                # first_seen_version stays None — unknowable for installs
-                # that predate instrumentation.  Never guessed.
-        if install.get("first_successful_boot_at") is None:
-            install["first_successful_boot_at"] = timestamp
-
-        # --- mutable counters ---------------------------------------------
-        install["last_successful_boot_at"] = timestamp
-        try:
-            install["successful_boot_count"] = (
-                int(install.get("successful_boot_count") or 0) + 1)
-        except (TypeError, ValueError):
-            install["successful_boot_count"] = 1
-        previous_version = install.get("current_version")
-        install["previous_boot_version"] = previous_version
-        install["current_version"] = current_version
-        install["last_counted_boot_id"] = boot_id
-
-        # Update detection watermark (Phase 5): a strictly newer boot
-        # version opens a pending release range for release-learning.
-        # Debut (no previous version), same-version and downgrades never
-        # create a range.  Cleared only by clear_pending_release_range()
-        # after user decisions are durably stored in tutorial progress.
-        if previous_version:
-            ordering = compare_versions(current_version, previous_version)
-            if ordering is not None and ordering > 0:
-                install["pending_release_range"] = {
-                    "from": previous_version, "to": current_version,
-                    "detected_at": timestamp,
-                }
-            elif ordering is not None and ordering < 0:
-                # Downgrade/rollback: close any stale pending range — the
-                # rolled-back version must not inherit an intro debt.
-                install["pending_release_range"] = None
-
-        if _save_history(state):
-            result["recorded"] = True
-            result["boot_id"] = boot_id
-            result["profile_class"] = install["profile_class"]
-            result["boot_count"] = install["successful_boot_count"]
-        else:
-            result["reason"] = "write_failed"
-            logger.error("install_history write failed; boot not recorded.")
-        return result
+        from core.data_lock import data_lock
+        with data_lock():
+            return _record_boot_locked(version, now, proc_start, result)
     except Exception as err:  # history must never break startup
         logger.error("record_boot failed: %s", err, exc_info=True)
         result["reason"] = "exception"
         return result
+
+
+def _record_boot_locked(version: str | None, now, proc_start: float,
+                        result: dict[str, Any]) -> dict[str, Any]:
+    """record_boot transaction body — caller MUST hold ``data_lock()``."""
+    state = load_history()
+    install = state["install"]
+
+    # Never overwrite a newer schema — unknown future data wins.
+    if int(state.get("schema_version") or 0) > SCHEMA_VERSION:
+        logger.warning(
+            "Install history schema v%s is newer than supported v%s; "
+            "skipping record_boot to avoid data loss.",
+            state.get("schema_version"), SCHEMA_VERSION)
+        result["reason"] = "future_schema"
+        return result
+
+    current_version = version or get_version()
+    boot_id = _boot_id(proc_start)
+    if install.get("last_counted_boot_id") == boot_id:
+        result["reason"] = "duplicate_boot_id"
+        return result
+
+    timestamp = (now or datetime.now()).isoformat(timespec="seconds")
+
+    # --- one-time classification -------------------------------------
+    if not install.get("profile_class"):
+        profile, evidence = classify_profile(proc_start)
+        install["profile_class"] = profile
+        install["classified_at"] = timestamp
+        install["classification_evidence"] = evidence
+
+    # --- write-once first-seen fields --------------------------------
+    if install.get("first_seen_at") is None:
+        if install["profile_class"] == PROFILE_NEW:
+            install["first_seen_at"] = timestamp
+            install["first_seen_version"] = current_version
+            install["first_seen_source"] = FIRST_SEEN_OBSERVED
+        else:
+            earliest = _earliest_evidence_timestamp(proc_start)
+            if earliest is not None:
+                install["first_seen_at"] = datetime.fromtimestamp(
+                    earliest).isoformat(timespec="seconds")
+                install["first_seen_source"] = FIRST_SEEN_BACKFILLED
+            else:
+                install["first_seen_source"] = FIRST_SEEN_UNKNOWN
+            # first_seen_version stays None — unknowable for installs
+            # that predate instrumentation.  Never guessed.
+    if install.get("first_successful_boot_at") is None:
+        install["first_successful_boot_at"] = timestamp
+
+    # --- mutable counters ---------------------------------------------
+    install["last_successful_boot_at"] = timestamp
+    try:
+        install["successful_boot_count"] = (
+            int(install.get("successful_boot_count") or 0) + 1)
+    except (TypeError, ValueError):
+        install["successful_boot_count"] = 1
+    previous_version = install.get("current_version")
+    install["previous_boot_version"] = previous_version
+    install["current_version"] = current_version
+    install["last_counted_boot_id"] = boot_id
+
+    # Update detection watermark (Phase 5): a strictly newer boot
+    # version opens a pending release range for release-learning.
+    # Debut (no previous version), same-version and downgrades never
+    # create a range.  Cleared only by clear_pending_release_range()
+    # after user decisions are durably stored in tutorial progress.
+    if previous_version:
+        ordering = compare_versions(current_version, previous_version)
+        if ordering is not None and ordering > 0:
+            install["pending_release_range"] = {
+                "from": previous_version, "to": current_version,
+                "detected_at": timestamp,
+            }
+        elif ordering is not None and ordering < 0:
+            # Downgrade/rollback: close any stale pending range — the
+            # rolled-back version must not inherit an intro debt.
+            install["pending_release_range"] = None
+
+    if _save_history(state):
+        result["recorded"] = True
+        result["boot_id"] = boot_id
+        result["profile_class"] = install["profile_class"]
+        result["boot_count"] = install["successful_boot_count"]
+    else:
+        result["reason"] = "write_failed"
+        logger.error("install_history write failed; boot not recorded.")
+    return result
