@@ -11,11 +11,14 @@ from ui.boot_renderer import BootRenderer
 
 def create_boot_screen(app: Any, on_complete: Callable[[], None]) -> BootController:
     """Create the Signature Boot overlay and hand off to the desktop starter safely."""
+    from core.startup_trace import mark as _startup_mark
+    _startup_mark("boot_screen_frame_enter")
     frame = ctk.CTkFrame(app, fg_color=BootRenderer.OBSIDIAN, corner_radius=0)
     frame.pack(fill="both", expand=True)
     frame.focus_set()
 
     renderer = BootRenderer(frame)
+    _startup_mark("boot_renderer_ready")
 
     def prepare_desktop() -> None:
         # Construct the desktop under the boot overlay
@@ -38,6 +41,8 @@ def create_boot_screen(app: Any, on_complete: Callable[[], None]) -> BootControl
             pass
 
     controller = BootController(app, renderer, transition_to_desktop, prepare_desktop)
+    _startup_mark("boot_controller_constructed")
     app.boot_controller = controller
     controller.start()
+    _startup_mark("boot_controller_started")
     return controller

@@ -40,6 +40,7 @@ _log = get_logger("Shell")
 class MarwanaOS(ctk.CTk):
 
     def __init__(self):
+        _startup_mark("app_init_enter")
         enable_per_monitor_dpi_awareness()
         super().__init__()
         _startup_mark("ctk_root_created")
@@ -83,24 +84,30 @@ class MarwanaOS(ctk.CTk):
 
         self.desktop_started = False
         self.registry = AppRegistry(self)
+        _startup_mark("registry_ready")
         try:
             from core.app_lifecycle import register_app_instance
             register_app_instance(self)
         except Exception:
             pass
+        _startup_mark("app_lifecycle_done")
         try:
             from core.tutorials.engine import set_app_launcher
             set_app_launcher(self._launch_app_for_tutorial)
         except Exception:
             pass
+        _startup_mark("tutorials_launcher_done")
         # Whiteboard host: warmed ~20s after boot (see _run_startup_checks)
         # so first open is instant; still lazy-spawned on demand if the
         # warmup hasn't landed yet. Job Objects prevent orphans (B1).
         self.palette = None
         self.animation = AnimationEngine(self, lambda: load_config().get("motion", {}))
+        _startup_mark("animation_engine_ready")
         self.desktop = None
         self.ai_runtime = AIRuntimeManager()
+        _startup_mark("ai_runtime_constructed")
         self.ai_runtime.ensure_running_background()
+        _startup_mark("ai_runtime_background_started")
 
 
         # ====================================================
@@ -111,6 +118,7 @@ class MarwanaOS(ctk.CTk):
             self,
             self.toggle_marwanaos
         )
+        _startup_mark("hotkeys_ready")
 
         # ====================================================
         # BOOT SCREEN

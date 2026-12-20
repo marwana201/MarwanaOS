@@ -31,6 +31,8 @@ class BootController:
                 + cls.IDENTITY_MS + cls.TRANSITION_MS)
 
     def __init__(self, app: Any, renderer: Any, on_complete: Callable[[], None], on_prepare: Callable[[], None] | None = None) -> None:
+        from core.startup_trace import mark as _startup_mark
+        _startup_mark("boot_controller_init_enter")
         self.app = app
         self.renderer = renderer
         self.on_complete = on_complete
@@ -43,8 +45,11 @@ class BootController:
         self._escape_binding: str | None = None
         self._start_time: float | None = None
 
-        # Audio engine
+        # Audio engine — _init_audio runs pygame import + mixer.init
+        # synchronously on the UI thread (MS-06ai measures this gap).
         self.audio = BootAudioPlayer()
+        _startup_mark("boot_audio_player_constructed")
+        _startup_mark("boot_controller_init_done")
 
     def after(self, delay: int, callback: Callable[[], None]) -> str | None:
         if self.done:
@@ -113,6 +118,8 @@ class BootController:
 
     def start(self) -> None:
         """Begin Phase 1: Awakening, start video decoder and synchronized soundtrack."""
+        from core.startup_trace import mark as _startup_mark
+        _startup_mark("boot_controller_start_enter")
         self._escape_binding = self.app.bind("<Escape>", self.skip, add="+")
         self._start_time = time.perf_counter()
 
@@ -132,6 +139,7 @@ class BootController:
         animated = (boot.get("enabled", True) and motion_enabled())
         if not animated:
             self.verify(instant=True)
+            _startup_mark("boot_controller_start_done")
             return
 
         # Start audio playback synchronized with video start (400ms fade-in)
@@ -141,6 +149,7 @@ class BootController:
         self._tween(self.AWAKENING_MS,
                     lambda prog, el: self.renderer.set_state(1, prog, elapsed=el),
                     self._start_momentum)
+        _startup_mark("boot_controller_start_done")
 
     def _start_momentum(self) -> None:
         if self.done:
