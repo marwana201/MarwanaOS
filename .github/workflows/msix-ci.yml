@@ -123,16 +123,60 @@ jobs:
           "sdk_version=$($pick.Ver)"            >> $env:GITHUB_OUTPUT
           Write-Host "SDK tools: $($pick.Dir) (version dir: $($pick.Ver))"
 
-      - name: Pack MSIX + verify blockmap/checksums
+      - name: Pack MSIX + verify embedded blockmap
         shell: pwsh
         run: |
-          & "${{ steps.sdk.outputs.makeappx }}" pack /d pkg-layout /p MarwanaOS-Test.msix /nv
+          # MS-06s/MS-06t: validate the package ARCHIVE itself. The required
+          # block map is AppxBlockMap.xml INSIDE the .msix — the external
+          # .msixblockmap sidecar is not a documented makeappx output and is
+          # consumed by nothing downstream (signtool/Add-AppxPackage read the
+          # package only), so its absence is informational, never fatal.
+          & "${{ steps.sdk.outputs.makeappx }}" pack /d pkg-layout /p MarwanaOS-Test.msix /nv /o
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path MarwanaOS-Test.msix)) { Write-Error "no msix produced"; exit 1 }
-          if (-not (Test-Path MarwanaOS-Test.msixblockmap)) { Write-Error "no blockmap produced"; exit 1 }
-          $hash = (Get-FileHash MarwanaOS-Test.msix -Algorithm SHA256).Hash.ToLower()
+
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $msixPath = "$PWD\MarwanaOS-Test.msix"
+          $entryNames = @()
+          $zip = $null
+          try {
+            $zip = [IO.Compression.ZipFile]::OpenRead($msixPath)
+            foreach ($e in $zip.Entries) {
+              # OPC members may use either separator; normalize for lookup.
+              $entryNames += ($e.FullName -replace '\\','/')
+            }
+            foreach ($req in @("AppxManifest.xml", "AppxBlockMap.xml", "[Content_Types].xml")) {
+              if ($entryNames -notcontains $req) {
+                Write-Error "MSIX missing required member: $req"; exit 1
+              }
+              # Fail closed on malformed required XML.
+              $entry = $zip.Entries | Where-Object { ($_.FullName -replace '\\','/') -eq $req } | Select-Object -First 1
+              $sr = New-Object IO.StreamReader($entry.Open())
+              try { [xml]$doc = $sr.ReadToEnd() } finally { $sr.Dispose() }
+              Write-Host "member OK: $req"
+            }
+          } catch {
+            Write-Error "MSIX archive invalid or unreadable: $_"; exit 1
+          } finally {
+            if ($zip) { $zip.Dispose() }
+          }
+
+          $hash = (Get-FileHash $msixPath -Algorithm SHA256).Hash.ToLower()
+          $size = (Get-Item $msixPath).Length
           "MSIX_SHA256=$hash" >> $env:GITHUB_ENV
-          Write-Host "MSIX SHA256: $hash"
+          "MSIX_SIZE=$size" >> $env:GITHUB_ENV
+          $sidecar = Test-Path MarwanaOS-Test.msixblockmap
+          $evidence = @(
+            "package=MarwanaOS-Test.msix",
+            "size_bytes=$size",
+            "sha256=$hash",
+            "zip_entries=$($entryNames.Count)",
+            "required_members=AppxManifest.xml,AppxBlockMap.xml,[Content_Types].xml (all present, XML parsed)",
+            "sidecar_msixblockmap=$(if ($sidecar) {'present'} else {'absent (informational only)'})"
+          ) -join "`n"
+          $evidence | Out-File -Encoding utf8 msix-package-evidence.txt
+          Write-Host "MSIX OK: $size bytes, $($entryNames.Count) entries, SHA256 $hash"
+          Write-Host "sidecar blockmap: $(if ($sidecar) {'present'} else {'absent — embedded AppxBlockMap.xml verified instead'})"
 
       - name: Generate ephemeral test certificate (runner-local)
         id: cert
@@ -221,6 +265,7 @@ jobs:
           name: msix-ci-evidence
           path: |
             msix-build-report.json
+            msix-package-evidence.txt
             msix-smoke-results.json
             signature-evidence.txt
             pkg-layout/msix-build-metadata.json
