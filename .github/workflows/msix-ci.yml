@@ -197,16 +197,33 @@ jobs:
           "not_after=$($cert.NotAfter.ToString('o'))" >> $env:GITHUB_OUTPUT
           Write-Host "Test cert: $($cert.Thumbprint) expires $($cert.NotAfter)"
 
-      - name: Trust test certificate (CurrentUser TrustedPeople only)
+      - name: Trust test certificate (TrustedPeople stores)
         shell: pwsh
         run: |
+          # MS-06w: Appx deployment validates the signing cert against the
+          # MACHINE Trusted People store (Cert:\LocalMachine\TrustedPeople) —
+          # CurrentUser\TrustedPeople alone produced 0x800B0109 in MS-06v.
+          # Self-signed certs are trusted for app-package signing via
+          # TrustedPeople only; LocalMachine\Root is intentionally NOT used
+          # (Microsoft: "not recommended" for package signing certs).
           $thumb = "${{ steps.cert.outputs.thumbprint }}"
           $cert = Get-Item "Cert:\CurrentUser\My\$thumb"
+          if (-not $cert) { Write-Error "test cert $thumb not found in CurrentUser\My"; exit 1 }
           $pubPath = Join-Path $env:RUNNER_TEMP "testcert-public.cer"
           [IO.File]::WriteAllBytes($pubPath, $cert.Export('Cert'))
-          Import-Certificate -FilePath $pubPath -CertStoreLocation Cert:\CurrentUser\TrustedPeople | Out-Null
-          Remove-Item $pubPath -Force
-          Write-Host "Public cert imported to TrustedPeople (private key stays in My store)"
+          try {
+            Import-Certificate -FilePath $pubPath -CertStoreLocation Cert:\CurrentUser\TrustedPeople | Out-Null
+            Import-Certificate -FilePath $pubPath -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
+          } finally {
+            Remove-Item $pubPath -Force -ErrorAction SilentlyContinue
+          }
+          # Verify the exact thumbprint landed in BOTH intended stores.
+          foreach ($store in @('Cert:\CurrentUser\TrustedPeople', 'Cert:\LocalMachine\TrustedPeople')) {
+            if (-not (Get-Item "$store\$thumb" -ErrorAction SilentlyContinue)) {
+              Write-Error "cert $thumb missing from $store after import"; exit 1
+            }
+          }
+          Write-Host "Test cert $thumb trusted in CurrentUser+LocalMachine TrustedPeople (private key stays in My store)"
 
       - name: Sign MSIX with ephemeral test certificate
         shell: pwsh
@@ -283,24 +300,26 @@ jobs:
             try { $pkg | Remove-AppxPackage -ErrorAction Stop }
             catch { $errors += "Remove-AppxPackage: $_" }
           }
-          # 2. Remove test certificate from both stores by thumbprint.
+          # 2. Remove test certificate from every store this workflow touched.
           $thumb = "${{ steps.cert.outputs.thumbprint }}"
           if ($thumb) {
-            foreach ($store in @('Cert:\CurrentUser\My', 'Cert:\CurrentUser\TrustedPeople')) {
+            $stores = @('Cert:\CurrentUser\My', 'Cert:\CurrentUser\TrustedPeople',
+                        'Cert:\LocalMachine\TrustedPeople')
+            foreach ($store in $stores) {
               $c = Get-Item "$store\$thumb" -ErrorAction SilentlyContinue
               if ($c) {
                 try { Remove-Item $c.PSPath -Force -ErrorAction Stop }
                 catch { $errors += "cert removal $store : $_" }
               }
             }
-            # Verify removal.
-            foreach ($store in @('Cert:\CurrentUser\My', 'Cert:\CurrentUser\TrustedPeople')) {
+            # Verify removal in every touched store.
+            foreach ($store in $stores) {
               if (Get-Item "$store\$thumb" -ErrorAction SilentlyContinue) {
                 $errors += "cert still present in $store"
               }
             }
             # Verify no OTHER cert with our test subject remains.
-            foreach ($store in @('Cert:\CurrentUser\My', 'Cert:\CurrentUser\TrustedPeople')) {
+            foreach ($store in $stores) {
               $left = Get-ChildItem $store -ErrorAction SilentlyContinue |
                 Where-Object { $_.Subject -eq $env:TEST_PUBLISHER_CN }
               if ($left) { $errors += "test-subject cert remains in $store" }
@@ -317,4 +336,4 @@ jobs:
             Write-Error "CLEANUP VERIFICATION FAILED:`n$($errors -join "`n")"
             exit 1
           }
-          Write-Host "Cleanup verified: package removed, cert removed from My+TrustedPeople, temp data deleted."
+          Write-Host "Cleanup verified: package removed, cert removed from all touched stores, temp data deleted."
