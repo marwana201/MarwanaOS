@@ -86,8 +86,14 @@ class BootRenderer:
         """Handle screen resize and update target resolution."""
         w = max(event.width, 1)
         h = max(event.height, 1)
-        if self._player_is_valid():
-            self.player.set_target_resolution(w, h)
+        # MS-06am: forward size whenever a player exists — is_valid only
+        # flips after the worker probes av (~1s+), but the map-time
+        # Configure is the ONLY event carrying real dimensions on a static
+        # fullscreen boot. Gating on validity left the 1x1 pre-map seed in
+        # place and every frame was cropped to 1x1 (video invisible).
+        player = getattr(self, "player", None)
+        if player is not None:
+            player.set_target_resolution(w, h)
         self.draw()
 
     def _ensure_canvas_items(self, w: int, h: int) -> None:

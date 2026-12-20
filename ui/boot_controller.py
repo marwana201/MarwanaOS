@@ -123,11 +123,14 @@ class BootController:
         self._escape_binding = self.app.bind("<Escape>", self.skip, add="+")
         self._start_time = time.perf_counter()
 
-        # Start video decoder
+        # Start video decoder. MS-06am: the canvas is not mapped yet at this
+        # point, so winfo_width/height report 1x1 — seed from the real
+        # screen geometry instead; the first Configure corrects it anyway.
         if hasattr(self.renderer, "player") and self.renderer.player:
-            w = max(self.renderer.canvas.winfo_width(), 1)
-            h = max(self.renderer.canvas.winfo_height(), 1)
-            self.renderer.player.set_target_resolution(w, h)
+            canvas = self.renderer.canvas
+            w = canvas.winfo_screenwidth() or canvas.winfo_width()
+            h = canvas.winfo_screenheight() or canvas.winfo_height()
+            self.renderer.player.set_target_resolution(max(int(w), 2), max(int(h), 2))
             self.renderer.player.start()
 
         settings = load_config()

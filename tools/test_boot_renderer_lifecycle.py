@@ -26,11 +26,15 @@ class TestBootRendererLifecycle(unittest.TestCase):
         r._on_configure(FakeEvent())  # must not raise
 
     def test_on_configure_invalid_player(self):
+        # MS-06am: Configure forwards size whenever a player object
+        # exists — is_valid only flips after the worker probes av, and
+        # gating on it left the 1x1 pre-map seed uncorrected (video
+        # invisible). Validity must NOT gate the size update.
         r = self._make()
         r.player = MagicMock()
         r.player.is_valid = False
         r._on_configure(FakeEvent())
-        r.player.set_target_resolution.assert_not_called()
+        r.player.set_target_resolution.assert_called_once_with(1920, 1080)
 
     def test_on_configure_valid_player(self):
         r = self._make()

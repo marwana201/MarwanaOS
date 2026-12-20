@@ -53,8 +53,16 @@ class VideoPlayer:
 
     def set_target_resolution(self, screen_w: int, screen_h: int) -> None:
         """Set screen resolution so frames are scaled once by the background decoder thread."""
-        self.target_w = max(1, int(screen_w))
-        self.target_h = max(1, int(screen_h))
+        # MS-06am: reject degenerate geometry (unmapped widgets report 1x1).
+        # Ignoring it keeps the last valid target — the default 1920x1080
+        # or the most recent real Configure — so a stray 1x1 can never
+        # permanently shrink every decoded frame to a single pixel.
+        w = int(screen_w)
+        h = int(screen_h)
+        if w < 8 or h < 8:
+            return
+        self.target_w = w
+        self.target_h = h
 
     def start(self) -> None:
         """Start background decoder thread.
