@@ -39,8 +39,11 @@ msix-build-metadata.json (build record fragment)
 - **Version mapping**: `msix_version()` maps semver → Appx 4-part
   (`1.0.0-beta.5` → `1.0.0.5`). Documented, deterministic.
 - **Manifest basis**: MS-04 packaged-test manifest (desktop bridge
-  `windows.startupTask`, `runFullTrust`, `AllowExternalContent`) — the
-  variant proven installable on ARM64 in MS-04.
+  `windows.startupTask`, `runFullTrust`) — the variant proven
+  installable on ARM64 in MS-04 via `-Register -ExternalLocation`.
+  (`AllowExternalContent` was later removed in MS-06y: it is only
+  required for external-location/sparse deployment and blocks standard
+  `Add-AppxPackage` installs of the self-contained package.)
 
 ## Not implemented (requires identity or later authorization)
 

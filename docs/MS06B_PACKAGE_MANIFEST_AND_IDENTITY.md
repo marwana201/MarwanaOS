@@ -26,8 +26,15 @@ Env overrides: `MARWANAOS_MSIX_PUBLISHER`,
 
 - `Identity`: Name=`MarwanaOS`, Publisher=CN, Version=Appx 4-part,
   ProcessorArchitecture=x64|arm64|x86
-- `Properties`: AllowExternalContent, DisplayName, PublisherDisplayName,
+- `Properties`: DisplayName, PublisherDisplayName,
   Logo=Assets/StoreLogo.png
+  (`AllowExternalContent` was removed in MS-06y: the package is fully
+  self-contained — all payload ships inside the `.msix` — and the
+  declaration marks it as an external-location/sparse package that
+  standard `Add-AppxPackage` refuses with `0x80073CF9`, observed in
+  MS-06x run 50651912611. The flag originated in the MS-04 prototype,
+  which was only ever installed via `Add-AppxPackage -Register
+  -ExternalLocation`; it was never needed for the final package.)
 - `Dependencies`: Windows.Desktop 10.0.17763.0 → 10.0.26300.0
 - `Application`: MarwanaOS.exe, `Windows.FullTrustApplication`,
   VisualElements + `desktop:windows.startupTask` (Enabled=false —

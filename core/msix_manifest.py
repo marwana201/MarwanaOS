@@ -39,7 +39,6 @@ MANIFEST_TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
             Version="{version}"
             ProcessorArchitecture="{arch}" />
   <Properties>
-    <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
     <DisplayName>{display_name}</DisplayName>
     <PublisherDisplayName>{publisher_display_name}</PublisherDisplayName>
     <Logo>Assets\\StoreLogo.png</Logo>

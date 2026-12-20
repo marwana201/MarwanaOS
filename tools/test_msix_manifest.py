@@ -82,6 +82,14 @@ class TestRenderAndValidate(unittest.TestCase):
         xml = render_manifest(ManifestSpec(arch="arm64", **GOOD_SPEC_KW))
         self.assertIn('ProcessorArchitecture="arm64"', xml)
 
+    def test_no_external_content_declaration(self):
+        # MS-06y: package is fully self-contained; AllowExternalContent
+        # marks it as a sparse/external-location package that standard
+        # Add-AppxPackage refuses (0x80073CF9, MS-06x run 50651912611).
+        xml = render_manifest(self._spec())
+        self.assertNotIn("AllowExternalContent", xml)
+        self.assertNotIn("ExternalLocation", xml)
+
 
 class TestSpecFromConfig(unittest.TestCase):
     def test_missing_store_section_yields_blockers(self):
