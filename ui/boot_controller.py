@@ -45,8 +45,8 @@ class BootController:
         self._escape_binding: str | None = None
         self._start_time: float | None = None
 
-        # Audio engine — _init_audio runs pygame import + mixer.init
-        # synchronously on the UI thread (MS-06ai measures this gap).
+        # Audio engine — MS-06aq: construction only spawns the worker and
+        # enqueues init; pygame/mixer work happens off the UI thread.
         self.audio = BootAudioPlayer()
         _startup_mark("boot_audio_player_constructed")
         _startup_mark("boot_controller_init_done")
@@ -59,6 +59,17 @@ class BootController:
         return job
 
     def cancel(self) -> None:
+        # MS-06aq: end the audio session on EVERY cancel path — including
+        # MarwanaOS.destroy() when finish() never ran — so the audio
+        # worker shuts down instead of lingering until process exit.
+        # Non-blocking enqueue only; finish() still calls audio.cleanup()
+        # for the bounded join.
+        audio = getattr(self, "audio", None)
+        if audio is not None:
+            try:
+                audio.end_session()
+            except Exception:
+                pass
         for job in self.jobs:
             try:
                 self.app.after_cancel(job)

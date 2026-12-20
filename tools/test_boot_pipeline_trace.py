@@ -44,7 +44,11 @@ class TestBootPipelineTrace(unittest.TestCase):
         # BootAudioPlayer.__init__ -> _init_audio must bracket the pygame
         # import and mixer init with marks (whatever the outcome).
         from ui.boot_audio import BootAudioPlayer
-        BootAudioPlayer()
+        player = BootAudioPlayer()
+        # MS-06aq: init runs on the audio worker — wait for it (bounded)
+        # before asserting the marks exist.
+        player.init_done.wait(timeout=10)
+        player.cleanup()
         names = self._names()
         for expected in ("audio_init_enter", "audio_init_done"):
             self.assertIn(expected, names)
