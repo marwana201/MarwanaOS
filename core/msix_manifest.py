@@ -47,7 +47,12 @@ MANIFEST_TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
     <TargetDeviceFamily Name="Windows.Desktop" MinVersion="{min_version}" MaxVersionTested="{max_version_tested}" />
   </Dependencies>
   <Resources>
-    <Resource Language="x-generate" />
+    <!-- MS-06ab: concrete BCP-47 tags — the VS source-manifest token is
+         never expanded in a direct makeappx build (rejected at
+         registration, MS-06z run 50653135133). First entry = package
+         default; app default is Dutch (nl). -->
+    <Resource Language="nl-NL" />
+    <Resource Language="en-US" />
   </Resources>
   <Applications>
     <Application Id="{app_id}" Executable="{executable}" EntryPoint="Windows.FullTrustApplication">

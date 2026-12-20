@@ -35,12 +35,40 @@ Env overrides: `MARWANAOS_MSIX_PUBLISHER`,
   MS-06x run 50651912611. The flag originated in the MS-04 prototype,
   which was only ever installed via `Add-AppxPackage -Register
   -ExternalLocation`; it was never needed for the final package.)
+- `Resources`: `<Resource Language="nl-NL" />` then
+  `<Resource Language="en-US" />` (see "Resource languages" below)
 - `Dependencies`: Windows.Desktop 10.0.17763.0 → 10.0.26300.0
 - `Application`: MarwanaOS.exe, `Windows.FullTrustApplication`,
   VisualElements + `desktop:windows.startupTask` (Enabled=false —
   startup integration deferred to packaged validation)
 - `Capabilities`: runFullTrust, internetClient, internetClientServer,
   privateNetworkClientServer (same set proven in MS-04)
+
+### Resource languages (MS-06aa/MS-06ab)
+
+The generated manifest declares concrete BCP-47 resource languages:
+`<Resource Language="nl-NL" />` followed by
+`<Resource Language="en-US" />`. `x-generate` was removed in MS-06ab:
+it is a Visual Studio *source-manifest* token that VS expands at
+build time; MarwanaOS generates `AppxManifest.xml` directly and feeds
+it to makeappx, so the token shipped literally and Windows package
+registration rejected it (`0x80070057`, MS-06z run 50653135133).
+
+`nl-NL` is listed first because it is the package default resource
+language and matches the application's canonical default (`nl` —
+`DEFAULT_LANGUAGE` in `core/i18n.py`, Dutch-first locale policy). The
+first `<Resource>` entry is what Windows uses as the package's default
+language; `en-US` is included second so English is covered as an
+additional supported resource language. This covers both application
+locales (`nl`, `en` in `SUPPORTED_LANGUAGES`).
+
+Note the distinction: package `<Resource>` declarations govern
+**Windows-level resource resolution** (which language resources the OS
+selects for the package). They do not drive the application's runtime
+UI localization, which is handled by `core/i18n.py` loading
+`locales/*.json` and is unaffected by this declaration.
+
+See `docs/MS06AA_*` audit reports for the full investigation.
 
 ## Validation
 

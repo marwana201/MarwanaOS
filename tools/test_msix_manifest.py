@@ -90,6 +90,29 @@ class TestRenderAndValidate(unittest.TestCase):
         self.assertNotIn("AllowExternalContent", xml)
         self.assertNotIn("ExternalLocation", xml)
 
+    def test_resource_languages_dutch_first(self):
+        # MS-06ab: 'x-generate' is a VS-only token, invalid in a direct
+        # makeappx build (0x80070057, MS-06z run 50653135133).
+        import re
+        xml = render_manifest(self._spec())
+        langs = re.findall(r'<Resource\s+Language="([^"]+)"', xml)
+        self.assertEqual(langs, ["nl-NL", "en-US"])
+        self.assertNotIn("x-generate", xml)
+        for tag in langs:
+            self.assertRegex(tag, r"^[a-zA-Z]{2,3}(-[a-zA-Z]{2,8})*$")
+
+    def test_resource_languages_cover_app_locales(self):
+        import re
+        from core.i18n import SUPPORTED_LANGUAGES
+        xml = render_manifest(self._spec())
+        for loc in SUPPORTED_LANGUAGES:
+            prefix = {"nl": "nl", "en": "en"}[loc]
+            self.assertTrue(
+                any(tag == prefix or tag.startswith(prefix + "-")
+                    for tag in re.findall(
+                        r'<Resource\s+Language="([^"]+)"', xml)),
+                f"package resources missing locale {loc}")
+
 
 class TestSpecFromConfig(unittest.TestCase):
     def test_missing_store_section_yields_blockers(self):
