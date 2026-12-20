@@ -1,3 +1,8 @@
+# MS-06ae: opt-in startup tracing — first import so python_entry is the
+# earliest measurable point; zero-cost when MARWANAOS_STARTUP_TRACE unset.
+from core.startup_trace import mark as _startup_mark
+_startup_mark("python_entry")
+
 import customtkinter as ctk
 import sys
 from tkinter import TclError
@@ -14,6 +19,8 @@ from ui.desktop import create_desktop
 from ui.boot import create_boot_screen
 from ui.command_palette import CommandPalette
 from ui.animation_engine import AnimationEngine
+
+_startup_mark("imports_done")
 
 
 # Thema_keuze uit config["appearance"] ("dark"|"light") — de
@@ -35,6 +42,7 @@ class MarwanaOS(ctk.CTk):
     def __init__(self):
         enable_per_monitor_dpi_awareness()
         super().__init__()
+        _startup_mark("ctk_root_created")
 
         # Keep the root hidden until Windows has applied its fullscreen style.
         # This prevents the boot overlay ever being exposed at the old default
@@ -112,6 +120,7 @@ class MarwanaOS(ctk.CTk):
             self,
             self.start_desktop
         )
+        _startup_mark("boot_screen_created")
 
         # Deiconify only after boot content and fullscreen geometry exist.
         self.after_idle(self._show_fullscreen)
@@ -243,6 +252,7 @@ class MarwanaOS(ctk.CTk):
             if not load_config().get("startup", {}).get("minimized"):
                 self.deiconify()
                 self.lift()
+                _startup_mark("window_shown")
                 if self.desktop is not None:
                     self.desktop.raise_taskbar()
             else:
@@ -397,9 +407,11 @@ class MarwanaOS(ctk.CTk):
 
 
         self.desktop_started = True
+        _startup_mark("desktop_build_start")
 
 
         self.desktop = create_desktop(self, self.registry, self.animation)
+        _startup_mark("desktop_created")
         # Restore the persisted Connected session in the background so the
         # access token is validated/refreshed before account-dependent
         # components make their first call. Never blocks desktop startup.
@@ -509,6 +521,7 @@ class MarwanaOS(ctk.CTk):
             if self.winfo_ismapped():
                 from core.boot_marker import write_boot_marker
                 write_boot_marker()
+                _startup_mark("boot_marker_written")
                 # Same desktop-ready proof registers one successful boot in
                 # the install/usage history (Phase 1).  Never raises; a
                 # history problem must not affect startup or the marker.
@@ -947,6 +960,7 @@ def main():
         return
 
     _INSTANCE_MUTEX = _acquire_single_instance()
+    _startup_mark("mutex_done")
     if _INSTANCE_MUTEX is None:
         import tkinter as tk
         from tkinter import messagebox
@@ -979,8 +993,11 @@ def main():
         write_channel_marker()
     except Exception:
         pass
+    _startup_mark("channel_marker_done")
 
+    _startup_mark("app_construct_start")
     app = MarwanaOS()
+    _startup_mark("app_construct_done")
 
     # Warm the Connected backend in the background (dev/local only —
     # backend_host no-ops for remote URLs, packaged builds and tests).
@@ -990,6 +1007,7 @@ def main():
     except Exception:
         pass
 
+    _startup_mark("mainloop_enter")
     app.mainloop()
 
 

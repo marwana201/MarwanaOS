@@ -18,10 +18,11 @@ from typing import Any
 
 from PIL import Image, ImageTk
 
-try:
-    import av
-except ImportError:
-    av = None
+# MS-06af (O1): PyAV is imported lazily inside the decoder worker thread —
+# never at module import. The MS-06ae census measured `import av` at ~3.5 s
+# (76% of `import main`); the boot video is decorative and must not delay
+# the first window. When av is missing or decoding fails, is_valid stays
+# False and BootRenderer uses its existing typography-only fallback.
 
 
 class VideoPlayer:
@@ -44,26 +45,11 @@ class VideoPlayer:
         self._last_frame: Image.Image | None = None
         self._start_time: float | None = None
 
-        self._init_video()
-
-    def _init_video(self) -> None:
-        if av is None or not self.video_path.is_file():
-            return
-        try:
-            container = av.open(str(self.video_path))
-            if not container.streams.video:
-                return
-            stream = container.streams.video[0]
-            if stream.average_rate:
-                self.fps = float(stream.average_rate)
-            if stream.frames:
-                self.total_frames = int(stream.frames)
-            if container.duration:
-                self.duration = float(container.duration) / av.time_base
-            self.is_valid = True
-            container.close()
-        except Exception:
-            self.is_valid = False
+        # NOTE: no container probe here — _init_video ran av.open() on the
+        # UI thread before first window. MS-06af moved probe+decode into
+        # the background worker (start()); is_valid flips True there once
+        # the stream is confirmed, and the renderer's per-frame
+        # _player_is_valid() check picks frames up as soon as they exist.
 
     def set_target_resolution(self, screen_w: int, screen_h: int) -> None:
         """Set screen resolution so frames are scaled once by the background decoder thread."""
@@ -71,14 +57,38 @@ class VideoPlayer:
         self.target_h = max(1, int(screen_h))
 
     def start(self) -> None:
-        """Start background decoder thread."""
-        if not self.is_valid or self._decode_thread is not None:
+        """Start background decoder thread.
+
+        PyAV is imported and the container probed HERE, on the worker —
+        module import and VideoPlayer construction stay av-free so the
+        first window is never delayed by optional multimedia deps.
+        """
+        if self._decode_thread is not None or self._stop_event.is_set():
             return
 
         def _decoder_worker() -> None:
             try:
+                if not self.video_path.is_file():
+                    return
+                try:
+                    import av
+                except Exception:
+                    return  # fallback: is_valid stays False
                 container = av.open(str(self.video_path))
+                if not container.streams.video:
+                    container.close()
+                    return
                 stream = container.streams.video[0]
+
+                # Probe metadata on the worker (was _init_video on UI thread)
+                if stream.average_rate:
+                    self.fps = float(stream.average_rate)
+                if stream.frames:
+                    self.total_frames = int(stream.frames)
+                if container.duration:
+                    self.duration = float(container.duration) / av.time_base
+                self.is_valid = True
+
                 stream.codec_context.thread_type = "AUTO"
 
                 for frame in container.decode(stream):

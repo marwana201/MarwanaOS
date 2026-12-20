@@ -28,6 +28,11 @@ def create_boot_screen(app: Any, on_complete: Callable[[], None]) -> BootControl
     def transition_to_desktop() -> None:
         # Destroy boot overlay revealing the prepared desktop cleanly
         try:
+            from core.startup_trace import mark as _startup_mark
+            _startup_mark("boot_overlay_destroyed")
+        except Exception:
+            pass
+        try:
             frame.destroy()
         except Exception:
             pass

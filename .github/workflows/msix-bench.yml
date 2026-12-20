@@ -1,0 +1,162 @@
+# MS-06ag — Diagnostic startup benchmark (workflow_dispatch ONLY).
+#
+# Compares the minimal PyInstaller baseline exe against the full
+# MarwanaOS.exe on the same runner image, measuring process-to-first-
+# window (tools/msix_tier3_smoke.py), peak RSS, crashes, and — for the
+# full app — the MS-06ae startup trace phases.
+#
+# Diagnostic only: NO MSIX packaging, NO signing, NO certificates,
+# NO secrets, NO production release steps. Uses an isolated synthetic
+# MARWANAOS_DATA_DIR per launch; never touches real user data.
+name: msix-startup-bench
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  startup-bench:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install Python dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Record runner environment
+        shell: pwsh
+        run: |
+          $info = [ordered]@{
+            os = (Get-CimInstance Win32_OperatingSystem).Caption
+            os_version = (Get-CimInstance Win32_OperatingSystem).Version
+            ps_version = $PSVersionTable.PSVersion.ToString()
+            python = (python --version) 2>&1
+            arch = $env:PROCESSOR_ARCHITECTURE
+            runner_image = $env:ImageName
+            utc = (Get-Date).ToUniversalTime().ToString("o")
+          }
+          $info | ConvertTo-Json | Set-Content runner-info.json
+          $info.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" } |
+            Set-Content runner-info.txt
+          Get-Content runner-info.txt
+
+      - name: Build minimal baseline exe (diagnostic)
+        run: python -m PyInstaller MarwanaOS-Baseline.spec --noconfirm
+
+      - name: Build full MarwanaOS exe
+        run: python -m PyInstaller MarwanaOS.spec --noconfirm
+
+      - name: Verify executables exist
+        shell: pwsh
+        run: |
+          $base = "dist/MarwanaOS-Baseline/MarwanaOS-Baseline.exe"
+          $app  = "dist/MarwanaOS/MarwanaOS.exe"
+          if (-not (Test-Path $base)) { Write-Error "baseline exe missing"; exit 1 }
+          if (-not (Test-Path $app))  { Write-Error "app exe missing"; exit 1 }
+          Get-Item $base, $app | ForEach-Object {
+            "$($_.FullName) size=$($_.Length)"
+          } | Set-Content exe-sizes.txt
+          Get-Content exe-sizes.txt
+
+      # Smoke exits 1 when the perf gate is unmet — that is a diagnostic
+      # result, not a pipeline failure; evidence must still be collected.
+      - name: Baseline warmup runs (excluded)
+        shell: pwsh
+        run: |
+          python tools/msix_tier3_smoke.py `
+            --exe dist/MarwanaOS-Baseline/MarwanaOS-Baseline.exe `
+            --workdir "$env:RUNNER_TEMP/bench-base-warm" --runs 2 `
+            --out bench-baseline-warmup.json
+          if ($LASTEXITCODE -ne 0) { Write-Warning "baseline warmup gate unmet (diagnostic only)" }
+
+      - name: Baseline measured runs
+        shell: pwsh
+        run: |
+          python tools/msix_tier3_smoke.py `
+            --exe dist/MarwanaOS-Baseline/MarwanaOS-Baseline.exe `
+            --workdir "$env:RUNNER_TEMP/bench-base" --runs 10 `
+            --out bench-baseline.json
+          if ($LASTEXITCODE -ne 0) { Write-Warning "baseline gate unmet (diagnostic only)" }
+
+      # ---- Full app: trace enabled; 2 warmup + 10 measured ----
+      - name: App warmup runs (excluded, traced)
+        shell: pwsh
+        env:
+          MARWANAOS_STARTUP_TRACE: "1"
+          MARWANAOS_STARTUP_TRACE_FILE: ${{ github.workspace }}/bench-trace-warmup.jsonl
+        run: |
+          python tools/msix_tier3_smoke.py `
+            --exe dist/MarwanaOS/MarwanaOS.exe `
+            --workdir "$env:RUNNER_TEMP/bench-app-warm" --runs 2 `
+            --out bench-app-warmup.json
+          if ($LASTEXITCODE -ne 0) { Write-Warning "app warmup gate unmet (diagnostic only)" }
+
+      - name: App measured runs (traced)
+        shell: pwsh
+        env:
+          MARWANAOS_STARTUP_TRACE: "1"
+          MARWANAOS_STARTUP_TRACE_FILE: ${{ github.workspace }}/bench-trace.jsonl
+        run: |
+          python tools/msix_tier3_smoke.py `
+            --exe dist/MarwanaOS/MarwanaOS.exe `
+            --workdir "$env:RUNNER_TEMP/bench-app" --runs 10 `
+            --out bench-app.json
+          if ($LASTEXITCODE -ne 0) { Write-Warning "app gate unmet (diagnostic only)" }
+
+      - name: Collect trace + evidence summary
+        shell: pwsh
+        run: |
+          if (Test-Path bench-trace.jsonl) {
+            $lines = Get-Content bench-trace.jsonl
+            "trace_marks=$($lines.Count)" | Set-Content trace-summary.txt
+            $lines | Group-Object { ($_ | ConvertFrom-Json).name } |
+              ForEach-Object { "$($_.Name) count=$($_.Count)" } |
+              Add-Content trace-summary.txt
+          }
+          Get-Content trace-summary.txt -ErrorAction SilentlyContinue
+
+      - name: Upload benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: msix-bench-evidence
+          path: |
+            bench-*.json
+            bench-trace*.jsonl
+            runner-info.json
+            runner-info.txt
+            exe-sizes.txt
+            trace-summary.txt
+          if-no-files-found: warn
+
+      - name: Cleanup — remove builds, traces, test data (always)
+        if: always()
+        shell: pwsh
+        run: |
+          $errors = @()
+          foreach ($p in @("dist", "build", "dist-baseline", "build-baseline",
+                           "$env:RUNNER_TEMP/bench-base",
+                           "$env:RUNNER_TEMP/bench-base-warm",
+                           "$env:RUNNER_TEMP/bench-app",
+                           "$env:RUNNER_TEMP/bench-app-warm",
+                           "bench-trace.jsonl", "bench-trace-warmup.jsonl")) {
+            Remove-Item $p -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          # Verify no leftover benchmark data dirs under RUNNER_TEMP
+          $left = Get-ChildItem $env:RUNNER_TEMP -Directory -Filter "bench-*" `
+                  -ErrorAction SilentlyContinue
+          if ($left) { $errors += "bench dirs remain: $($left.Name -join ',')" }
+          if (Test-Path dist)      { $errors += "dist still present" }
+          if (Test-Path build)     { $errors += "build still present" }
+          if ($errors) {
+            Write-Error "CLEANUP VERIFICATION FAILED:`n$($errors -join "`n")"
+            exit 1
+          }
+          Write-Host "Cleanup verified: builds, traces and bench data removed."
