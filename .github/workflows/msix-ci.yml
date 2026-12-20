@@ -83,17 +83,45 @@ jobs:
         id: sdk
         shell: pwsh
         run: |
-          $bin = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64" -Directory |
-                 Sort-Object Name -Descending | Select-Object -First 1
-          if (-not $bin) { Write-Error "Windows SDK bin dir not found"; exit 1 }
-          $makeappx = Join-Path $bin.FullName "makeappx.exe"
-          $signtool = Join-Path $bin.FullName "signtool.exe"
-          foreach ($t in @($makeappx, $signtool)) {
-            if (-not (Test-Path $t)) { Write-Error "missing $t"; exit 1 }
+          # MS-06p: tool-existence-verified discovery. Directory names are
+          # never trusted — a dir only qualifies if BOTH executables exist.
+          $root = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+          $candidates = Get-ChildItem $root -Directory |
+            ForEach-Object {
+              $x64 = Join-Path $_.FullName "x64"
+              if ((Test-Path $x64) -and
+                  (Test-Path (Join-Path $x64 "makeappx.exe")) -and
+                  (Test-Path (Join-Path $x64 "signtool.exe"))) {
+                [pscustomobject]@{ Dir = $x64; Ver = $_.Name }
+              }
+            } | Sort-Object {
+              [version]($_.Ver -replace '[^\d\.].*$','')
+            } -Descending
+
+          if (-not $candidates) {
+            # Fallback for non-standard layouts (e.g. App Certification Kit):
+            # recursive exe search; both tools must share one directory.
+            $mk = Get-ChildItem $root -Recurse -Filter makeappx.exe -ErrorAction SilentlyContinue |
+                  Where-Object { $_.FullName -like "*\x64\*" } |
+                  Sort-Object FullName -Descending | Select-Object -First 1
+            $sg = Get-ChildItem $root -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
+                  Where-Object { $_.FullName -like "*\x64\*" } |
+                  Sort-Object FullName -Descending | Select-Object -First 1
+            if ($mk -and $sg -and ($mk.DirectoryName -eq $sg.DirectoryName)) {
+              $candidates = @([pscustomobject]@{ Dir = $mk.DirectoryName; Ver = "recursive" })
+            }
           }
-          "makeappx=$makeappx" >> $env:GITHUB_OUTPUT
-          "signtool=$signtool" >> $env:GITHUB_OUTPUT
-          Write-Host "SDK tools: $($bin.FullName)"
+
+          $pick = $candidates | Select-Object -First 1
+          if (-not $pick) {
+            Write-Error "No Windows SDK bin dir contains both makeappx.exe and signtool.exe"
+            exit 1
+          }
+
+          "makeappx=$($pick.Dir)\makeappx.exe" >> $env:GITHUB_OUTPUT
+          "signtool=$($pick.Dir)\signtool.exe"  >> $env:GITHUB_OUTPUT
+          "sdk_version=$($pick.Ver)"            >> $env:GITHUB_OUTPUT
+          Write-Host "SDK tools: $($pick.Dir) (version dir: $($pick.Ver))"
 
       - name: Pack MSIX + verify blockmap/checksums
         shell: pwsh
