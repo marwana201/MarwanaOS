@@ -256,6 +256,13 @@ jobs:
 
       - name: Tier-3 packaged smoke + performance (x64 native)
         shell: pwsh
+        env:
+          # MS-06au: enable opt-in startup tracing for the packaged process.
+          # The smoke harness inherits os.environ into the child, so this
+          # reaches MarwanaOS.exe. MARWANAOS_STARTUP_TRACE_FILE is NOT set:
+          # the default per-process name marwanaos-startup-<pid>.jsonl in
+          # %TEMP% already guarantees one file per run.
+          MARWANAOS_STARTUP_TRACE: "1"
         run: |
           $exe = Join-Path $env:install_location "MarwanaOS.exe"
           if (-not (Test-Path $exe)) { Write-Error "exe missing at $exe"; exit 1 }
@@ -263,6 +270,36 @@ jobs:
             --workdir "$env:RUNNER_TEMP\msix-smoke" --runs 10 `
             --out msix-smoke-results.json
           if ($LASTEXITCODE -ne 0) { Write-Warning "smoke reported failures — see results JSON" }
+
+      - name: Collect startup trace evidence (MS-06au)
+        if: always()
+        shell: pwsh
+        run: |
+          # Per-process trace files land in the runner's %TEMP% (the
+          # packaged child inherits TEMP). Copy — never merge — each file
+          # into a dedicated evidence dir for artifact upload.
+          New-Item -ItemType Directory -Force startup-trace-evidence | Out-Null
+          $traces = Get-ChildItem "$env:TEMP\marwanaos-startup-*.jsonl" `
+            -ErrorAction SilentlyContinue
+          if (-not $traces) {
+            Write-Warning "no startup trace files found in $env:TEMP"
+          } else {
+            foreach ($t in $traces) {
+              Copy-Item $t.FullName "startup-trace-evidence\$($t.Name)"
+            }
+            Write-Host "collected $($traces.Count) trace file(s)"
+          }
+
+      - name: Validate audio startup ordering (MS-06au)
+        if: always()
+        shell: pwsh
+        run: |
+          # Fails the job on UNORDERED/UNPARSEABLE evidence or when no
+          # usable trace exists — missing evidence is never a pass.
+          python tools/msix_trace_evidence.py `
+            --dir startup-trace-evidence `
+            --out trace-evidence-report.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Uninstall + reinstall cycle
         shell: pwsh
@@ -286,6 +323,8 @@ jobs:
             msix-smoke-results.json
             signature-evidence.txt
             pkg-layout/msix-build-metadata.json
+            startup-trace-evidence/
+            trace-evidence-report.json
           if-no-files-found: warn
           retention-days: 30
 
