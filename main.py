@@ -132,6 +132,7 @@ class MarwanaOS(ctk.CTk):
 
         # Deiconify only after boot content and fullscreen geometry exist.
         self.after_idle(self._show_fullscreen)
+        _startup_mark("window_show_scheduled")
 
         # Windows can iconify the fullscreen shell without any Python
         # call (Win+D, Win+M, show-desktop click, taskbar gestures) and
@@ -254,12 +255,23 @@ class MarwanaOS(ctk.CTk):
 
     def _show_fullscreen(self):
         """Show the already-fullscreen root without a transient small window."""
+        _startup_mark("window_show_enter")
         try:
             if self.fullscreen_active:
                 self._apply_fullscreen_geometry()
-            if not load_config().get("startup", {}).get("minimized"):
+            _startup_mark("window_geometry_applied")
+            _startup_cfg = load_config()
+            _startup_mark("window_config_read")
+            if not _startup_cfg.get("startup", {}).get("minimized"):
+                # <Map> binds only now: the transient pre-withdraw map was
+                # already drained before this idle callback ran, so the next
+                # <Map> is the real deiconify mapping (MS-06az).
+                self._window_map_funcid = self.bind(
+                    "<Map>", self._on_root_map_once, add="+")
                 self.deiconify()
+                _startup_mark("window_deiconify_done")
                 self.lift()
+                _startup_mark("window_lift_done")
                 _startup_mark("window_shown")
                 if self.desktop is not None:
                     self.desktop.raise_taskbar()
@@ -273,6 +285,29 @@ class MarwanaOS(ctk.CTk):
         except Exception:
             # A normal decorated window remains a safe platform fallback.
             self.deiconify()
+
+    def _on_root_map_once(self, _event=None):
+        """MS-06az: first <Map> after deiconify — OS-level mapping evidence.
+
+        Bound lazily inside ``_show_fullscreen`` so the transient map from
+        root creation (before ``withdraw()``) can never consume the one-shot.
+        Mark-only callback: it runs no startup work and the window lifecycle
+        never depends on it.
+        """
+        if getattr(self, "_window_map_fired", False):
+            return
+        self._window_map_fired = True
+        try:
+            _startup_mark("window_map_event")
+            funcid = getattr(self, "_window_map_funcid", None)
+            if funcid is not None:
+                try:
+                    self.unbind("<Map>", funcid)
+                except Exception:
+                    pass
+                self._window_map_funcid = None
+        except Exception:
+            pass
 
     def _notify_minimized_start(self):
         """Toast shown when MarwanaOS boots into startup.minimized —

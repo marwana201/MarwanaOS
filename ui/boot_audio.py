@@ -110,6 +110,9 @@ class BootAudioPlayer:
     # ------------------------------------------------------------------
 
     def _worker_loop(self) -> None:
+        # MS-06az: thread spawn -> loop entry latency (scheduler evidence).
+        from core.startup_trace import mark as _startup_mark
+        _startup_mark("audio_worker_loop_enter")
         while True:
             try:
                 op, arg = self._cmd_q.get()
