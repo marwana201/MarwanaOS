@@ -254,6 +254,16 @@ jobs:
           Write-Host "Installed: $($pkg.PackageFullName)"
           Write-Host "Family: $($pkg.PackageFamilyName)"
 
+      - name: Snapshot Windows Event Log — pre-smoke baseline (MS-06bc)
+        shell: pwsh
+        run: |
+          # Bounded, filtered, inbox-only event snapshot taken BEFORE the
+          # packaged launches. Best-effort: the tool records collection
+          # errors in the JSON and always exits 0 — diagnostics must never
+          # block the test or cleanup.
+          python tools/msix_event_snapshot.py --phase pre `
+            --out eventlog-pre.json --within-minutes 30
+
       - name: Tier-3 packaged smoke + performance (x64 native)
         shell: pwsh
         env:
@@ -301,6 +311,15 @@ jobs:
             --out trace-evidence-report.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Snapshot Windows Event Log — post-run (MS-06bc)
+        if: always()
+        shell: pwsh
+        run: |
+          # Wider window covers build + install + smoke. Runs even when
+          # the validator failed; failure-safe by design (exit 0 always).
+          python tools/msix_event_snapshot.py --phase post `
+            --out eventlog-post.json --within-minutes 45
+
       - name: Uninstall + reinstall cycle
         shell: pwsh
         run: |
@@ -325,6 +344,8 @@ jobs:
             pkg-layout/msix-build-metadata.json
             startup-trace-evidence/
             trace-evidence-report.json
+            eventlog-pre.json
+            eventlog-post.json
           if-no-files-found: warn
           retention-days: 30
 

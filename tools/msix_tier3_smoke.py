@@ -65,13 +65,50 @@ def _visible_window_for(pid: int) -> bool:
     return bool(found)
 
 
-def _wait_for(predicate, timeout: float, interval: float = 0.25) -> float | None:
+def _wait_for(predicate, timeout: float, interval: float = 0.25,
+              gap_log: list | None = None) -> float | None:
+    """Poll ``predicate`` until true/timeout. Returns monotonic timestamp.
+
+    MS-06bc: when ``gap_log`` is a list, every poll appends
+    ``{"poll", "t_ms", "gap_ms"}`` — actual elapsed ms since the previous
+    poll vs the wall clock. Large gaps expose runner-wide stalls without
+    changing detection, timeouts or sleep behaviour.
+    """
     deadline = time.monotonic() + timeout
+    t0 = time.monotonic()
+    prev = t0
+    poll = 0
     while time.monotonic() < deadline:
+        now = time.monotonic()
+        if gap_log is not None:
+            gap_log.append({
+                "poll": poll,
+                "t_ms": round((now - t0) * 1000.0, 1),
+                "gap_ms": round((now - prev) * 1000.0, 1),
+            })
+        prev = now
+        poll += 1
         if predicate():
             return time.monotonic()
         time.sleep(interval)
     return None
+
+
+def _poll_phase_summary(polls: list, pid: int, run_index: int,
+                        phase: str, interval_ms: int) -> dict:
+    """Compact per-phase poll-gap summary + the raw poll list (MS-06bc)."""
+    gaps = [p["gap_ms"] for p in polls]
+    return {
+        "phase": phase,
+        "pid": pid,
+        "run": run_index,
+        "interval_ms": interval_ms,
+        "poll_count": len(polls),
+        "max_gap_ms": max(gaps) if gaps else None,
+        "mean_gap_ms": (round(sum(gaps) / len(gaps), 1) if gaps else None),
+        "total_ms": polls[-1]["t_ms"] if polls else 0.0,
+        "polls": polls,
+    }
 
 
 def _kill_tree(proc: subprocess.Popen) -> None:
@@ -124,16 +161,22 @@ def run_once(exe: Path, run_dir: Path, run_index: int) -> dict:
         return True
 
     # Phase 1: window appears.
+    window_polls: list = []
     t_window = _wait_for(
         lambda: alive_and_sample() and _visible_window_for(proc.pid),
-        _WINDOW_TIMEOUT)
+        _WINDOW_TIMEOUT, gap_log=window_polls)
     rec["t_window_s"] = round(t_window - t0, 3) if t_window else None
+    rec.setdefault("poll_gaps", {})["window"] = _poll_phase_summary(
+        window_polls, proc.pid, run_index, "window", 250)
 
     # Phase 2: boot marker (desktop-ready proxy) + dwell with RSS sampling.
+    marker_polls: list = []
     marker_seen = _wait_for(
         lambda: alive_and_sample() and _boot_marker(data_dir, proc.pid) is not None,
-        _MARKER_TIMEOUT) if t_window else None
+        _MARKER_TIMEOUT, gap_log=marker_polls) if t_window else None
     rec["t_boot_marker_s"] = round(marker_seen - t0, 3) if marker_seen else None
+    rec.setdefault("poll_gaps", {})["marker"] = _poll_phase_summary(
+        marker_polls, proc.pid, run_index, "marker", 250)
 
     dwell_end = time.monotonic() + _DWELL_SECONDS
     while time.monotonic() < dwell_end and alive_and_sample():
