@@ -1,14 +1,15 @@
 # MarwanaOS
 
-**A desktop environment for mathematics teachers.**
+**Mathematics teaching software for Windows.**
 
-MarwanaOS is a self-contained Windows application that provides a focused desktop
-experience designed for mathematics educators. It combines lesson planning tools,
-an interactive whiteboard, a math studio, classroom utilities, and a full desktop
-shell into a single portable application.
+MarwanaOS is a local-first Windows desktop environment for mathematics
+teachers. It combines lesson planning, an interactive whiteboard, a math
+studio, classroom tools and everyday desktop utilities into a single
+portable application — built for the mathematics classroom.
 
-> **Current Release:** 1.0.0-beta.5 (Public Beta)
+> **Current Release:** 1.0.0 (Stable)
 > **Platform:** Windows 10/11 x64
+> **Website:** https://marwanaos-website.pages.dev/
 > **License:** Proprietary — see [LICENSE](LICENSE)
 
 ---
@@ -57,13 +58,18 @@ shell into a single portable application.
 
 ### Download and Run (Recommended)
 
-1. Download `MarwanaOS-1.0.0-beta.5-win-x64.zip` from the
-   [Releases](https://github.com/marwana20/MarwanaOS/releases) page.
-2. Extract the ZIP to any folder (e.g., Desktop, Documents, or Program Files).
+1. Download `MarwanaOS-1.0.0-win-x64.zip` (portable) or
+   `MarwanaOS-Setup-1.0.0-win-x64.exe` (installer) from the
+   [Releases](https://github.com/marwana201/MarwanaOS/releases) page.
+   Checksums are published in `SHA256SUMS.txt`.
+2. Extract the ZIP to any folder (e.g., Desktop, Documents, or Program Files),
+   or run the installer.
 3. Run `MarwanaOS.exe`.
 4. No installation or Python required.
 
-See [INSTALL.md](INSTALL.md) for detailed instructions.
+See [INSTALL.md](INSTALL.md) for detailed instructions and
+[the website](https://marwanaos-website.pages.dev/en/getting-started)
+for setup help and documentation.
 
 ### Run from Source (Developers)
 
@@ -112,7 +118,7 @@ for the release process.
 
 ## Bug Reports
 
-Report bugs via [GitHub Issues](https://github.com/marwana20/MarwanaOS/issues).
+Report bugs via [GitHub Issues](https://github.com/marwana201/MarwanaOS/issues).
 
 Please include:
 - MarwanaOS version (found in Settings → System)
