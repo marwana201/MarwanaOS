@@ -130,6 +130,7 @@ class BootController:
     def start(self) -> None:
         """Begin Phase 1: Awakening, start video decoder and synchronized soundtrack."""
         from core.startup_trace import mark as _startup_mark
+        _startup_mark("boot_controller_start_begin")
         _startup_mark("boot_controller_start_enter")
         self._escape_binding = self.app.bind("<Escape>", self.skip, add="+")
         self._start_time = time.perf_counter()
@@ -139,11 +140,16 @@ class BootController:
         # screen geometry instead; the first Configure corrects it anyway.
         if hasattr(self.renderer, "player") and self.renderer.player:
             canvas = self.renderer.canvas
+            _startup_mark("boot_controller_resolution_begin")
             w = canvas.winfo_screenwidth() or canvas.winfo_width()
             h = canvas.winfo_screenheight() or canvas.winfo_height()
             self.renderer.player.set_target_resolution(max(int(w), 2), max(int(h), 2))
+            _startup_mark("boot_controller_resolution_done")
+            _startup_mark("boot_controller_player_start_begin")
             self.renderer.player.start()
+            _startup_mark("boot_controller_player_start_done")
 
+        _startup_mark("boot_controller_config_begin")
         settings = load_config()
         boot = settings.get("boot", {})
         # VLOEIENDHEID F-01: motion_enabled() is the single authority —
@@ -151,6 +157,7 @@ class BootController:
         # motion.enabled by the config merge.
         from ui.motion import motion_enabled
         animated = (boot.get("enabled", True) and motion_enabled())
+        _startup_mark("boot_controller_config_done")
         if not animated:
             self.verify(instant=True)
             _startup_mark("boot_controller_start_done")
@@ -159,10 +166,14 @@ class BootController:
         # Start audio playback synchronized with video start (400ms fade-in)
         self.audio.play(fade_in_ms=400)
 
+        _startup_mark("boot_controller_set_state_begin")
         self.renderer.set_state(1, 0.0, elapsed=0.0)
+        _startup_mark("boot_controller_set_state_done")
         self._tween(self.AWAKENING_MS,
                     lambda prog, el: self.renderer.set_state(1, prog, elapsed=el),
                     self._start_momentum)
+        # tick() executes synchronously once inside _tween before it returns.
+        _startup_mark("boot_controller_first_tick")
         _startup_mark("boot_controller_start_done")
 
     def _start_momentum(self) -> None:
