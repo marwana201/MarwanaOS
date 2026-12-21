@@ -1001,6 +1001,19 @@ def main():
         from apps.marwanai_web.host import workspace_main
         workspace_main()
         return
+    if "--boot-audio-helper-spike" in sys.argv:
+        # MS-06bf-1 spike: headless self-spawn helper entry — must run
+        # before mutex/UI startup. Temporary; removed with the spike.
+        from boot_audio_spike import helper_main
+        helper_main()
+        return
+    if "--boot-audio-helper" in sys.argv:
+        # MS-06bf-3: production boot-audio helper process — owns all
+        # pygame/SDL mixer calls so mixer.init's ~8s GIL block can never
+        # starve the UI process. Runs before mutex/UI startup.
+        from ui.boot_audio_helper import helper_main
+        helper_main()
+        return
 
     _INSTANCE_MUTEX = _acquire_single_instance()
     _startup_mark("mutex_done")
