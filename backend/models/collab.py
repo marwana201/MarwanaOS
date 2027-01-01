@@ -73,9 +73,12 @@ class CollabOperation(Base):
         index=True, nullable=False)
     seq: Mapped[int] = mapped_column(Integer, nullable=False)
     client_op_id: Mapped[str] = mapped_column(String(64), nullable=False)
-    actor_user_id: Mapped[str] = mapped_column(
+    actor_user_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("users.id", ondelete="CASCADE"),
-        index=True, nullable=False)
+        index=True, nullable=True)
+    # WP-COLLAB-D: guests hebben geen User — naam reist hier mee.
+    actor_label: Mapped[str | None] = mapped_column(
+        String(80), nullable=True)
     op_type: Mapped[str] = mapped_column(String(48), nullable=False)
     payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
     base_revision: Mapped[int | None] = mapped_column(Integer,

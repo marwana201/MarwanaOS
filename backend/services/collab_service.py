@@ -346,6 +346,7 @@ def operations_after(db: DbSession, cdoc: CollabDocument, user: User,
         "revision": cdoc.current_revision,
         "ops": [{"seq": o.seq, "op_type": o.op_type,
                  "payload": o.payload, "actor_user_id": o.actor_user_id,
+                 "actor_label": o.actor_label,
                  "created_at": o.created_at.isoformat()}
                 for o in ops],
     }
@@ -596,7 +597,8 @@ def emit_ops(db: DbSession, doc_id: str, revision: int,
         return
     payload_ops = [{"seq": o["seq"], "op_type": o["op_type"],
                     "payload": o["payload"],
-                    "actor_user_id": o.get("actor_user_id")}
+                    "actor_user_id": o.get("actor_user_id"),
+                    "actor_label": o.get("actor_label")}
                    for o in ops]
     collab_events.emit_to_users(recipients_for(db, cdoc), {
         "type": "collab.ops", "document_id": doc_id,

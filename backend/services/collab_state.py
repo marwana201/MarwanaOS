@@ -185,8 +185,10 @@ def serialize(state: dict[str, Any]) -> bytes:
                       separators=(",", ":")).encode("utf-8")
 
 
-def apply_batch(db: DbSession, cdoc: CollabDocument, user_id: str,
-                ops: list[dict[str, Any]]) -> tuple[list[dict], list[dict]]:
+def apply_batch(db: DbSession, cdoc: CollabDocument, user_id: str | None,
+                ops: list[dict[str, Any]],
+                actor_label: str | None = None
+                ) -> tuple[list[dict], list[dict]]:
     """Validate + apply a batch of client ops.
 
     Returns (accepted, rejected); accepted entries carry the assigned
@@ -261,7 +263,8 @@ def apply_batch(db: DbSession, cdoc: CollabDocument, user_id: str,
         seq = cdoc.current_revision
         row = CollabOperation(
             document_id=cdoc.id, seq=seq, client_op_id=client_op_id,
-            actor_user_id=user_id, op_type=op_type,
+            actor_user_id=user_id, actor_label=actor_label,
+            op_type=op_type,
             payload=resolved,
             base_revision=base_revision if isinstance(
                 base_revision, int) else None)

@@ -190,6 +190,18 @@ def heartbeat(doc_id: str, session_id: str, *,
         return dict(rec), cursor_changed
 
 
+def session_record(doc_id: str,
+                   session_id: str) -> dict[str, Any] | None:
+    """Lookup van één live sessie (WP-COLLAB-D guest-validatie)."""
+    now = time.time()
+    with _presence_lock:
+        sessions = _presence.get(doc_id)
+        rec = sessions.get(session_id) if sessions else None
+        if rec is None or rec["last_seen"] < now - PRESENCE_TTL_SECONDS * 4:
+            return None
+        return dict(rec)
+
+
 def participants(doc_id: str) -> list[dict[str, Any]]:
     """Live participant list (unexpired sessions), oldest first."""
     now = time.time()

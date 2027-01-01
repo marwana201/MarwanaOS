@@ -29,6 +29,7 @@ import {
   canonicalPageToPageJson, canonicalImages, documentToCanonical,
 } from './wb/app/src/share/canonical.js'
 import { withRetry, isTransientError } from './wb/app/src/share/fetchretry.js'
+import { GuestCollab } from './wb/app/src/share/collabguest.js'
 
 const $ = (id) => document.getElementById(id)
 const board = $('vboard')
@@ -55,6 +56,7 @@ const TOKEN = tokenFromLocation()
 // ---------- state ---------------------------------------------------------------
 
 let editor = null
+let guestCollab = null // WP-COLLAB-D: anonieme live-samenwerking
 let currentBg = { pattern: 'blank' } // mutable ref voor installBackground
 let pages = []          // {rt, cpage, name, _wbBg}
 let pageIdx = 0
@@ -292,6 +294,7 @@ function pageSnapshot(cpage) {
 function applyPage(i) {
   const pg = pages[i]
   if (!pg || !editor) return
+  guestCollab?.beforePageSwitch?.()
   const prevIdx = pageIdx
   pageIdx = i
   // Bewaren: de live store van de vertrekkende pagina opslaan zodat
@@ -313,6 +316,10 @@ function applyPage(i) {
     editor.store.loadSnapshot(pg._liveSnap || pageSnapshot(pg.cpage),
                               'remote')
   } finally { suppressDirty = false }
+  // WP-COLLAB-D: remote-objecten die op deze pagina zaten terwijl 'ie
+  // inactief was, nu op de verse store afspelen; daarna de sent-baseline
+  // herbouwen zodat eigen echo's niet terugposten.
+  guestCollab?.afterPageActivated?.(pg.cpage?.id)
 
   const bg = rt.background || {}
   const themeId = bg.theme || 'dark'
@@ -566,8 +573,11 @@ function enableEditMode() {
   const save = $('vsave')
   if (save) save.onclick = () => saveDoc()
   // dirty-tracking: store-listener vuurt 'change' bij élke mutatie
-  // (camera-wijzigingen tellen niet mee — die.emit('camera') is apart)
-  editor.on('change', () => { if (editable) markDirty() })
+  // (camera-wijzigingen tellen niet mee — die.emit('camera') is apart).
+  // Remote-collab-toepassingen (source 'remote') markeren nooit dirty.
+  editor.on('change', () => {
+    if (editable && !guestCollab?.applyingRemote) markDirty()
+  })
   editor.on('history', updateHistoryButtons)
   editor.on('tool', syncToolButtons)
   syncToolButtons()
@@ -869,6 +879,42 @@ async function boot() {
   }
   applyPage(0)
   if (editable) enableEditMode()
+  // WP-COLLAB-D: anonieme live-samenwerking via de publieke link.
+  // Collab bestaat alleen als de owner 'm enablede — probe() geeft
+  // 404/collab_unavailable terug en dan is er  geen UI.
+  try {
+    guestCollab = new GuestCollab({
+      apiGet, apiSend, token: TOKEN, board,
+      getEditor: () => editor,
+      getPages: () => pages,
+      getPageIdx: () => pageIdx,
+      canWrite: () => editable,
+      setTitle: (t) => {
+        docTitle = t
+        const el = $('vtitle')
+        if (el) el.textContent = t
+      },
+      refreshChrome: () => { if (pages[pageIdx]) applyPage(pageIdx) },
+      onStructureChanged: (activePg) => {
+        // Remote paginawijziging: pages[] is al gemuteerd; pageIdx
+        // bijstellen naar de index van de voorheen actieve pagina
+        // (of buren als 'ie verwijderd is) en selector verversen.
+        const ni = activePg ? pages.indexOf(activePg) : -1
+        if (ni >= 0) {
+          pageIdx = ni
+          updatePageUI()
+        } else if (pages.length) {
+          applyPage(Math.min(Math.max(0, pageIdx), pages.length - 1))
+        } else {
+          updatePageUI()
+        }
+      },
+      onStatus: (s) => setStatus(s),
+    })
+    guestCollab.probe().then((ok) => { if (ok) guestCollab.start() })
+  } catch (e) {
+    console.warn('collab guest init failed', e)
+  }
   if (_loadEl) _loadEl.hidden = true
   // draw-fouten surface na de eerste render-frames
   setTimeout(noteDrawErrors, 600)

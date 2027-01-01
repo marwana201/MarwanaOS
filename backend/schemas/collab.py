@@ -42,3 +42,26 @@ class CollabHeartbeat(BaseModel):
 
 class CollabVersionCreate(BaseModel):
     label: str | None = Field(default=None, max_length=120)
+
+
+# --- WP-COLLAB-D: guest-sessies via publieke share-links -----------------
+
+class GuestJoin(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+    state: str = Field(default="editing", max_length=16)
+
+
+class GuestHeartbeat(BaseModel):
+    session_id: str = Field(min_length=1, max_length=64)
+    state: str | None = Field(default=None, max_length=16)
+    cursor: dict[str, Any] | None = None
+
+
+class GuestLeave(BaseModel):
+    session_id: str = Field(default="", max_length=64)
+
+
+class GuestOps(BaseModel):
+    session_id: str = Field(min_length=1, max_length=64)
+    ops: list[CollabOp] = Field(min_length=1, max_length=50)
+    base_revision: int | None = None

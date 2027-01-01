@@ -19,11 +19,19 @@ from sqlalchemy.orm import Session as DbSession
 
 from api.deps import client_ip
 from app.db import get_db
+from schemas.collab import (
+    GuestHeartbeat, GuestJoin, GuestLeave, GuestOps,
+)
 from schemas.share import (
     ContentOut, GalleryOut, PublicContentOut, PublicMetaOut, SaveRequest,
 )
 from security.rate_limit import limiter
 from services import share_service as ss
+from services.collab_guest import (
+    CollabError as GuestCollabError, clean_guest_name, doc_for_link,
+    guest_heartbeat, guest_join, guest_leave, guest_operations,
+    guest_ops, guest_state,
+)
 from services.share_service import ShareError
 
 router = APIRouter(prefix="/public/share", tags=["public-share"])
@@ -156,3 +164,129 @@ def save(token: str, body: SaveRequest, request: Request,
     db.commit()
     return ContentOut(content_base64=body.content_base64,
                       version=ver.version_no)
+
+
+# ---------------------------------------------------------------------------
+# WP-COLLAB-D — anonieme live-samenwerking via de publieke link.
+# De link (token/gallery_ref + wachtwoord) is de credential; guests
+# krijgen een synthetische actor-id en pollen state/ops/participants.
+# Writes vereisen link.permission == 'editor' (zelfde als PUT content).
+# ---------------------------------------------------------------------------
+
+def _guest_fail(e: GuestCollabError, request: Request,
+                token: str) -> None:
+    code = e.code
+    if code == "collab_unavailable":
+        raise HTTPException(status.HTTP_404_NOT_FOUND,
+                            {"code": code, "message": e.message})
+    if code == "session_expired":
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            {"code": code, "message": e.message})
+    if code == "resync_required":
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            {"code": code, "message": e.message,
+                             "current_revision": e.current_revision})
+    if code == "forbidden":
+        raise HTTPException(status.HTTP_403_FORBIDDEN,
+                            {"code": code, "message": e.message})
+    if code in ("share_unavailable", "share_password_required",
+                "share_password_invalid"):
+        _fail(ShareError(code, e.message), request, token)
+    raise HTTPException(status.HTTP_400_BAD_REQUEST,
+                        {"code": code, "message": e.message})
+
+
+def _guest_doc(db: DbSession, token: str, password: str | None,
+               request: Request):
+    try:
+        return doc_for_link(db, token, password)
+    except GuestCollabError as e:
+        _guest_fail(e, request, token)
+
+
+@router.post("/{token}/collab/session")
+def guest_join_session(token: str, body: GuestJoin, request: Request,
+                       x_share_password: str | None = Header(None),
+                       db: DbSession = Depends(get_db)):
+    """Join alsnamed guest. Strikt gelimiteerd per IP+token."""
+    _rate_limit(request, "collabjoin", 10, 60)
+    cdoc, link, perm = _guest_doc(db, token, x_share_password, request)
+    try:
+        name = clean_guest_name(body.name)
+        out = guest_join(db, cdoc, name, body.state)
+        db.commit()
+    except GuestCollabError as e:
+        db.rollback()
+        _guest_fail(e, request, token)
+    return {**out, "permission": perm}
+
+
+@router.get("/{token}/collab/state")
+def guest_collab_state(token: str, request: Request,
+                       x_share_password: str | None = Header(None),
+                       db: DbSession = Depends(get_db)):
+    _view_rate_limit(request)
+    cdoc, _link, _perm = _guest_doc(db, token, x_share_password, request)
+    return guest_state(db, cdoc)
+
+
+@router.get("/{token}/collab/operations")
+def guest_collab_operations(token: str, request: Request,
+                            after_seq: int = 0,
+                            x_share_password: str | None = Header(None),
+                            db: DbSession = Depends(get_db)):
+    _view_rate_limit(request)
+    cdoc, _link, _perm = _guest_doc(db, token, x_share_password, request)
+    return guest_operations(db, cdoc, max(0, int(after_seq)))
+
+
+@router.get("/{token}/collab/participants")
+def guest_collab_participants(token: str, request: Request,
+                              x_share_password: str | None = Header(None),
+                              db: DbSession = Depends(get_db)):
+    _view_rate_limit(request)
+    cdoc, _link, _perm = _guest_doc(db, token, x_share_password, request)
+    from services import collab_events
+    return {"participants": collab_events.participants(cdoc.id)}
+
+
+@router.post("/{token}/collab/heartbeat")
+def guest_collab_heartbeat(token: str, body: GuestHeartbeat,
+                           request: Request,
+                           x_share_password: str | None = Header(None),
+                           db: DbSession = Depends(get_db)):
+    _view_rate_limit(request)
+    cdoc, _link, _perm = _guest_doc(db, token, x_share_password, request)
+    try:
+        return guest_heartbeat(db, cdoc, body.session_id, body.state,
+                               body.cursor)
+    except GuestCollabError as e:
+        _guest_fail(e)
+
+
+@router.post("/{token}/collab/leave")
+def guest_collab_leave(token: str, body: GuestLeave,
+                       request: Request,
+                       x_share_password: str | None = Header(None),
+                       db: DbSession = Depends(get_db)):
+    _view_rate_limit(request)
+    cdoc, _link, _perm = _guest_doc(db, token, x_share_password, request)
+    if body.session_id:
+        guest_leave(db, cdoc, body.session_id)
+        db.commit()
+    return {"left": True}
+
+
+@router.post("/{token}/collab/ops")
+def guest_collab_ops(token: str, body: GuestOps, request: Request,
+                     x_share_password: str | None = Header(None),
+                     db: DbSession = Depends(get_db)):
+    _view_rate_limit(request)
+    cdoc, link, perm = _guest_doc(db, token, x_share_password, request)
+    try:
+        return guest_ops(db, cdoc, perm, body.session_id,
+                         [o.model_dump() for o in body.ops],
+                         body.base_revision)
+    except GuestCollabError as e:
+        db.rollback()
+        _guest_fail(e, request, token)
