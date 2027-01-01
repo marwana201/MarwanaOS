@@ -730,10 +730,15 @@ def link_meta(db: Session, token: str,
     cdoc = _collab_for(db, doc)
     version = cdoc.current_revision if cdoc is not None \
         else doc.current_version
+    # WP-SHARE-25: de viewer toont 'Gedeeld door …' — de owner's
+    # display_name is de enige autoriteit (werkt ook voor snapshots
+    # die zonder metadata.author zijn gepubliceerd).
+    owner = db.get(User, doc.owner_user_id)
     return {
         "title": doc.display_name, "doc_type": doc.doc_type,
         "permission": perm, "has_password": link.password_hash is not None,
         "version": version, "size_bytes": doc.size_bytes,
+        "author": (owner.display_name if owner else "") or "",
     }
 
 

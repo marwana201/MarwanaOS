@@ -597,7 +597,10 @@ async function boot() {
   }
   const sub = $('vsubtitle')
   if (sub) {
-    const author = canon?.metadata?.author
+    // WP-SHARE-25: autoriteit is de server-meta (werkt voor alle
+    // snapshots); canon.metadata.author is de fallback voor older
+    // publicaties en zelfgehoste viewers zonder meta.author.
+    const author = meta.author || canon?.metadata?.author
     sub.textContent = author ? `Gedeeld door ${author}` : 'Gedeelde les'
   }
 

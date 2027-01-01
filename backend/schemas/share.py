@@ -130,6 +130,7 @@ class PublicMetaOut(BaseModel):
     has_password: bool
     version: int
     size_bytes: int
+    author: str = ""
 
 
 class PublicContentOut(BaseModel):
