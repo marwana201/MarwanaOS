@@ -99,11 +99,16 @@ def guest_operations(db: DbSession, cdoc: CollabDocument,
 
 
 def guest_join(db: DbSession, cdoc: CollabDocument,
-               name: str, state: str = "editing") -> dict:
+               name: str, state: str = "editing",
+               link_perm: str = "viewer") -> dict:
     uid = f"guest:{uuid.uuid4().hex[:20]}"
+    # Presence-state mag nooit claimen wat de link niet toestaat:
+    # een viewer-link guest die 'editing' post krijgt ten onrechte
+    # de ✎-glyph bij anderen (writes zelf worden sowieso geblocked).
+    eff = ("editing" if state == "editing" and link_perm == "editor"
+           else "viewing")
     sid = collab_events.join(
-        cdoc.id, uid, name=name, username=name,
-        state=state if state in ("viewing", "editing") else "editing")
+        cdoc.id, uid, name=name, username=name, state=eff)
     if collab_events.maybe_emit_presence(cdoc.id):
         emit_presence(cdoc.id)
     return {"session_id": sid, "revision": cdoc.current_revision,
@@ -129,8 +134,13 @@ def _require_guest_session(cdoc: CollabDocument,
 
 def guest_heartbeat(db: DbSession, cdoc: CollabDocument,
                     session_id: str, state: str | None,
-                    cursor: dict | None) -> dict:
+                    cursor: dict | None,
+                    link_perm: str = "viewer") -> dict:
     _require_guest_session(cdoc, session_id)
+    # Zelfde clamp als join: viewer-link sessions blijven 'viewing'
+    # hoe het body-state veld er ook uitziet.
+    if state is not None and link_perm != "editor":
+        state = "viewing" if state == "viewing" else None
     # Zelfde cursor-grens als cs.heartbeat: cursor is ephemeral maar
     # wordt wél in geheugen kept en via presence/SSE gestreamd —
     # zonder limiet is dit een memory/egress-vector per guest.

@@ -20,14 +20,14 @@
 // applyingRemote guard voorkomt dirty-marking.
 
 const POLL_MS = 450          // operations-poll (idle)
-const POLL_BUSY_MS = 250     // operations-poll bij lopende sync
+const POLL_BUSY_MS = 200     // operations-poll bij lopende sync
 const PRESENCE_MS = 250       // participants-poll (cursor-vloei)
 const CURSOR_MS = 100         // eigen cursor-push (~10Hz bij beweging)
 const HEARTBEAT_MS = 4000     // sessie-keepalive + state
 const FLUSH_MS = 200
 const EDGE_MARGIN = 30        // edge-bubble afstand tot schermrand
 const CURSOR_LERP = 0.24      // frame-lerp voor vloeiende remote cursors
-const OPS_POSTS_PER_MIN = 105 // client-side budget < server 120/min
+const OPS_POSTS_PER_MIN = 115 // client-side budget < server 120/min
 const OPS_POST_WINDOW_MS = 60000
 const OPS_POST_COOLDOWN_MS = 8000
 const OPS_NET_COOLDOWN_MS = 2500  // backoff bij network/server-fouten

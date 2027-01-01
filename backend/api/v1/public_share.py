@@ -218,7 +218,7 @@ def guest_join_session(token: str, body: GuestJoin, request: Request,
     cdoc, link, perm = _guest_doc(db, token, x_share_password, request)
     try:
         name = clean_guest_name(body.name)
-        out = guest_join(db, cdoc, name, body.state)
+        out = guest_join(db, cdoc, name, body.state, perm)
         db.commit()
     except GuestCollabError as e:
         db.rollback()
@@ -229,10 +229,10 @@ def guest_join_session(token: str, body: GuestJoin, request: Request,
 def _collab_view_rl(request: Request, token: str) -> None:
     """Read-polls (state/operations/participants) per IP+link.
     Cursor-vloei vereist snellere polls dan shareview's 60/min.
-    Budget dekt ~7 guests op één IP (ieder ~335 polls/min:
-    ops 450ms + presence 300ms); ops/heartbeat-polls hebben eigen
-    per-sessie buckets."""
-    _rate_limit(request, "collabview", 2400, 60,
+    Budget dekt ~8 guests op één IP (ieder ~400 polls/min:
+    ops 450/250ms + presence 250ms); ops/heartbeat-polls hebben
+    eigen per-sessie buckets."""
+    _rate_limit(request, "collabview", 3600, 60,
                 scope=ss.hash_token(token)[:16])
 
 
@@ -279,10 +279,10 @@ def guest_collab_heartbeat(token: str, body: GuestHeartbeat,
                            x_share_password: str | None = Header(None),
                            db: DbSession = Depends(get_db)):
     _collab_session_rl(request, body.session_id, "collabhb", 700)
-    cdoc, _link, _perm = _guest_doc(db, token, x_share_password, request)
+    cdoc, _link, perm = _guest_doc(db, token, x_share_password, request)
     try:
         return guest_heartbeat(db, cdoc, body.session_id, body.state,
-                               body.cursor)
+                               body.cursor, perm)
     except GuestCollabError as e:
         _guest_fail(e, request, token)
 
