@@ -15,7 +15,7 @@ import { Editor } from './wb/quickdraw/packages/core/src/index.js'
 import { installBackground } from './wb/app/src/backgrounds.js'
 import {
   mathConfig, patternConflicts, mathObjects, mathPageBounds,
-  mathViewportBounds,
+  mathViewportBounds, ensureFormulaImage,
 } from './wb/app/src/math/index.js'
 import { pdfLayerFor, _resetImageStore, prefetchPdfImages }
   from './wb/app/src/pdf/images.js'
@@ -125,6 +125,27 @@ function b64ToText(b64) {
 
 // ---------- afbeeldingsarchief (pdf-laag + formule-caches) --------------------------
 
+// data:URL's zonder fetch() decoderen — fetch(data:) valt onder
+// connect-src en wordt door de CSP van de website-proxy (/les/…)
+// geblokkeerd; directe decodering is CSP-onafhankelijk.
+function dataUrlToBlob(src) {
+  const comma = src.indexOf(',')
+  if (comma < 0) return null
+  const head = src.slice(0, comma)
+  const mime = (head.match(/^data:([^;,]+)/) || [])[1] ||
+    'application/octet-stream'
+  const body = src.slice(comma + 1)
+  let bytes
+  if (/;base64/i.test(head)) {
+    const bin = atob(body)
+    bytes = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+  } else {
+    bytes = new TextEncoder().encode(decodeURIComponent(body))
+  }
+  return new Blob([bytes], { type: mime })
+}
+
 class ShareImageArchive {
   constructor() { this.map = new Map() }
   async put(ref, blob) { this.map.set(ref, blob); return ref }
@@ -133,9 +154,11 @@ class ShareImageArchive {
     if (v instanceof Blob) return v
     const src = v?.src || v
     if (typeof src === 'string' && src.startsWith('data:')) {
-      const blob = await (await fetch(src)).blob()
-      this.map.set(ref, blob)
-      return blob
+      const blob = dataUrlToBlob(src)
+      if (blob) {
+        this.map.set(ref, blob)
+        return blob
+      }
     }
     return null
   }
@@ -472,6 +495,21 @@ async function boot() {
 
   pages = canon.pages.map(runtimePage)
   try { await prefetchPdfImages(pages.map((p) => p.rt)) } catch { /* negeer */ }
+  // Formules zonder geldige imgRef in de snapshot (oud contract, of een
+  // publicatie tijdens de async raster-race) rasteren hier ter plaatse
+  // via MathLive — de viewer heeft geen IndexedDB-archief van de maker,
+  // dus zonder deze fallback blijft het bij de 'fx'-placeholder.
+  // ensureFormulaImage cache-hitt op eendecoded imgRef; per object
+  // async, de render volgt via requestRender zodra de bitmap er is.
+  for (const pg of pages) {
+    for (const o of mathObjects(pg.rt)) {
+      if (o?.type !== 'formule') continue
+      if (!o.props?.mathjson && !o.props?.latex) continue
+      ensureFormulaImage(o)
+        .then((ref) => { if (ref) editor?.requestRender?.() })
+        .catch(() => {})
+    }
+  }
 
   if (!editor) {
     editor = new Editor({

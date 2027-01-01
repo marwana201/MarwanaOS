@@ -47,11 +47,9 @@
     </div>
   </div>
 </div>
-<script>
-  // Geïnjecteerd door de host (website Pages Function of backend):
-  //   window.__SHARE_TOKEN__ —Fallsback: token uit pad of ?token=
-  //   window.__SHARE_API__   — API-basis (bv. '/les-api' of origin+'/api/v1')
-</script>
+<!-- Optionele injectie-hooks (geen inline script — CSP script-src 'self'):
+     window.__SHARE_TOKEN__ —Fallsback: token uit pad of ?token=
+     window.__SHARE_API__   — API-basis (bv. '/les-api' of origin+'/api/v1') -->
 <script type="module" src="/shareapp/viewer.js"></script>
 </body>
 </html>
