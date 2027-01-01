@@ -588,6 +588,15 @@ export class GuestCollab {
     } catch { return 0 }
     if (out?.resync_required) { this._resync(); return 0 }
     const ops = Array.isArray(out?.ops) ? out.ops : []
+    this._applyRemoteOps(ops)
+    if (Number.isFinite(out?.revision)) this.revision = out.revision
+    return ops.length
+  }
+
+  // Ops toepassen + batched render afhandelen — gedeeld pad voor de
+  // REST-poll én de SSE-collab.ops-events (die de ops al meegeven;
+  // een extra GET is dan overbodig).
+  _applyRemoteOps(ops) {
     for (const op of ops) {
       // lastSeq pas ná het toepassen aan — een kapotte op mag de rest
       // van de batch niet laten vallen (anders permanent seq-gat)
@@ -599,7 +608,7 @@ export class GuestCollab {
       this.lastSeq = Math.max(this.lastSeq, Number(op.seq) || 0)
     }
     this._flushStaged()
-    // math-wijzigingen: één chrome-refresh per poll i.p.v. per op.
+    // math-wijzigingen: één chrome-refresh per batch i.p.v. per op.
     // Pas ná _flushStaged zodat de store-snapshot die applyPage
     // opslaat de remote objecten al bevat.
     if (this._mathDirty.size) {
@@ -609,8 +618,6 @@ export class GuestCollab {
         try { this.o.refreshChrome?.() } catch { /* negeren */ }
       }
     }
-    if (Number.isFinite(out?.revision)) this.revision = out.revision
-    return ops.length
   }
 
   async _resync() {
@@ -955,8 +962,19 @@ export class GuestCollab {
   _onEvent(evt) {
     const t = evt?.type
     if (t === 'collab.ops') {
-      this._opsWanted = true
-      this._pumpOps()
+      // De event-payload bevat de ops zelf — direct toepassen,
+      // geen extra GET. SSE-events zijn hints: bij een lege
+      // ops-lijst of pollen we toch even na (safety).
+      const ops = Array.isArray(evt.ops) ? evt.ops : []
+      if (ops.length) {
+        try { this._applyRemoteOps(ops) } catch (e) {
+          console.warn('[collab] sse opapply', e)
+        }
+        if (Number.isFinite(evt.revision)) this.revision = evt.revision
+      } else {
+        this._opsWanted = true
+        this._pumpOps()
+      }
       return
     }
     if (t === 'collab.presence' && Array.isArray(evt.participants)) {
@@ -1091,6 +1109,9 @@ export class GuestCollab {
       '@keyframes mwcg-pulse{0%,100%{opacity:1}50%{opacity:.3}}' +
       '.mwcg-in{animation:mwcg-in .18s ease-out}' +
       '.mwcg-dot{animation:mwcg-pulse 1.6s ease-in-out infinite}' +
+      '.mwcg-chip{transition:background .15s ease,transform .15s ease}' +
+      '.mwcg-chip:hover{background:rgba(30,41,59,.88)!important;' +
+      'transform:translateY(-1px)}' +
       '.mwcg-pill{backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);' +
       'border:1px solid rgba(255,255,255,.28);' +
       'box-shadow:0 2px 10px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.15)}'
@@ -1188,7 +1209,7 @@ export class GuestCollab {
       const initials = name.trim().split(/\s+/)
         .map((w) => w[0]).join('').slice(0, 2).toUpperCase() || '?'
       const chip = document.createElement('div')
-      chip.className = 'mwcg-in'
+      chip.className = 'mwcg-in mwcg-chip'
       chip.style.cssText =
         'display:inline-flex;align-items:center;gap:6px;padding:3px 10px 3px 4px;' +
         'border-radius:999px;background:rgba(15,23,42,.72);color:#e2e8f0;' +
