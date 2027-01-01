@@ -195,6 +195,24 @@ def test_guest_heartbeat_cursor(client, register_user):
     assert rec and rec[0]["cursor"]["x"] == 12
 
 
+def test_guest_heartbeat_oversized_cursor_dropped(client, register_user):
+    """Cursor-payload >2KB wordt genegeerd i.p.v. in geheugen/SSE
+    te belanden — zelfde grens als de account-heartbeat."""
+    _h, _did, token = _setup(client, register_user)
+    sid = _join(client, token, "Big").json()["session_id"]
+    huge = {"page": "p0", "x": 1, "y": 2, "pad": "x" * 5000}
+    r = client.post(f"/api/v1/public/share/{token}/collab/heartbeat",
+                    json={"session_id": sid, "state": None,
+                          "cursor": huge})
+    assert r.status_code == 200, r.text
+    r = client.get(f"/api/v1/public/share/{token}/collab/participants")
+    rec = [p for p in r.json()["participants"]
+           if p.get("session_id") == sid]
+    # cursor is óf afwezig of een kleine dict — nooit de 5KB-pad
+    cur = rec[0].get("cursor") if rec else None
+    assert cur is None or len(json.dumps(cur)) < 3000
+
+
 def test_guest_stale_base_revision(client, register_user):
     _h, _did, token = _setup(client, register_user)
     sid = _join(client, token, "Stale").json()["session_id"]

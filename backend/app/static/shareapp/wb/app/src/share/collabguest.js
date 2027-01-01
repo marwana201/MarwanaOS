@@ -29,6 +29,7 @@ const CURSOR_LERP = 0.24      // frame-lerp voor vloeiende remote cursors
 const OPS_POSTS_PER_MIN = 105 // client-side budget < server 120/min
 const OPS_POST_WINDOW_MS = 60000
 const OPS_POST_COOLDOWN_MS = 8000
+const OPS_NET_COOLDOWN_MS = 2500  // backoff bij network/server-fouten
 const SENT_CANON_MAX = 12     // echo-herkenning: hoe ver terugkijken
 const NAME_KEY = 'mw_collab_guest_name'
 
@@ -113,6 +114,7 @@ export class GuestCollab {
     this._stage = new Map()     // pageId -> Map(objId -> record|null)
     this._opsPosts = []         // timestamps van recente ops-POSTs
     this._opsCooldownUntil = 0
+    this._posting = false       // serialiseer ops-POSTs (volgorde!)
     this._pending = []          // {pageId, diff}
     this._queue = []            // ops wachtend op POST
     this._timers = []
@@ -121,6 +123,7 @@ export class GuestCollab {
     this._selfKey = null
     this._curAnim = new Map() // key -> {x,y,tx,ty,pg}screen-animatie
     this._rafId = null
+    this._presenceSig = null
     this.applyingRemote = false
     this._destroyed = false
   }
@@ -213,6 +216,7 @@ export class GuestCollab {
     this._overlayEl?.remove(); this._overlayEl = null
     this._chipsEl?.remove(); this._chipsEl = null
     this._badge?.remove(); this._badge = null
+    this._presenceSig = null
   }
 
   // ------------------------------------------------------------ naam-prompt
@@ -358,7 +362,7 @@ export class GuestCollab {
         this._emitPageDiffs(pageId, diffs)
       }
     }
-    if (!this._queue.length || !this._canWrite()) return
+    if (!this._queue.length || !this._canWrite() || this._posting) return
     // Server-budget: 120 ops-POSTs/min per sessie. Sneller flushen
     // dan ~1.7/s levert 429's op bij continu drewen — budget handmatig
     // bewaken en bij 429 even afkoelen.
@@ -368,7 +372,8 @@ export class GuestCollab {
     if (this._opsPosts.length >= OPS_POSTS_PER_MIN) return
     const ops = this._queue.splice(0, 50)
     this._opsPosts.push(now)
-    this._postOps(ops)
+    this._posting = true
+    this._postOps(ops).finally(() => { this._posting = false })
   }
 
   _emitPageDiffs(pageId, diffs) {
@@ -441,7 +446,13 @@ export class GuestCollab {
         this._opsCooldownUntil = Date.now() + OPS_POST_COOLDOWN_MS
         this._queue.unshift(...ops)
       } else if (e?.status === 409) { /* poll-loopt resync */ }
-      else this._queue.unshift(...ops)
+      else {
+        // network/server-fout: ops terug én afkoelen — anders
+        // hameren we elke 450ms een dode server én groeit de
+        // queue ongeremd door bij een lange outage
+        this._opsCooldownUntil = Date.now() + OPS_NET_COOLDOWN_MS
+        this._queue.unshift(...ops)
+      }
     }
   }
 
@@ -507,13 +518,15 @@ export class GuestCollab {
   async _resync() {
     // Te ver achter: volledige herlading is de eerlijke weg.
     // Bij dirty-state waarschuwen — opslaan doomed Anders toch
-    // conflicting te overschrijven.
+    // conflicting te overschrijven. Eerst pending ops flushen
+    // (best effort) zodat recente eigen strokes niet verloren gaan.
+    try { this._flushQueue() } catch { /* negeren */ }
     try {
       const st = await this.o.apiGet(`${this.base}/state`)
       this.lastSeq = Number(st?.revision) || this.lastSeq
     } catch { /* fall through */ }
     this.o.onStatus?.('Document is elders bijgewerkt — pagina herladen…')
-    setTimeout(() => location.reload(), 1200)
+    setTimeout(() => location.reload(), 1500)
   }
 
   // Remote object-writes op de ACTIVE pagina stagen we en passen we
@@ -678,9 +691,10 @@ export class GuestCollab {
     const [pg] = pages.splice(from, 1)
     pages.splice(Math.max(0, Math.min(toIndex, pages.length)), 0, pg)
     // pageIdx is posities — onStructureChanged corrigeert 'm naar de
-    // index van de nog-actieve pagina
+    // index van de nog-actieve pagina. Geen refreshChrome: een
+    // paginavolgorde verandert de content van de actieve pagina
+    // niet — applyPage zou onnodig flickeren/herladen.
     this.o.onStructureChanged?.(activePg)
-    this.o.refreshChrome?.()
   }
 
   // ------------------------------------------------------------ presence
@@ -749,6 +763,7 @@ export class GuestCollab {
       } catch { /* negeren */ }
     }, { passive: true })
     board.addEventListener('pointerleave', () => { this._cursor = null })
+    board.addEventListener('pointercancel', () => { this._cursor = null })
   }
 
   // ------------------------------------------------------------ overlay UI
@@ -815,8 +830,23 @@ export class GuestCollab {
   _renderPresence() {
     const el = this._chipsEl
     if (!el) return
-    el.textContent = ''
+    // signature-check: chips herbouwen kost DOM-churn elke 300ms;
+    // alleen refreshen als naam/kleur/pagina veranderde
     const activeId = this._activePageId()
+    const sig = []
+    for (const [k, pt] of this._participants) {
+      const cur = pt.cursor
+      const pg = cur && cur.page ? this._pageInfo(cur.page) : null
+      sig.push(k, pt.name || '', pt.color || '',
+               cur?.page || '', pg ? String(pg.index) : '',
+               pg?.label || '',
+               cur?.page === activeId ? '1' : '0')
+    }
+    sig.push('A' + activeId)
+    const s = sig.join('|')
+    if (s === this._presenceSig) return
+    this._presenceSig = s
+    el.textContent = ''
     for (const [k, pt] of this._participants) {
       const name = String(
         pt.name || pt.display_name || 'Deelnemer').slice(0, 24)
@@ -909,11 +939,17 @@ export class GuestCollab {
       st.x += (st.tx - st.x) * CURSOR_LERP
       st.y += (st.ty - st.y) * CURSOR_LERP
 
-      const inside =
-        st.x >= 0 && st.x <= W && st.y >= 0 && st.y <= H
+      // hysterese: op de grens niet flickeren tussen cursor-pijl
+      // en edge-bubble — uit de edge-mode pas terug als de cursor
+      // weer ruim binnen beeld is
+      const inside = st.edge
+        ? (st.x > EDGE_MARGIN && st.x < W - EDGE_MARGIN &&
+           st.y > EDGE_MARGIN && st.y < H - EDGE_MARGIN)
+        : (st.x >= 0 && st.x <= W && st.y >= 0 && st.y <= H)
+      st.edge = !inside
       if (inside) {
         wantedCur.add(k)
-        this._cursorTag(ov, k, name, color, st.x, st.y, W)
+        this._cursorTag(ov, k, name, color, st.x, st.y, W, H)
       } else {
         wantedEdge.add(k)
         this._edgeTag(ov, k, name, color, st.x, st.y, W, H)
@@ -932,7 +968,7 @@ export class GuestCollab {
     }
   }
 
-  _cursorTag(ov, k, name, color, x, y, W) {
+  _cursorTag(ov, k, name, color, x, y, W, H) {
     let tag = ov.querySelector(`[data-collab-user="${CSS.escape(k)}"]`)
     if (!tag) {
       tag = document.createElement('div')
@@ -975,6 +1011,15 @@ export class GuestCollab {
       } else {
         nameEl.style.left = '13px'
         nameEl.style.right = 'auto'
+      }
+      // idem verticaal: bij de onderrand klapt het label boven
+      // de cursor om i.p.v. half weggescrold te worden
+      if (y > H - 26) {
+        nameEl.style.top = 'auto'
+        nameEl.style.bottom = '16px'
+      } else {
+        nameEl.style.top = '0'
+        nameEl.style.bottom = 'auto'
       }
     }
   }

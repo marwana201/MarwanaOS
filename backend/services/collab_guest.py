@@ -131,8 +131,19 @@ def guest_heartbeat(db: DbSession, cdoc: CollabDocument,
                     session_id: str, state: str | None,
                     cursor: dict | None) -> dict:
     _require_guest_session(cdoc, session_id)
+    # Zelfde cursor-grens als cs.heartbeat: cursor is ephemeral maar
+    # wordt wél in geheugen kept en via presence/SSE gestreamd —
+    # zonder limiet is dit een memory/egress-vector per guest.
+    cur = None
+    if isinstance(cursor, dict):
+        try:
+            if len(json.dumps(cursor, ensure_ascii=False)
+                   .encode()) <= 2048:
+                cur = cursor
+        except (TypeError, ValueError):
+            cur = None
     rec, changed = collab_events.heartbeat(
-        cdoc.id, session_id, state=state, cursor=cursor)
+        cdoc.id, session_id, state=state, cursor=cur)
     if rec is None:
         raise CollabError("session_expired",
                           "Guest session is not active; rejoin.")
