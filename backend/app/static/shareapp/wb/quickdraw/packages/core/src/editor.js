@@ -334,6 +334,10 @@ export class Editor {
       // a stubbed 2D context (tests, exotic embeds) just skips the fade
     }
   }
+  // Host-driven page switch (share viewer, doc pages): the same melt as
+  // a theme change, but callable unconditionally — a page turn should
+  // fade even when outgoing and incoming pages share a background.
+  crossfade() { this._crossfadeTheme() }
   // 'none' | 'lines' | 'dots' — the backdrop behind the drawing
   setGrid(id) {
     if (!GRID_IDS.includes(id) || id === this.grid) return

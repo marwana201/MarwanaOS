@@ -239,7 +239,13 @@ function pageSnapshot(cpage) {
 function applyPage(i) {
   const pg = pages[i]
   if (!pg || !editor) return
+  const prevIdx = pageIdx
   pageIdx = i
+  // Paginawissel moet altijd smelten — óók als uitgaande en inkomende
+  // pagina dezelfde achtergrond hebben (de setTheme-crossfade vuurt dan
+  // niet). De snapshot van het oude canvas dooft weg boven de nieuwe
+  // pagina; reduced-motion short-circuited in _crossfadeTheme.
+  if (i !== prevIdx) editor.crossfade?.()
   const rt = pg.rt
 
   editor.store.loadSnapshot(pageSnapshot(pg.cpage), 'remote')
