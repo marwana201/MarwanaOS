@@ -373,7 +373,8 @@ def update_link(doc_id: str, link_id: str, body: LinkUpdate,
         ss.update_link(
             db, link, auth.user, permission=body.permission,
             expires_at=body.expires_at, set_expires=body.set_expires,
-            password=body.password, clear_password=body.clear_password)
+            password=body.password, clear_password=body.clear_password,
+            gallery_listed=body.gallery_listed)
     except ShareError as e:
         _fail(e)
     db.commit()

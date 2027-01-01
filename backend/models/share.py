@@ -61,6 +61,7 @@ class DocumentEventType:
     LINK_PASSWORD_SET = "link_password_set"
     LINK_PASSWORD_CLEARED = "link_password_cleared"
     LINK_EXPIRED_SET = "link_expired_set"
+    LINK_GALLERY_CHANGED = "link_gallery_changed"
     SAVE_CONFLICT = "save_conflict"
     ACCESS_DENIED = "access_denied"
 
@@ -176,6 +177,16 @@ class ShareLink(TimestampMixin, Base):
         DateTime(timezone=True), nullable=True)
     access_count: Mapped[int] = mapped_column(Integer, nullable=False,
                                               default=0)
+    # WP-SHARE-26 (Community): publiek opt-in voor de community-galerij.
+    # gallery_ref is een aparte plaintext public ref (token-achtig)
+    # die alleen bestaat zolang de link in de galerij staat — bij
+    # uitlisten wordt 'ie NULL'd zodat oude community-URL's direct
+    # sterven. resolve_link accepteert 'm als credential: de content
+    # is toch al openbaar, password/revocation checks blijven gelden.
+    gallery_listed: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False)
+    gallery_ref: Mapped[str | None] = mapped_column(
+        String(64), unique=True, index=True, nullable=True)
 
 
 class DocumentEvent(Base):

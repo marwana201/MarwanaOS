@@ -103,6 +103,8 @@ class LinkUpdate(BaseModel):
     password: str | None = Field(default=None, min_length=4,
                                  max_length=200)
     clear_password: bool = False
+    # WP-SHARE-26 (Community): público-opt-in voor de community-galerij.
+    gallery_listed: bool | None = None
 
 
 class LinkCreatedOut(BaseModel):
@@ -120,7 +122,28 @@ class LinkOut(BaseModel):
     expired: bool
     last_accessed_at: datetime | None = None
     access_count: int
+    gallery_listed: bool = False
+    gallery_ref: str | None = None
     created_at: datetime | None = None
+
+
+class GalleryItemOut(BaseModel):
+    """WP-SHARE-26 (Community): publeke metadata; content via
+    /public/share/{ref} (de gallery_ref is de bearer-ref)."""
+    ref: str
+    title: str
+    author: str
+    doc_type: str
+    has_password: bool
+    permission: str
+    created_at: datetime | None = None
+
+
+class GalleryOut(BaseModel):
+    items: list[GalleryItemOut]
+    total: int
+    limit: int
+    offset: int
 
 
 class PublicMetaOut(BaseModel):
@@ -130,6 +153,7 @@ class PublicMetaOut(BaseModel):
     has_password: bool
     version: int
     size_bytes: int
+    publish_mode: str | None = None
     author: str = ""
 
 

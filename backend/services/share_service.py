@@ -25,7 +25,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -543,6 +543,9 @@ def _link_out(link: ShareLink) -> dict[str, Any]:
                     and _aware(link.expires_at) <= _utcnow()),
         "last_accessed_at": link.last_accessed_at,
         "access_count": link.access_count,
+        "gallery_listed": bool(getattr(link, "gallery_listed", False)),
+        "gallery_ref": (link.gallery_ref
+                        if getattr(link, "gallery_listed", False) else None),
         "created_at": link.created_at,
     }
 
@@ -612,7 +615,8 @@ def update_link(db: Session, link: ShareLink, owner: User, *,
                 expires_at: datetime | None = None,
                 set_expires: bool = False,
                 password: str | None = None,
-                clear_password: bool = False) -> ShareLink:
+                clear_password: bool = False,
+                gallery_listed: bool | None = None) -> ShareLink:
     doc = db.get(SharedDocument, link.document_id)
     if doc is None or doc.owner_user_id != owner.id:
         raise ShareError("forbidden", "Only the owner can modify links.")
@@ -642,8 +646,61 @@ def update_link(db: Session, link: ShareLink, owner: User, *,
         link.password_hash = None
         _event(db, doc.id, DocumentEventType.LINK_PASSWORD_CLEARED,
                owner.id, detail={"link": link.id})
+    if gallery_listed is not None:
+        # WP-SHARE-26 (Community): opt-in genereert een aparte plaintext
+        # public ref (alleen dan — token_hash-ontwerp blijft intact);
+        # opt-out NULL't 'm zodat gedeelde community-URL's direct 404'en.
+        if gallery_listed and not link.gallery_ref:
+            link.gallery_ref = secrets.token_urlsafe(24)
+        link.gallery_listed = bool(gallery_listed)
+        if not gallery_listed:
+            link.gallery_ref = None
+        _event(db, doc.id, DocumentEventType.LINK_GALLERY_CHANGED,
+               owner.id, detail={"link": link.id,
+                                 "listed": bool(gallery_listed)})
     db.flush()
     return link
+
+
+def gallery_listing(db: Session, *, limit: int = 24,
+                    offset: int = 0) -> dict[str, Any]:
+    """WP-SHARE-26 (Community): publieke listing van community-
+    geoptimaliseerde share-links. Alleen metadata — content blijft per
+    link accessible via de bestaande public-share endpoints
+    (gallery_ref is de bearer-ref)."""
+    now = _utcnow()
+    base = (
+        select(ShareLink, SharedDocument, User)
+        .join(SharedDocument,
+              ShareLink.document_id == SharedDocument.id)
+        .join(User, SharedDocument.owner_user_id == User.id)
+        .where(
+            ShareLink.gallery_listed.is_(True),
+            ShareLink.gallery_ref.isnot(None),
+            ShareLink.revoked_at.is_(None),
+            SharedDocument.status == DocumentStatus.ACTIVE.value,
+            or_(ShareLink.expires_at.is_(None),
+                ShareLink.expires_at > now),
+        )
+    )
+    total = db.execute(
+        select(func.count()).select_from(base.subquery())
+    ).scalar_one()
+    rows = db.execute(
+        base.order_by(ShareLink.created_at.desc())
+        .limit(limit).offset(offset)
+    ).all()
+    items = [{
+        "ref": link.gallery_ref,
+        "title": doc.display_name,
+        "author": (owner.display_name if owner else "") or "",
+        "doc_type": doc.doc_type,
+        "has_password": link.password_hash is not None,
+        "permission": link.permission,
+        "created_at": link.created_at,
+    } for link, doc, owner in rows]
+    return {"items": items, "total": total, "limit": limit,
+            "offset": offset}
 
 
 def revoke_link(db: Session, link: ShareLink, owner: User) -> None:
@@ -677,8 +734,14 @@ def resolve_link(db: Session, token: str) -> ShareLink | None:
     Unknown tokens return None."""
     if not token or len(token) > 200:
         return None
+    # WP-SHARE-26: gallery_ref is een PLAINTEXT public ref voor
+    # community-galerij-links — net als token_hash een bearer-credential,
+    # maar alleen existent voor opt-in links. De gewone token-match
+    # blijft de primaire; gallery_ref-match dekt /les/<ref>-URLs.
     return db.execute(
-        select(ShareLink).where(ShareLink.token_hash == hash_token(token))
+        select(ShareLink).where(
+            (ShareLink.token_hash == hash_token(token))
+            | (ShareLink.gallery_ref == token))
     ).scalar_one_or_none()
 
 
@@ -738,6 +801,9 @@ def link_meta(db: Session, token: str,
         "title": doc.display_name, "doc_type": doc.doc_type,
         "permission": perm, "has_password": link.password_hash is not None,
         "version": version, "size_bytes": doc.size_bytes,
+        # WP-SHARE-26: de viewer verbergt bewerkmodus voor immutable
+        # snapshots (link_save weigert die toch met snapshot_immutable).
+        "publish_mode": doc.publish_mode,
         "author": (owner.display_name if owner else "") or "",
     }
 

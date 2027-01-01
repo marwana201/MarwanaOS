@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session as DbSession
 from api.deps import client_ip
 from app.db import get_db
 from schemas.share import (
-    ContentOut, PublicContentOut, PublicMetaOut, SaveRequest,
+    ContentOut, GalleryOut, PublicContentOut, PublicMetaOut, SaveRequest,
 )
 from security.rate_limit import limiter
 from services import share_service as ss
@@ -93,6 +93,20 @@ def _view_rate_limit(request: Request) -> None:
     from app.config import get_settings
     _rate_limit(request, "shareview",
                 get_settings().rate_limit_share_view_per_minute, 60)
+
+
+@router.get("/gallery", response_model=GalleryOut)
+def gallery(request: Request, limit: int = 24, offset: int = 0,
+            db: DbSession = Depends(get_db)):
+    """WP-SHARE-26 (Community): publieke galerij-listing. MOET vóór de
+    /{token}-route gedeclareerd worden — 'gallery' zou anders als
+    token worden treated. Ref's zijn de bearer-refs zelf: content via
+    de normale /{token}-routes (password/revocation applies there)."""
+    _view_rate_limit(request)
+    limit = max(1, min(int(limit), 50))
+    offset = max(0, int(offset))
+    return GalleryOut(**ss.gallery_listing(db, limit=limit,
+                                          offset=offset))
 
 
 @router.get("/{token}", response_model=PublicMetaOut)

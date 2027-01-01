@@ -26,7 +26,7 @@ import { pdfLayerFor, _resetImageStore, prefetchPdfImages }
 import { contentBounds, regionCamera }
   from './wb/app/src/export.js'
 import {
-  canonicalPageToPageJson, canonicalImages,
+  canonicalPageToPageJson, canonicalImages, documentToCanonical,
 } from './wb/app/src/share/canonical.js'
 import { withRetry, isTransientError } from './wb/app/src/share/fetchretry.js'
 
@@ -59,6 +59,18 @@ let currentBg = { pattern: 'blank' } // mutable ref voor installBackground
 let pages = []          // {rt, cpage, name, _wbBg}
 let pageIdx = 0
 let password = null
+// WP-SHARE-26 (Community/bewerken): editor-permissie → live meebewerken.
+// dirty = niet-opgeslagen store-wijzigingen; docVersion = server-version
+// voor optimistic concurrency (PUT base_version → 409 bij conflict).
+let editable = false
+let docVersion = 0
+let docTitle = ''
+let dirty = false
+let saving = false
+let conflictOpen = false
+// suppressDirty: loadSnapshot (paginawissel/herlaad)vuurt 'change'
+// zonder dat het een gebruikersedit is.
+let suppressDirty = false
 
 const KNOWN_KINDS = new Set(['wb.shape', 'wb.asset', 'wb.math', 'wb.pdf', 'wb.image'])
 const KNOWN_SHAPE_TYPES = new Set(
@@ -140,6 +152,47 @@ async function apiGet(path) {
     throw err
   }
   return r.json()
+}
+
+// PUT/POST variant van apiGet — zelfde password-header en
+// password-error mapping; body is JSON.
+async function apiSend(method, path, body) {
+  const headers = { 'Content-Type': 'application/json' }
+  if (password) headers['X-Share-Password'] = password
+  const r = await fetch(`${API}${path}`, {
+    method, headers, body: JSON.stringify(body), cache: 'no-store',
+  })
+  if (r.status === 401) {
+    const b = await r.json().catch(() => ({}))
+    const code = b?.error?.code || b?.detail?.code || b?.code
+    if (code === 'share_password_required' || code === 'share_password_invalid') {
+      const err = new Error('password')
+      err.needsPassword = code === 'share_password_required'
+      err.wrongPassword = code === 'share_password_invalid'
+      throw err
+    }
+  }
+  if (r.status === 409) {
+    const err = new Error('conflict')
+    err.status = 409
+    throw err
+  }
+  if (!r.ok) {
+    const err = new Error(`http_${r.status}`)
+    err.status = r.status
+    throw err
+  }
+  return r.json()
+}
+
+function textToB64(text) {
+  const bytes = new TextEncoder().encode(text)
+  let bin = ''
+  const CHUNK = 0x8000
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + CHUNK))
+  }
+  return btoa(bin)
 }
 
 function b64ToText(b64) {
@@ -241,6 +294,12 @@ function applyPage(i) {
   if (!pg || !editor) return
   const prevIdx = pageIdx
   pageIdx = i
+  // Bewaren: de live store van de vertrekkende pagina opslaan zodat
+  // bewerkingen de paginawissel overleven (applyPage herlaadt de
+  // store daarna uit cpage — zonder snapshot gingen edits verloren).
+  if (editable && prevIdx >= 0 && pages[prevIdx] && editor) {
+    pages[prevIdx]._liveSnap = editor.store.getSnapshot()
+  }
   // Paginawissel moet altijd smelten — óók als uitgaande en inkomende
   // pagina dezelfde achtergrond hebben (de setTheme-crossfade vuurt dan
   // niet). De snapshot van het oude canvas dooft weg boven de nieuwe
@@ -248,7 +307,12 @@ function applyPage(i) {
   if (i !== prevIdx) editor.crossfade?.()
   const rt = pg.rt
 
-  editor.store.loadSnapshot(pageSnapshot(pg.cpage), 'remote')
+  // _liveSnap (= bewerkte state) wint van de canonieke baseline
+  suppressDirty = true
+  try {
+    editor.store.loadSnapshot(pg._liveSnap || pageSnapshot(pg.cpage),
+                              'remote')
+  } finally { suppressDirty = false }
 
   const bg = rt.background || {}
   const themeId = bg.theme || 'dark'
@@ -478,6 +542,146 @@ function bindToolbar() {
   })
 }
 
+// ---------- bewerken (editor-permissie) ---------------------------------------------
+// Dezelfde Quickdraw-Editor als de desktop-app, alleen readonly:false.
+// Opslaan loopt via PUT /public/share/{token}/content met base_version
+// (optimistic concurrency); 409 → conflict-dialog, geen silent overschrijven.
+
+function enableEditMode() {
+  editable = true
+  editor.setReadonly(false)
+  const bar = $('veditbar')
+  if (bar) bar.hidden = false
+  // tool-knoppen
+  bar?.querySelectorAll('[data-tool]')?.forEach((b) => {
+    b.onclick = () => {
+      editor.setTool(b.dataset.tool)
+      bar.querySelectorAll('[data-tool]').forEach((x) =>
+        x.classList.toggle('active', x === b))
+    }
+  })
+  const undo = $('vundo'), redo = $('vredo')
+  if (undo) undo.onclick = () => editor.store.undo()
+  if (redo) redo.onclick = () => editor.store.redo()
+  const save = $('vsave')
+  if (save) save.onclick = () => saveDoc()
+  // dirty-tracking: store-listener vuurt 'change' bij élke mutatie
+  // (camera-wijzigingen tellen niet mee — die.emit('camera') is apart)
+  editor.on('change', () => { if (editable) markDirty() })
+  editor.on('history', updateHistoryButtons)
+  editor.on('tool', syncToolButtons)
+  syncToolButtons()
+  updateHistoryButtons()
+  updateSaveState()
+  // Ctrl/Cmd+S opslaan; beforeunload-waarschuwing bij dirty state
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
+      e.preventDefault()
+      saveDoc()
+    }
+  })
+  window.addEventListener('beforeunload', (e) => {
+    if (dirty && !saving) { e.preventDefault(); e.returnValue = '' }
+  })
+  setStatus('Bewerkmodus — wijzigingen opslaan via Opslaan (Ctrl+S)')
+  setTimeout(() => setStatus(''), 5000)
+}
+
+function syncToolButtons() {
+  const bar = $('veditbar')
+  bar?.querySelectorAll('[data-tool]')?.forEach((x) =>
+    x.classList.toggle('active', x.dataset.tool === editor?.tool))
+}
+
+function updateHistoryButtons() {
+  const undo = $('vundo'), redo = $('vredo')
+  if (undo) undo.disabled = !editor?.store?.canUndo
+  if (redo) redo.disabled = !editor?.store?.canRedo
+}
+
+function markDirty() {
+  if (!editable || saving || suppressDirty) return
+  dirty = true
+  updateSaveState()
+}
+
+function updateSaveState() {
+  const el = $('veditsave-state')
+  const save = $('vsave')
+  if (!el || !save) return
+  if (saving) { el.textContent = 'Opslaan…'; save.disabled = true; return }
+  save.disabled = false
+  el.textContent = dirty ? 'Niet-opgeslagen wijzigingen' : 'Opgeslagen'
+  el.classList.toggle('dirty', dirty)
+}
+
+function showConflict() {
+  conflictOpen = true
+  const el = $('vconflict')
+  if (el) el.hidden = false
+}
+
+function hideConflict() {
+  conflictOpen = false
+  const el = $('vconflict')
+  if (el) el.hidden = true
+}
+
+$('vconflict-reload')?.addEventListener('click', () => location.reload())
+$('vconflict-later')?.addEventListener('click', hideConflict)
+
+// Bouwt het canonieke document terug uit de live editor-state.
+// canonicalPageToPageJson(pg.cpage) geeft de niet-store velden
+// (extensions, background, format, camera); de store_snapshot comes
+// van de LIVE editor-store (snapshots per pagina bewaard bij het
+// verlaten — zie applyPage).
+async function buildCanonicalForSave() {
+  const docJson = {
+    format: 'MarwanaOSWhiteboardDocument',
+    format_version: 2,
+    document_name: docTitle || 'Gedeelde les',
+    pages: pages.map((pg) => {
+      const pj = canonicalPageToPageJson(pg.cpage)
+      if (pg._liveSnap) pj.store_snapshot = pg._liveSnap
+      return pj
+    }),
+  }
+  return documentToCanonical(docJson)
+}
+
+async function saveDoc() {
+  if (!editable || saving || conflictOpen) return
+  saving = true
+  updateSaveState()
+  try {
+    // snapshot van de ACTIVE pagina freshly pakken
+    if (editor && pages[pageIdx]) {
+      pages[pageIdx]._liveSnap = editor.store.getSnapshot()
+    }
+    const canon = await buildCanonicalForSave()
+    const out = await apiSend(
+      'PUT', `/public/share/${encodeURIComponent(TOKEN)}/content`,
+      { content_base64: textToB64(JSON.stringify(canon)),
+        base_version: Math.max(1, docVersion) })
+    if (Number.isFinite(out?.version)) docVersion = out.version
+    dirty = false
+    updateSaveState()
+    setStatus('Opgeslagen')
+    setTimeout(() => setStatus(''), 2500)
+  } catch (e) {
+    if (e?.status === 409 || e?.message === 'conflict') {
+      showConflict()
+    } else {
+      setStatus('Opslaan mislukt — probeer opnieuw')
+      setTimeout(() => setStatus(''), 4000)
+    }
+  } finally {
+    saving = false
+    updateSaveState()
+    updateHistoryButtons()
+  }
+}
+
 // ---------- laden ----------------------------------------------------------------------
 
 // WP-SHARE-03: niet-ondersteunde objecten worden geteld (per kind) en
@@ -578,6 +782,7 @@ async function boot() {
   }
   document.title = `${meta.title || 'Les'} — MarwanaOS`
   $('vtitle').textContent = meta.title || 'Gedeelde les'
+  docTitle = meta.title || 'Gedeelde les'
 
   let content
   try {
@@ -606,6 +811,16 @@ async function boot() {
     showError('Dit documentformaat wordt niet ondersteund.')
     return
   }
+  // WP-SHARE-26: editor-permissie → live meebewerken + opslaan.
+  // content.permission is de autoriteit (link-basis); meta.permission
+  // de fallback voorältere backends.
+  docVersion = Number.isFinite(content.version) ? content.version
+    : (Number.isFinite(meta.version) ? meta.version : 0)
+  editable = (content.permission === 'editor' ||
+              meta.permission === 'editor') &&
+             meta.publish_mode !== 'snapshot'
+  if (!editable) { dirty = false }
+
   const sub = $('vsubtitle')
   if (sub) {
     // WP-SHARE-25: autoriteit is de server-meta (werkt voor alle
@@ -653,6 +868,7 @@ async function boot() {
     bindToolbar()
   }
   applyPage(0)
+  if (editable) enableEditMode()
   if (_loadEl) _loadEl.hidden = true
   // draw-fouten surface na de eerste render-frames
   setTimeout(noteDrawErrors, 600)

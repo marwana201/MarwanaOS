@@ -37,6 +37,24 @@
       <button id="vfull" type="button" title="Volledig scherm (F)">⛶</button>
     </div>
   </header>
+  <div id="veditbar" class="veditbar" hidden>
+    <div class="vedit-tools" role="toolbar" aria-label="Bewerktools">
+      <button type="button" data-tool="select" title="Selecteren (V)">Select</button>
+      <button type="button" data-tool="draw" title="Pen (D)">Pen</button>
+      <button type="button" data-tool="highlight" title="Markeer (I)">Markeer</button>
+      <button type="button" data-tool="eraser" title="Gum (E)">Gum</button>
+      <button type="button" data-tool="text" title="Tekst (T)">Tekst</button>
+      <button type="button" data-tool="hand" title="Verplaats (H)">Hand</button>
+    </div>
+    <div class="vedit-tools">
+      <button id="vundo" type="button" title="Ongedaan maken (Ctrl+Z)" aria-label="Ongedaan maken">↶</button>
+      <button id="vredo" type="button" title="Opnieuw (Ctrl+Y)" aria-label="Opnieuw">↷</button>
+    </div>
+    <div class="vedit-save">
+      <span id="veditsave-state" class="vedit-state"></span>
+      <button id="vsave" type="button" class="vsavebtn" title="Opslaan (Ctrl+S)">Opslaan</button>
+    </div>
+  </div>
   <div id="vstage"><div id="vboard"></div></div>
   <footer id="vfoot">
     <span class="vfoot-brand">Gedeeld via <strong>MarwanaOS</strong></span>
@@ -60,6 +78,19 @@
       <p id="verror-msg">De link is ongeldig, ingetrokken of de publicatie
       bestaat niet meer.</p>
       <a class="verror-btn" href="https://marwanaos-website.pages.dev/nl/" target="_blank" rel="noopener">Naar MarwanaOS</a>
+      <p class="verror-sub">MarwanaOS Share — lesdelen via een unieke link.</p>
+    </div>
+  </div>
+  <div id="vconflict" class="verror" hidden>
+    <div class="verror-card">
+      <span class="verror-mark">M</span>
+      <h1>Document is intussen gewijzigd</h1>
+      <p>Iemand anders heeft deze les op een andere plek
+      aangepast. Je wijzigingen zijn nog niet opgeslagen.</p>
+      <div class="verror-actions">
+        <button id="vconflict-reload" type="button" class="verror-btn">Herladen</button>
+        <button id="vconflict-later" type="button" class="verror-btn verror-btn-ghost">Later</button>
+      </div>
       <p class="verror-sub">MarwanaOS Share — lesdelen via een unieke link.</p>
     </div>
   </div>

@@ -466,6 +466,93 @@ def test_link_update_expiry_and_password(client, auth_headers):
 
 
 # ================================================================
+# WP-SHARE-26 — Community gallery
+# ================================================================
+
+def test_gallery_opt_in_listing_and_unlist(client, auth_headers):
+    h = auth_headers["headers"]
+    d1 = _create(client, h, name="les-een.mwb")
+    d2 = _create(client, h, name="les-twee.mwb")
+    out1 = _make_link(client, h, d1["id"])
+    out2 = _make_link(client, h, d2["id"])
+    lid1, lid2 = out1["link"]["id"], out2["link"]["id"]
+
+    # initiële state: lege galerij
+    r = client.get("/api/v1/public/share/gallery")
+    assert r.status_code == 200
+    assert r.json()["total"] == 0
+    assert r.json()["items"] == []
+
+    # opt-in link 1 → gallery_ref gegenereerd
+    r = client.patch(f"/api/v1/share/documents/{d1['id']}/links/{lid1}",
+                     headers=h, json={"gallery_listed": True})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["gallery_listed"] is True
+    ref = body["gallery_ref"]
+    assert ref and len(ref) >= 20
+
+    # listing bevat exact dit item
+    r = client.get("/api/v1/public/share/gallery")
+    g = r.json()
+    assert g["total"] == 1
+    assert g["items"][0]["ref"] == ref
+    assert g["items"][0]["title"] == "les-een.mwb"
+    assert "token_hash" not in r.text and "password_hash" not in r.text
+
+    # gallery_ref is een werkende bearer-ref op de public routes
+    r = client.get(f"/api/v1/public/share/{ref}")
+    assert r.status_code == 200
+    assert r.json()["title"] == "les-een.mwb"
+    r = client.get(f"/api/v1/public/share/{ref}/content")
+    assert r.status_code == 200
+
+    # opt-in link 2 → total 2
+    r = client.patch(f"/api/v1/share/documents/{d2['id']}/links/{lid2}",
+                     headers=h, json={"gallery_listed": True})
+    assert r.status_code == 200
+    ref2 = r.json()["gallery_ref"]
+    assert client.get("/api/v1/public/share/gallery").json()["total"] == 2
+
+    # unlist link 1 → ref direct dood, listing terug naar 1
+    r = client.patch(f"/api/v1/share/documents/{d1['id']}/links/{lid1}",
+                     headers=h, json={"gallery_listed": False})
+    assert r.status_code == 200
+    assert r.json()["gallery_listed"] is False
+    assert r.json()["gallery_ref"] is None
+    # de token-link blijft gewoon werken (alleen de community-ref dood)
+    assert client.get(f"/api/v1/public/share/{ref}").status_code == 404
+    assert client.get(f"/api/v1/public/share/{out1['token']}").status_code == 200
+    g = client.get("/api/v1/public/share/gallery").json()
+    assert g["total"] == 1
+    assert g["items"][0]["ref"] == ref2
+
+
+def test_gallery_password_flag_and_revocation(client, auth_headers):
+    h = auth_headers["headers"]
+    d = _create(client, h, name="les-slot.mwb")
+    out = _make_link(client, h, d["id"], password="geheim1")
+    lid = out["link"]["id"]
+    client.patch(f"/api/v1/share/documents/{d['id']}/links/{lid}",
+                 headers=h, json={"gallery_listed": True})
+
+    g = client.get("/api/v1/public/share/gallery").json()
+    assert g["total"] == 1
+    assert g["items"][0]["has_password"] is True
+    ref = g["items"][0]["ref"]
+    # ref respecteert password-flow
+    assert client.get(f"/api/v1/public/share/{ref}").status_code == 401
+    r = client.get(f"/api/v1/public/share/{ref}",
+                   headers={"X-Share-Password": "geheim1"})
+    assert r.status_code == 200
+
+    # revoke → uit de galerij
+    client.delete(f"/api/v1/share/documents/{d['id']}/links/{lid}",
+                  headers=h)
+    assert client.get("/api/v1/public/share/gallery").json()["total"] == 0
+
+
+# ================================================================
 # Storage safety
 # ================================================================
 
