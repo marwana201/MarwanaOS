@@ -69,9 +69,13 @@ def _fail(e: ShareError, request: Request, token: str) -> None:
 
 
 def _rate_limit(request: Request, bucket: str, limit: int,
-                window: int) -> None:
+                window: int, scope: str = "") -> None:
     ip = client_ip(request) or "unknown"
-    allowed, retry = limiter.check(f"{bucket}:{ip}", limit, window)
+    # scope (bijv. session_id of token-hash) maakt het bucket
+    # per-deelnemer i.p.v. per-IP — CAST/IP-shared netwerken zou
+    # anders al bij een paar cursors tegen het limiet lopen.
+    key = f"{bucket}:{ip}:{scope[:48]}" if scope else f"{bucket}:{ip}"
+    allowed, retry = limiter.check(key, limit, window)
     if not allowed:
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS,
@@ -208,8 +212,9 @@ def _guest_doc(db: DbSession, token: str, password: str | None,
 def guest_join_session(token: str, body: GuestJoin, request: Request,
                        x_share_password: str | None = Header(None),
                        db: DbSession = Depends(get_db)):
-    """Join alsnamed guest. Strikt gelimiteerd per IP+token."""
-    _rate_limit(request, "collabjoin", 10, 60)
+    """Join als named guest. Per-IP limiet ruim genoeg voor een
+    klas die tegelijk binnenkomt via dezelfde NAT."""
+    _rate_limit(request, "collabjoin", 30, 60)
     cdoc, link, perm = _guest_doc(db, token, x_share_password, request)
     try:
         name = clean_guest_name(body.name)
@@ -221,11 +226,26 @@ def guest_join_session(token: str, body: GuestJoin, request: Request,
     return {**out, "permission": perm}
 
 
+def _collab_view_rl(request: Request, token: str) -> None:
+    """Read-polls (state/operations/participants) per IP+link.
+    Cursor-vloei vereist snellere polls dan shareview's 60/min."""
+    _rate_limit(request, "collabview", 400, 60,
+                scope=ss.hash_token(token)[:16])
+
+
+def _collab_session_rl(request: Request, session_id: str,
+                       bucket: str, limit: int) -> None:
+    """Writes/presence per IP+sessie — sessie-id is unguessable en
+    voorkomt dat een volle klas op één IP elkaars budget opeet."""
+    _rate_limit(request, bucket, limit, 60,
+                scope=(session_id or "anonymous")[:48])
+
+
 @router.get("/{token}/collab/state")
 def guest_collab_state(token: str, request: Request,
                        x_share_password: str | None = Header(None),
                        db: DbSession = Depends(get_db)):
-    _view_rate_limit(request)
+    _collab_view_rl(request, token)
     cdoc, _link, _perm = _guest_doc(db, token, x_share_password, request)
     return guest_state(db, cdoc)
 
@@ -235,7 +255,7 @@ def guest_collab_operations(token: str, request: Request,
                             after_seq: int = 0,
                             x_share_password: str | None = Header(None),
                             db: DbSession = Depends(get_db)):
-    _view_rate_limit(request)
+    _collab_view_rl(request, token)
     cdoc, _link, _perm = _guest_doc(db, token, x_share_password, request)
     return guest_operations(db, cdoc, max(0, int(after_seq)))
 
@@ -244,7 +264,7 @@ def guest_collab_operations(token: str, request: Request,
 def guest_collab_participants(token: str, request: Request,
                               x_share_password: str | None = Header(None),
                               db: DbSession = Depends(get_db)):
-    _view_rate_limit(request)
+    _collab_view_rl(request, token)
     cdoc, _link, _perm = _guest_doc(db, token, x_share_password, request)
     from services import collab_events
     return {"participants": collab_events.participants(cdoc.id)}
@@ -255,13 +275,13 @@ def guest_collab_heartbeat(token: str, body: GuestHeartbeat,
                            request: Request,
                            x_share_password: str | None = Header(None),
                            db: DbSession = Depends(get_db)):
-    _view_rate_limit(request)
+    _collab_session_rl(request, body.session_id, "collabhb", 700)
     cdoc, _link, _perm = _guest_doc(db, token, x_share_password, request)
     try:
         return guest_heartbeat(db, cdoc, body.session_id, body.state,
                                body.cursor)
     except GuestCollabError as e:
-        _guest_fail(e)
+        _guest_fail(e, request, token)
 
 
 @router.post("/{token}/collab/leave")
@@ -269,7 +289,7 @@ def guest_collab_leave(token: str, body: GuestLeave,
                        request: Request,
                        x_share_password: str | None = Header(None),
                        db: DbSession = Depends(get_db)):
-    _view_rate_limit(request)
+    _collab_session_rl(request, body.session_id, "collableave", 120)
     cdoc, _link, _perm = _guest_doc(db, token, x_share_password, request)
     if body.session_id:
         guest_leave(db, cdoc, body.session_id)
@@ -281,7 +301,7 @@ def guest_collab_leave(token: str, body: GuestLeave,
 def guest_collab_ops(token: str, body: GuestOps, request: Request,
                      x_share_password: str | None = Header(None),
                      db: DbSession = Depends(get_db)):
-    _view_rate_limit(request)
+    _collab_session_rl(request, body.session_id, "collabops", 120)
     cdoc, link, perm = _guest_doc(db, token, x_share_password, request)
     try:
         return guest_ops(db, cdoc, perm, body.session_id,

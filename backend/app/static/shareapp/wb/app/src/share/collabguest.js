@@ -19,9 +19,10 @@
 // loopt via store.put/remove met source 'remote' (geen undo-echo);
 // applyingRemote guard voorkomt dirty-marking.
 
-const POLL_MS = 1200
-const PRESENCE_MS = 2500
-const HEARTBEAT_MS = 2000
+const POLL_MS = 1000          // operations-poll
+const PRESENCE_MS = 300       // participants-poll (cursor-vloei)
+const CURSOR_MS = 120         // eigen cursor-push (~8Hz bij beweging)
+const HEARTBEAT_MS = 4000     // sessie-keepalive + state
 const FLUSH_MS = 350
 const NAME_KEY = 'mw_collab_guest_name'
 
@@ -75,6 +76,7 @@ export class GuestCollab {
     this._queue = []            // ops wachtend op POST
     this._timers = []
     this._cursor = null
+    this._cursorSent = null   // json van laatst gepushte cursor
     this._selfKey = null
     this.applyingRemote = false
     this._destroyed = false
@@ -122,7 +124,8 @@ export class GuestCollab {
     this._timers.push(setInterval(() => this._pollOps(), POLL_MS))
     this._timers.push(setInterval(() => this._pollPresence(), PRESENCE_MS))
     this._timers.push(setInterval(() => this._heartbeat(), HEARTBEAT_MS))
-    this._timers.push(setInterval(() => this._renderCursors(), 500))
+    this._timers.push(setInterval(() => this._pushCursor(), CURSOR_MS))
+    this._timers.push(setInterval(() => this._renderCursors(), 300))
     this._timers.push(setInterval(() => this._flushQueue(), FLUSH_MS * 2))
     window.addEventListener('pagehide', this._onHide = () => {
       // beste effort — presence-TTL (45s) ruimt achterblijvers op
@@ -573,7 +576,26 @@ export class GuestCollab {
         session_id: this.sessionId, state,
         cursor: cur ? { page: cur.page, x: cur.x, y: cur.y } : null,
       })
+      this._cursorSent = cur
+        ? JSON.stringify({ page: cur.page, x: cur.x, y: cur.y }) : null
     } catch { /* volgende heartbeat */ }
+  }
+
+  // Cursor-vloei: ~8Hz zolang de muis beweegt. De backend-heartbeat
+  // heart alleen cursor bij (state=null) — zelfde endpoint, eigen
+  // rate-bucket per sessie.
+  async _pushCursor() {
+    if (!this.connected || !this.sessionId) return
+    const c = this._cursor
+    const j = c ? JSON.stringify({ page: c.page, x: c.x, y: c.y }) : null
+    if (j === this._cursorSent) return
+    try {
+      await this.o.apiSend('POST', `${this.base}/heartbeat`, {
+        session_id: this.sessionId, state: null,
+        cursor: c ? { page: c.page, x: c.x, y: c.y } : null,
+      })
+      this._cursorSent = j
+    } catch { /* volgende tick */ }
   }
 
   _wirePointer() {
