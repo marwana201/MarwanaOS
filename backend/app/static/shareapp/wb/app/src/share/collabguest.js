@@ -33,6 +33,17 @@ const OPS_POST_COOLDOWN_MS = 8000
 const OPS_NET_COOLDOWN_MS = 2500  // backoff bij network/server-fouten
 const SENT_CANON_MAX = 12     // echo-herkenning: hoe ver terugkijken
 const NAME_KEY = 'mw_collab_guest_name'
+const BATCH_MAX_OPS = 50      // backend MAX_OPS_PER_BATCH
+// Ruim onder de server-MAX_BATCH_BYTES (1.5MB): client telt UTF-16
+// code-units, server telt UTF-8 bytes — emoji/cjk kunnen ~4x tellen.
+const BATCH_MAX_BYTES = 1_200_000
+
+// UTF-8 byte-lengte van een string (encodeURIComponent-truc —
+// TextEncoder is niet overal beschikbaar).
+const utf8len = (s) => {
+  try { return unescape(encodeURIComponent(s)).length }
+  catch { return s.length }
+}
 
 const clone = (v) => JSON.parse(JSON.stringify(v))
 
@@ -377,13 +388,28 @@ export class GuestCollab {
     if (now < this._opsCooldownUntil) return
     this._opsPosts = this._opsPosts.filter((t) => now - t < OPS_POST_WINDOW_MS)
     if (this._opsPosts.length >= OPS_POSTS_PER_MIN) return
-    const ops = this._queue.splice(0, 50)
+    // Byte-budget: ops worden tot ~1.2MB per POST gebundeld —
+    // daarboven geeft de server 413 batch_too_large voor de HELE
+    // batch (en zou onze retry-loop oneindiglopen).
+    const ops = []
+    let bytes = 0
+    while (ops.length < BATCH_MAX_OPS && this._queue.length) {
+      const op = this._queue[0]
+      if (ops.length && bytes + op._bytes > BATCH_MAX_BYTES) break
+      ops.push(this._queue.shift())
+      bytes += op._bytes
+    }
+    if (!ops.length) return
     this._opsPosts.push(now)
     this._posting = true
     this._postOps(ops).finally(() => { this._posting = false })
   }
 
   _emitPageDiffs(pageId, diffs) {
+    // Pagina intussen remote-verwijderd → de diffs zijn stale;
+    // ops dafür posten zou alleen maar page_not_found-rejects
+    // opleveren (en _sent opnieuw vullen voor een dode pagina).
+    if (!this._findPage(pageId)) return
     const ed = this.o.getEditor()
     // Alleen de aktive pagina heeft een live store; andere pageId's
     // kunnen hier niet voorkomen (listener vuurt alleen voor live store)
@@ -431,15 +457,27 @@ export class GuestCollab {
   }
 
   _enqueue(op) {
-    this._queue.push({
+    const wire = {
       client_op_id: opId(), type: op.type, payload: op.payload,
-    })
+    }
+    const bytes = utf8len(JSON.stringify(wire))
+    // Een op groter dan de batch-budget kan de server NOOIT
+    // accepteren (batch_too_large = hele POST rejected) — better
+    // hier droppen dan de queue ermee te verstoppen.
+    if (bytes > BATCH_MAX_BYTES) {
+      console.warn('[collab] op too large, dropped', op.type)
+      return
+    }
+    wire._bytes = bytes
+    this._queue.push(wire)
   }
 
   async _postOps(ops) {
     try {
+      // _bytes is client-bookkeeping — niet naar de server sturen
+      const clean = ops.map(({ _bytes, ...o }) => o)
       const out = await this.o.apiSend('POST', `${this.base}/ops`, {
-        session_id: this.sessionId, ops,
+        session_id: this.sessionId, ops: clean,
         base_revision: this.revision || null,
       })
       if (Number.isFinite(out?.revision)) this.revision = out.revision
@@ -772,6 +810,12 @@ export class GuestCollab {
     this._sent.delete(pid)
     this._sentCanons.delete(pid)
     this._stage.delete(pid)
+    this._mathDirty.delete(pid)
+    // queued ops voor de dode pagina zijn zinloos — de server
+    // rejected ze toch (page_not_found); hier droppen scheelt
+    //Traffic én rejected-ruis.
+    this._queue = this._queue.filter(
+      (op) => String(op.payload?.page_id || '') !== pid)
     pages.splice(idx, 1)
     this.o.onStructureChanged?.(activePg)
     this.o.refreshChrome?.()
@@ -872,9 +916,28 @@ export class GuestCollab {
 
   // ------------------------------------------------------------ overlay UI
 
+  // Eenmalige style-injectie: fade/pulse-animaties en pill-styling
+  // voor cursors, edge-bubbles, chips en de live-badge.
+  _ensureStyles() {
+    if (typeof document === 'undefined' ||
+        document.getElementById('collab-guest-styles')) return
+    const st = document.createElement('style')
+    st.id = 'collab-guest-styles'
+    st.textContent =
+      '@keyframes mwcg-in{from{opacity:0}to{opacity:1}}' +
+      '@keyframes mwcg-pulse{0%,100%{opacity:1}50%{opacity:.3}}' +
+      '.mwcg-in{animation:mwcg-in .18s ease-out}' +
+      '.mwcg-dot{animation:mwcg-pulse 1.6s ease-in-out infinite}' +
+      '.mwcg-pill{backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);' +
+      'border:1px solid rgba(255,255,255,.28);' +
+      'box-shadow:0 2px 10px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.15)}'
+    document.head.appendChild(st)
+  }
+
   _ensureOverlay() {
     const board = this.o.board
     if (!board) return
+    this._ensureStyles()
     if (!this._overlayEl) {
       this._overlayEl = document.createElement('div')
       this._overlayEl.id = 'collab-guest-overlay'
@@ -903,6 +966,7 @@ export class GuestCollab {
         'font:600 12px/1.3 system-ui,sans-serif;' +
         'backdrop-filter:blur(4px);pointer-events:auto;cursor:pointer'
       const dot = document.createElement('span')
+      dot.className = 'mwcg-dot'
       dot.style.cssText =
         'width:8px;height:8px;border-radius:50%;background:#34d399'
       this._badge.appendChild(dot)
@@ -941,7 +1005,7 @@ export class GuestCollab {
     for (const [k, pt] of this._participants) {
       const cur = pt.cursor
       const pg = cur && cur.page ? this._pageInfo(cur.page) : null
-      sig.push(k, pt.name || '', pt.color || '',
+      sig.push(k, pt.name || '', pt.color || '', pt.state || '',
                cur?.page || '', pg ? String(pg.index) : '',
                pg?.label || '',
                cur?.page === activeId ? '1' : '0')
@@ -958,20 +1022,37 @@ export class GuestCollab {
       const cur = pt.cursor
       const pg = cur && cur.page ? this._pageInfo(cur.page) : null
       const elsewhere = pg && cur.page !== activeId
+      const initials = name.trim().split(/\s+/)
+        .map((w) => w[0]).join('').slice(0, 2).toUpperCase() || '?'
       const chip = document.createElement('div')
+      chip.className = 'mwcg-in'
       chip.style.cssText =
-        'display:inline-flex;align-items:center;gap:6px;padding:3px 10px;' +
+        'display:inline-flex;align-items:center;gap:6px;padding:3px 10px 3px 4px;' +
         'border-radius:999px;background:rgba(15,23,42,.72);color:#e2e8f0;' +
         'font:600 12px/1.2 system-ui,sans-serif;backdrop-filter:blur(4px)' +
-        (pg ? 'cursor:pointer' : '')
+        'border:1px solid rgba(255,255,255,.14);' +
+        // chipsEl heeft pointer-events:none — zonder auto hier
+        // is de klik-om-te-springen-feature onbereikbaar
+        'pointer-events:auto;' + (pg ? 'cursor:pointer' : '')
       const dot = document.createElement('span')
       dot.style.cssText =
-        `width:8px;height:8px;border-radius:50%;background:${color};flex:none`
+        `width:22px;height:22px;border-radius:50%;background:${color};` +
+        'color:#fff;font:700 10px/22px system-ui,sans-serif;' +
+        'text-align:center;flex:none;box-shadow:inset 0 -2px 4px rgba(0,0,0,.25)'
+      dot.textContent = initials
       const lbl = document.createElement('span')
       lbl.textContent =
         name + (k === this._selfKey ? ' (jij)' : '') +
         (elsewhere ? ` · ${pg.label}` : '')
       chip.append(dot, lbl)
+      // state-glyph: bewerkt vs. kijkt alleen mee
+      if (pt.state === 'editing' && k !== this._selfKey) {
+        const st = document.createElement('span')
+        st.textContent = '✎'
+        st.style.cssText = 'opacity:.65;font-size:11px'
+        st.title = 'Bewerkt'
+        chip.appendChild(st)
+      }
       if (pg) {
         chip.title = elsewhere
           ? `${name} is op ${pg.label} — klik om te gaan`
@@ -1077,6 +1158,7 @@ export class GuestCollab {
     if (!tag) {
       tag = document.createElement('div')
       tag.dataset.collabUser = k
+      tag.className = 'mwcg-in'
       tag.style.cssText =
         'position:absolute;left:0;top:0;width:0;height:0;' +
         'pointer-events:none;will-change:transform'
@@ -1088,6 +1170,7 @@ export class GuestCollab {
         'border-bottom:16px solid #64748b;' +
         'filter:drop-shadow(0 1px 2px rgba(0,0,0,.4))'
       const nameEl = document.createElement('div')
+      nameEl.className = 'mwcg-pill'
       nameEl.style.cssText =
         'position:absolute;left:13px;top:0;padding:1px 8px;' +
         'border-radius:999px;background:#64748b;color:#fff;' +
@@ -1097,7 +1180,12 @@ export class GuestCollab {
     }
     tag.style.transform = `translate(${x}px,${y}px)`
     const pointer = tag.firstElementChild
-    if (pointer) pointer.style.borderBottomColor = color
+    if (pointer) {
+      pointer.style.borderBottomColor = color
+      pointer.style.filter =
+        'drop-shadow(0 1px 2px rgba(0,0,0,.4)) ' +
+        `drop-shadow(0 0 6px ${color})`
+    }
     const nameEl = tag.lastElementChild
     if (nameEl) {
       if (nameEl.textContent !== name) {
@@ -1136,6 +1224,7 @@ export class GuestCollab {
     if (!tag) {
       tag = document.createElement('div')
       tag.dataset.collabEdge = k
+      tag.className = 'mwcg-in'
       tag.style.cssText =
         'position:absolute;left:0;top:0;width:0;height:0;' +
         'pointer-events:none;will-change:transform'
@@ -1146,6 +1235,7 @@ export class GuestCollab {
         'border-right:5px solid transparent;' +
         'border-bottom:9px solid #64748b'
       const lbl = document.createElement('div')
+      lbl.className = 'mwcg-pill'
       lbl.style.cssText =
         'position:absolute;transform:translate(-50%,-50%);' +
         'padding:1px 8px;border-radius:999px;background:#64748b;' +
@@ -1174,6 +1264,7 @@ export class GuestCollab {
       const deg = Math.atan2(dy, dx) * 180 / Math.PI
       caret.style.transform = `rotate(${deg + 90}deg)`
       caret.style.borderBottomColor = color
+      caret.style.filter = `drop-shadow(0 0 5px ${color})`
     }
     if (lbl) {
       if (lbl.textContent !== name) lbl.textContent = name
