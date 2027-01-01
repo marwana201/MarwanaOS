@@ -228,8 +228,11 @@ def guest_join_session(token: str, body: GuestJoin, request: Request,
 
 def _collab_view_rl(request: Request, token: str) -> None:
     """Read-polls (state/operations/participants) per IP+link.
-    Cursor-vloei vereist snellere polls dan shareview's 60/min."""
-    _rate_limit(request, "collabview", 400, 60,
+    Cursor-vloei vereist snellere polls dan shareview's 60/min.
+    Budget dekt ~4 guests op één IP (ieder ~340 polls/min:
+    ops 800ms + presence 300ms); ops/heartbeat-polls hebben eigen
+    per-sessie buckets."""
+    _rate_limit(request, "collabview", 1500, 60,
                 scope=ss.hash_token(token)[:16])
 
 

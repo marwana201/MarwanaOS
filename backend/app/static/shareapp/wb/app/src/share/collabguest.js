@@ -19,14 +19,32 @@
 // loopt via store.put/remove met source 'remote' (geen undo-echo);
 // applyingRemote guard voorkomt dirty-marking.
 
-const POLL_MS = 1000          // operations-poll
+const POLL_MS = 600           // operations-poll
 const PRESENCE_MS = 300       // participants-poll (cursor-vloei)
 const CURSOR_MS = 120         // eigen cursor-push (~8Hz bij beweging)
 const HEARTBEAT_MS = 4000     // sessie-keepalive + state
-const FLUSH_MS = 350
+const FLUSH_MS = 300
+const OPS_POSTS_PER_MIN = 105 // client-side budget < server 120/min
+const OPS_POST_WINDOW_MS = 60000
+const OPS_POST_COOLDOWN_MS = 8000
+const SENT_CANON_MAX = 12     // echo-herkenning: hoe ver terugkijken
 const NAME_KEY = 'mw_collab_guest_name'
 
 const clone = (v) => JSON.parse(JSON.stringify(v))
+
+// Canonieke JSON: gesorteerde keys — immun voor JSONB-key-volgorde op
+// de server. Gebruikt voor sent-baselines én echo-detectie.
+function canon(v) {
+  if (v === null || typeof v !== 'object') return JSON.stringify(v)
+  if (Array.isArray(v)) {
+    return '[' + v.map((x) => canon(x)).join(',') + ']'
+  }
+  const keys = Object.keys(v).filter((k) => v[k] !== undefined).sort()
+  return '{' + keys.map((k) => JSON.stringify(k) + ':' + canon(v[k]))
+    .join(',') + '}'
+}
+const eqRec = (a, b) => !!a && !!b && canon(a) === canon(b)
+
 const KIND_SHAPE = 'wb.shape'
 const KIND_ASSET = 'wb.asset'
 const KIND_MATH = 'wb.math'
@@ -51,6 +69,23 @@ function objectToRecord(obj) {
     ? obj.record : null
 }
 
+// Server limiet ops op ~300KB; grote asset/src-records degraderen
+// naar ref-only (zelfde strategie als de app-side OBJECT_WARN_BYTES).
+// `sent`-bookkeeping moet de canon van de *verzonden* vorm bijhouden —
+// de echo is de slanke record, niet de lokale volle.
+const SEND_WARN_BYTES = 200_000
+function sendFormObject(rec) {
+  const obj = recordToObject(rec)
+  if (JSON.stringify(obj).length > SEND_WARN_BYTES &&
+      typeof obj.record?.src === 'string') {
+    obj.record = { ...obj.record,
+                   src: String(obj.record.src).slice(0, 64) + '…[truncated]' }
+    obj._truncated = true
+  }
+  return obj
+}
+const sendFormRecord = (rec) => sendFormObject(rec).record
+
 export class GuestCollab {
   /**
    * @param opts {
@@ -71,7 +106,11 @@ export class GuestCollab {
     this.revision = 0
     this._participants = new Map()
     this._overlay = new Map()   // pageId -> Map(objId -> record|null)
-    this._sent = new Map()      // pageId -> Map(objId -> json)
+    this._sent = new Map()      // pageId -> Map(objId -> canon-json)
+    this._sentCanons = new Map()// pageId -> Map(objId -> Set<canon>)
+    this._stage = new Map()     // pageId -> Map(objId -> record|null)
+    this._opsPosts = []         // timestamps van recente ops-POSTs
+    this._opsCooldownUntil = 0
     this._pending = []          // {pageId, diff}
     this._queue = []            // ops wachtend op POST
     this._timers = []
@@ -111,6 +150,7 @@ export class GuestCollab {
     this.sessionId = jr.session_id
     this.permission = jr.permission || 'viewer'
     this._selfKey = this.sessionId
+    this._sentCanons = new Map()   // echo-set opnieuw opbouwen per sessie
     this.connected = true
     for (const p of jr.participants || []) {
       const k = String(p.session_id || p.user_id || '')
@@ -126,7 +166,7 @@ export class GuestCollab {
     this._timers.push(setInterval(() => this._heartbeat(), HEARTBEAT_MS))
     this._timers.push(setInterval(() => this._pushCursor(), CURSOR_MS))
     this._timers.push(setInterval(() => this._renderCursors(), 300))
-    this._timers.push(setInterval(() => this._flushQueue(), FLUSH_MS * 2))
+    this._timers.push(setInterval(() => this._flushQueue(), FLUSH_MS))
     window.addEventListener('pagehide', this._onHide = () => {
       // beste effort — presence-TTL (45s) ruimt achterblijvers op
       this.leave().catch(() => {})
@@ -270,8 +310,30 @@ export class GuestCollab {
     const m = this._pageSent(pageId)
     m.clear()
     for (const rec of ed.store.all()) {
-      if (rec && rec.id) m.set(String(rec.id), JSON.stringify(rec))
+      // canon van de *send-vorm* — groot-asset records gaan slank de
+      // wire op, en de baseline moet exact daarmee matchen
+      if (rec && rec.id) m.set(String(rec.id), canon(sendFormRecord(rec)))
     }
+  }
+
+  // Echo-herkenning: welke canon-reeksen hebben WE recent voor dit
+  // object gepost? Een terugkerende op met zo'n canon is per
+  // definitie onze eigen echo — die mag de live (eventueel reeds
+  // nieuwere) store-state nooit overschrijven.
+  _sentCanonAdd(pageId, id, j) {
+    let pm = this._sentCanons.get(pageId)
+    if (!pm) { pm = new Map(); this._sentCanons.set(pageId, pm) }
+    let set = pm.get(id)
+    if (!set) { set = new Set(); pm.set(id, set) }
+    set.add(j)
+    while (set.size > SENT_CANON_MAX) {
+      set.delete(set.values().next().value)
+    }
+  }
+
+  _isSelfEcho(pageId, id, rec) {
+    const set = this._sentCanons.get(pageId)?.get(id)
+    return !!set && set.has(canon(rec))
   }
 
   _flushQueue() {
@@ -288,7 +350,15 @@ export class GuestCollab {
       }
     }
     if (!this._queue.length || !this._canWrite()) return
+    // Server-budget: 120 ops-POSTs/min per sessie. Sneller flushen
+    // dan ~1.7/s levert 429's op bij continu drewen — budget handmatig
+    // bewaken en bij 429 even afkoelen.
+    const now = Date.now()
+    if (now < this._opsCooldownUntil) return
+    this._opsPosts = this._opsPosts.filter((t) => now - t < OPS_POST_WINDOW_MS)
+    if (this._opsPosts.length >= OPS_POSTS_PER_MIN) return
     const ops = this._queue.splice(0, 50)
+    this._opsPosts.push(now)
     this._postOps(ops)
   }
 
@@ -314,10 +384,12 @@ export class GuestCollab {
     }
     // removed-id's die later opnieuw added zijn: cur bevat dan rec
     for (const [id, rec] of cur) {
-      const j = rec ? JSON.stringify(rec) : null
-      if (j === null) {
+      if (!rec) {
         if (sent.has(id)) {
           sent.delete(id)
+          // sentCanons bewust NIET wissen: een upsert-echo van vóór de
+          // delete (lagere seq, aparte poll) moet nog steeds herkend
+          // worden — id's worden nooit hergebruikt.
           this._enqueue({
             type: 'wb.object.delete',
             payload: { page_id: pageId, object_id: id },
@@ -325,11 +397,14 @@ export class GuestCollab {
         }
         continue
       }
+      const obj = sendFormObject(rec)
+      const j = canon(obj.record)
       if (sent.get(id) === j) continue
       sent.set(id, j)
+      this._sentCanonAdd(pageId, id, j)
       this._enqueue({
         type: 'wb.object.upsert',
-        payload: { page_id: pageId, object: recordToObject(rec) },
+        payload: { page_id: pageId, object: obj },
       })
     }
   }
@@ -351,7 +426,12 @@ export class GuestCollab {
     } catch (e) {
       // network of 409: ops terug in de queue voor retry; 409
       // resync handled via _pollOps resync_required
-      if (e?.status === 409) { /* poll-loopt resync */ }
+      if (e?.status === 429) {
+        // server-rate-limit — ops terug, even afkoelen i.p.v. de
+        // queue elke 600ms opnieuw tegen het limiet te duwen
+        this._opsCooldownUntil = Date.now() + OPS_POST_COOLDOWN_MS
+        this._queue.unshift(...ops)
+      } else if (e?.status === 409) { /* poll-loopt resync */ }
       else this._queue.unshift(...ops)
     }
   }
@@ -371,12 +451,18 @@ export class GuestCollab {
     this.applyingRemote = true
     try {
       if (ov && ov.size) {
-        const t0 = Date.now()
-        for (const [id, rec] of ov) {
-          if (rec) ed.store.put(rec, 'remote')
-          else ed.store.remove([id], 'remote')
-        }
-        void t0
+        // één transactie → één diff/render voor de hele replay;
+        // identieke records (al in de verse snapshot) overslaan
+        ed.store.transact(() => {
+          for (const [id, rec] of ov) {
+            if (rec) {
+              const cur = ed.store.get(id)
+              if (!eqRec(cur, rec)) ed.store.put(rec, 'remote')
+            } else {
+              ed.store.remove([id], 'remote')
+            }
+          }
+        }, 'remote')
       }
     } finally {
       this.applyingRemote = false
@@ -396,9 +482,16 @@ export class GuestCollab {
     if (out?.resync_required) { this._resync(); return }
     const ops = Array.isArray(out?.ops) ? out.ops : []
     for (const op of ops) {
+      // lastSeq pas ná het toepassen aan — een kapotte op mag de rest
+      // van de batch niet laten vallen (anders permanent seq-gat)
+      try {
+        this._applyOp(op)
+      } catch (e) {
+        console.warn('[collab] opapply failed', op?.seq, e)
+      }
       this.lastSeq = Math.max(this.lastSeq, Number(op.seq) || 0)
-      this._applyOp(op)
     }
+    this._flushStaged()
     if (Number.isFinite(out?.revision)) this.revision = out.revision
   }
 
@@ -414,6 +507,41 @@ export class GuestCollab {
     setTimeout(() => location.reload(), 1200)
   }
 
+  // Remote object-writes op de ACTIVE pagina stagen we en passen we
+  // pas in één transactie toe aan het einde van de poll toe — één
+  // diff/render per poll i.p.v. één per op.
+  _stageRemote(pageId, id, rec) {
+    let m = this._stage.get(pageId)
+    if (!m) { m = new Map(); this._stage.set(pageId, m) }
+    m.set(id, rec)
+  }
+
+  _flushStaged() {
+    if (!this._stage.size) return
+    const staged = this._stage
+    this._stage = new Map()
+    const ed = this.o.getEditor()
+    if (!ed?.store) return
+    for (const [pageId, m] of staged) {
+      // alleen de actieve pagina heeft een live store; na een
+      // page.delete/-upsert halverwege de poll kan de pagina ook
+      // allang weg zijn
+      if (pageId !== this._activePageId() || !this._findPage(pageId)) {
+        continue
+      }
+      ed.store.transact(() => {
+        for (const [id, rec] of m) {
+          if (rec) {
+            const cur = ed.store.get(id)
+            if (!eqRec(cur, rec)) ed.store.put(rec, 'remote')
+          } else {
+            ed.store.remove([id], 'remote')
+          }
+        }
+      }, 'remote')
+    }
+  }
+
   _applyOp(op) {
     const p = op.payload || {}
     const t = op.op_type
@@ -427,14 +555,14 @@ export class GuestCollab {
         }
         return
       }
-      this._noteRemote(pageId, String(rec.id), clone(rec))
+      const oid = String(rec.id)
+      // Eigen echo: de canon komt exact overeen met wat we zelf
+      // postten — de live store is dan vaak al NIEUWER (tekening
+      // loopt door). Toepassen zou de stroke visibly terugzetten.
+      if (this._isSelfEcho(pageId, oid, rec)) return
+      this._noteRemote(pageId, oid, clone(rec))
       if (pageId === this._activePageId()) {
-        const ed = this.o.getEditor()
-        if (ed?.store) {
-          this.applyingRemote = true
-          try { ed.store.put(clone(rec), 'remote') }
-          finally { this.applyingRemote = false }
-        }
+        this._stageRemote(pageId, oid, clone(rec))
       }
       return
     }
@@ -444,12 +572,7 @@ export class GuestCollab {
       if (!pageId || !id) return
       this._noteRemote(pageId, id, null)
       if (pageId === this._activePageId()) {
-        const ed = this.o.getEditor()
-        if (ed?.store) {
-          this.applyingRemote = true
-          try { ed.store.remove([id], 'remote') }
-          finally { this.applyingRemote = false }
-        }
+        this._stageRemote(pageId, id, null)
       }
       return
     }
@@ -477,7 +600,7 @@ export class GuestCollab {
     // sent-baseline bijwerken zodat eigen echo niet terug-post
     if (pageId === this._activePageId()) {
       const sent = this._pageSent(pageId)
-      if (rec) sent.set(id, JSON.stringify(rec))
+      if (rec) sent.set(id, canon(rec))
       else sent.delete(id)
     }
   }
@@ -531,6 +654,8 @@ export class GuestCollab {
     const activePg = pages[this.o.getPageIdx()] || null
     this._overlay.delete(pid)
     this._sent.delete(pid)
+    this._sentCanons.delete(pid)
+    this._stage.delete(pid)
     pages.splice(idx, 1)
     this.o.onStructureChanged?.(activePg)
     this.o.refreshChrome?.()
