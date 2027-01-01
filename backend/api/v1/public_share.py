@@ -12,9 +12,13 @@ time and rate-limits attempts per IP+token.
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import json
+import queue as _queue
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session as DbSession
 
 from api.deps import client_ip
@@ -26,7 +30,7 @@ from schemas.share import (
     ContentOut, GalleryOut, PublicContentOut, PublicMetaOut, SaveRequest,
 )
 from security.rate_limit import limiter
-from services import share_service as ss
+from services import collab_events, share_service as ss
 from services.collab_guest import (
     CollabError as GuestCollabError, clean_guest_name, doc_for_link,
     guest_heartbeat, guest_join, guest_leave, guest_operations,
@@ -298,6 +302,60 @@ def guest_collab_leave(token: str, body: GuestLeave,
         guest_leave(db, cdoc, body.session_id)
         db.commit()
     return {"left": True}
+
+
+@router.get("/{token}/collab/events")
+def guest_collab_events(token: str, request: Request,
+                              session_id: str = "",
+                              x_share_password: str | None = Header(None),
+                              db: DbSession = Depends(get_db)):
+    """Guest SSE-stream: collab.ops / collab.presence / collab.cursor
+    events voor deze sessie. De session_id (uit de join-response) is
+    de credential — events zijn hints; de ops-log blijft autoriteit.
+    Clients pollen als fallback als de stream niet beschikbaar is
+    (bijv. proxies die streaming niet doorlaten)."""
+    _rate_limit(request, "collabsse", 30, 60)
+    cdoc, _link, _perm = _guest_doc(db, token, x_share_password, request)
+    rec = collab_events.session_record(cdoc.id, session_id)
+    if rec is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND,
+                            {"code": "session_expired",
+                             "message": "Guest session is not active."})
+    uid = str(rec.get("user_id") or "")
+    q = collab_events.subscribe(uid)
+    # StreamingResponse houdt de request open — de yield-dependency
+    # zou de db-session (en z'n SQLite-lock) pas na afloop sluiten.
+    # Vroeg closen: validatie is klaar, de stream zelf gebruikt geen db.
+    db.close()
+
+    async def _gen():
+        missed = 0
+        try:
+            yield 'data: {"type": "connected"}\n\n'
+            while True:
+                try:
+                    evt = await asyncio.to_thread(q.get, True, 25)
+                    # Only events for THIS doc (uid is per-doc uniquely
+                    # for guests, maar filter is gratiscertainheid).
+                    if evt.get("document_id") in (None, cdoc.id):
+                        yield f"data: {json.dumps(evt)}\n\n"
+                    missed = 0
+                except _queue.Empty:
+                    missed += 1
+                    yield ": heartbeat\n\n"
+                    # sessie-expiry detecteren: heartbeat stopt →
+                    # na ~2min zonder heartbeat de stream sluiten
+                    # i.p.v. een dode connectie oneindig open te houden
+                    if missed >= 5 and collab_events.session_record(
+                            cdoc.id, session_id) is None:
+                        return
+        finally:
+            collab_events.unsubscribe(uid, q)
+
+    return StreamingResponse(
+        _gen(), media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache",
+                 "X-Accel-Buffering": "no"})
 
 
 @router.post("/{token}/collab/ops")

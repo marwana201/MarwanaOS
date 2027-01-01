@@ -184,8 +184,17 @@ def heartbeat(doc_id: str, session_id: str, *,
         if state in ("viewing", "editing"):
             rec["state"] = state
         if isinstance(cursor, dict):
-            cursor_changed = _cursor_changed(rec, cursor)
-            rec["cursor"] = dict(cursor)
+            # Delta-semantiek: clients sturen alleen gewijzigde velden
+            # ({x,y} per beat, {page} bij wissel) en {} om te wissen.
+            # Merge — anders zou een partiële cursor page/x wissen.
+            if cursor:
+                merged = dict(rec.get("cursor") or {})
+                merged.update(cursor)
+                cursor_changed = _cursor_changed(rec, merged)
+                rec["cursor"] = merged
+            else:
+                cursor_changed = bool(rec.get("cursor"))
+                rec["cursor"] = {}
             rec["cursor_at"] = now
         return dict(rec), cursor_changed
 

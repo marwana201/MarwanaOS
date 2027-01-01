@@ -893,6 +893,13 @@ async function boot() {
   try {
     guestCollab = new GuestCollab({
       apiGet, apiSend, token: TOKEN, board,
+      // SSE-stream voor collab-events (ops/presence/cursor) —
+      // fetch i.p.v. EventSource omdat het wwachtwoord-header
+      // nodig is. Geen stream → client valt terug op pollen.
+      apiStream: (path) => fetch(`${API}${path}`, {
+        headers: password ? { 'X-Share-Password': password } : {},
+        cache: 'no-store',
+      }),
       getEditor: () => editor,
       getPages: () => pages,
       getPageIdx: () => pageIdx,

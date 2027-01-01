@@ -600,7 +600,11 @@ def emit_ops(db: DbSession, doc_id: str, revision: int,
                     "actor_user_id": o.get("actor_user_id"),
                     "actor_label": o.get("actor_label")}
                    for o in ops]
-    collab_events.emit_to_users(recipients_for(db, cdoc), {
+    # Lookups de presence-deelnemers: guests (user_id 'guest:…')
+    # zitten niet in recipients_for maar hebben wél een SSE-stream.
+    recips = set(recipients_for(db, cdoc))
+    recips.update(_presence_recipients(doc_id))
+    collab_events.emit_to_users(list(recips), {
         "type": "collab.ops", "document_id": doc_id,
         "revision": revision, "ops": payload_ops})
 

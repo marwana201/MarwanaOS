@@ -213,6 +213,98 @@ def test_guest_heartbeat_oversized_cursor_dropped(client, register_user):
     assert cur is None or len(json.dumps(cur)) < 3000
 
 
+def test_guest_cursor_delta_merge(client, register_user):
+    """Delta-cursorsemantiek: clients sturen alleen gewijzigde velden
+    ({x,y} per beat, {page} bij wissel) en {} om te wissen — de
+    backend merged partiële cursors."""
+    _h, _did, token = _setup(client, register_user)
+    sid = _join(client, token, "Delta").json()["session_id"]
+    hb = f"/api/v1/public/share/{token}/collab/heartbeat"
+    # volle cursor eerst
+    r = client.post(hb, json={"session_id": sid, "state": None,
+                              "cursor": {"page": "p0", "x": 10,
+                                         "y": 20}})
+    assert r.status_code == 200
+    # delta: alleen x — page moet bewaard blijven
+    r = client.post(hb, json={"session_id": sid, "state": None,
+                              "cursor": {"x": 99}})
+    assert r.status_code == 200
+    rec = [p for p in client.get(
+        f"/api/v1/public/share/{token}/collab/participants"
+    ).json()["participants"] if p.get("session_id") == sid][0]
+    assert rec["cursor"]["page"] == "p0"
+    assert rec["cursor"]["x"] == 99
+    assert rec["cursor"]["y"] == 20
+    # {} wist de cursor helemaal
+    r = client.post(hb, json={"session_id": sid, "state": None,
+                              "cursor": {}})
+    assert r.status_code == 200
+    rec = [p for p in client.get(
+        f"/api/v1/public/share/{token}/collab/participants"
+    ).json()["participants"] if p.get("session_id") == sid][0]
+    assert not rec.get("cursor")
+
+
+def test_guest_viewer_link_cannot_claim_editing(client, register_user):
+    """Viewer-link guestsclaimen geen 'editing'-presence-state —
+    de ✎-glyph mag alleen bij echte bewerkpermissie."""
+    _h, _did, token = _setup(client, register_user, perm="viewer")
+    r = _join(client, token, "View")  # stuurt state:'editing'
+    assert r.status_code == 200
+    sid = r.json()["session_id"]
+    rec = [p for p in r.json()["participants"]
+           if p.get("session_id") == sid][0]
+    assert rec["state"] == "viewing"
+    # heartbeat met 'editing' evenmin
+    r = client.post(
+        f"/api/v1/public/share/{token}/collab/heartbeat",
+        json={"session_id": sid, "state": "editing", "cursor": {}})
+    assert r.status_code == 200
+    rec = [p for p in client.get(
+        f"/api/v1/public/share/{token}/collab/participants"
+    ).json()["participants"] if p.get("session_id") == sid][0]
+    assert rec["state"] == "viewing"
+
+
+def test_guest_sse_events_stream(client, register_user):
+    """GET /collab/events levert collab.ops-events live aan een
+    gevalideerde guest-sessie; ongeldige sessie → 404."""
+    _h, _did, token = _setup(client, register_user)
+    sid_a = _join(client, token, "A").json()["session_id"]
+    sid_b = _join(client, token, "B").json()["session_id"]
+    # ongeldige sessie → 404
+    r = client.get(
+        f"/api/v1/public/share/{token}/collab/events",
+        params={"session_id": "nope"})
+    assert r.status_code == 404
+    # stream voor B; A post een op → B moet 'm via SSE ontvangen
+    with client.stream(
+            "GET", f"/api/v1/public/share/{token}/collab/events",
+            params={"session_id": sid_b}) as resp:
+        assert resp.status_code == 200
+        assert "text/event-stream" in resp.headers["content-type"]
+        lines = resp.iter_lines()
+        first = next(lines)  # data: {"type": "connected"}
+        assert "connected" in first
+        # puppeteer: A's op produces a collab.ops event op B's queue
+        r = client.post(f"/api/v1/public/share/{token}/collab/ops",
+                        json={"session_id": sid_a,
+                              "ops": [{"client_op_id": "sse1",
+                                       "type": "wb.object.upsert",
+                                       "payload": {"page_id": "p0",
+                                       "object": {"id": "s",
+                                       "kind": "rectangle"}}}]})
+        assert r.status_code == 200
+        seen = None
+        for _ in range(10):
+            line = next(lines, "")
+            if "collab.ops" in line:
+                seen = line
+                break
+        assert seen, "collab.ops event niet op de SSE-stream"
+        assert '"seq": 1' in seen or '"seq":1' in seen
+
+
 def test_guest_stale_base_revision(client, register_user):
     _h, _did, token = _setup(client, register_user)
     sid = _join(client, token, "Stale").json()["session_id"]

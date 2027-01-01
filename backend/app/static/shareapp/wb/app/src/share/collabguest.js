@@ -31,6 +31,8 @@ const OPS_POSTS_PER_MIN = 115 // client-side budget < server 120/min
 const OPS_POST_WINDOW_MS = 60000
 const OPS_POST_COOLDOWN_MS = 8000
 const OPS_NET_COOLDOWN_MS = 2500  // backoff bij network/server-fouten
+const SSE_IDLE_MS = 2000        // tragere safety-polls als SSE loopt
+const SSE_PRESENCE_MS = 2000
 const SENT_CANON_MAX = 12     // echo-herkenning: hoe ver terugkijken
 const NAME_KEY = 'mw_collab_guest_name'
 const BATCH_MAX_OPS = 50      // backend MAX_OPS_PER_BATCH
@@ -132,8 +134,15 @@ export class GuestCollab {
     this._queue = []            // ops wachtend op POST
     this._timers = []
     this._cursor = null
-    this._cursorSent = null   // json van laatst gepushte cursor
+    this._cursorSent = null   // json van laatst gepushte cursor-delta
+    this._cursorPageSent = null // pagezat al in de gesendelta
+    this._cursorClearedSent = false
     this._selfKey = null
+    this._sseLive = false     // events-stream actief → polls vertragen
+    this._sseReader = null
+    this._opsWanted = false   // SSE hinted dat er ops zijn
+    this._opsPolling = false
+    this._presenceTimer = null
     this._curAnim = new Map() // key -> {x,y,tx,ty,pg}screen-animatie
     this._rafId = null
     this._presenceSig = null
@@ -170,20 +179,28 @@ export class GuestCollab {
     }
     this.sessionId = jr.session_id
     this.permission = jr.permission || 'viewer'
-    this._selfKey = this.sessionId
     this._sentCanons = new Map()   // echo-set opnieuw opbouwen per sessie
     this.connected = true
+    // presence keyed op user_id (consistent met de app-kant:
+    // zelfde user met 2 tabs = één chip, laatste heartbeat wint)
+    this._selfKey = null
     for (const p of jr.participants || []) {
-      const k = String(p.session_id || p.user_id || '')
-      if (k) this._participants.set(k, p)
+      const k = String(p.user_id || p.session_id || '')
+      if (!k) continue
+      this._participants.set(k, p)
+      if (String(p.session_id) === String(this.sessionId)) {
+        this._selfKey = k
+      }
     }
+    if (!this._selfKey) this._selfKey = this.sessionId
     this._ensureOverlay()
     this._wireStore()
     this._wirePointer()
     // baseline voor de reeds-actieve pagina (overlay is nog leeg)
     this.afterPageActivated(this._activePageId())
-    this._timers.push(setInterval(() => this._pollPresence(), PRESENCE_MS))
+    this._schedulePresence()
     this._startOpsPoll()
+    this._startEvents()
     this._timers.push(setInterval(() => this._heartbeat(), HEARTBEAT_MS))
     this._timers.push(setInterval(() => this._pushCursor(), CURSOR_MS))
     this._startCursorLoop()
@@ -231,6 +248,13 @@ export class GuestCollab {
     }
     this._unsubStore?.()
     this._unsubStore = null
+    if (this._presenceTimer != null) {
+      clearTimeout(this._presenceTimer)
+      this._presenceTimer = null
+    }
+    this._sseLive = false
+    try { this._sseReader?.cancel() } catch { /* negeren */ }
+    this._sseReader = null
     this._overlayEl?.remove(); this._overlayEl = null
     this._chipsEl?.remove(); this._chipsEl = null
     this._badge?.remove(); this._badge = null
@@ -546,7 +570,11 @@ export class GuestCollab {
       if (this._destroyed || !this.connected) return
       let n = 0
       try { n = await this._pollOps() } catch { /* negeren */ }
-      this._opsTimer = setTimeout(tick, n ? POLL_BUSY_MS : POLL_MS)
+      // SSE live → events triggeren _pollOps direct; de timer is
+      // nog maar safety-net en mag dan traag.
+      this._opsTimer = setTimeout(
+        tick, n ? POLL_BUSY_MS
+          : (this._sseLive ? SSE_IDLE_MS : POLL_MS))
     }
     this._opsTimer = setTimeout(tick, POLL_MS)
   }
@@ -837,20 +865,133 @@ export class GuestCollab {
 
   // ------------------------------------------------------------ presence
 
+  // Presence-poll als self-rescheduling timer: interval hangt af
+  // van of de SSE-stream loopt (events leveren presence+cursors
+  // direct — de poll is dan pure fallback).
+  _schedulePresence() {
+    if (this._presenceTimer != null || this._destroyed) return
+    const tick = async () => {
+      this._presenceTimer = null
+      if (this._destroyed || !this.connected) return
+      try { await this._pollPresence() } catch { /* negeren */ }
+      if (!this._destroyed && this.connected) {
+        this._presenceTimer = setTimeout(
+          tick, this._sseLive ? SSE_PRESENCE_MS : PRESENCE_MS)
+      }
+    }
+    this._presenceTimer = setTimeout(tick, PRESENCE_MS)
+  }
+
+  _applyPresenceList(list) {
+    this._participants.clear()
+    for (const pt of list) {
+      // user_id-keying: consistent met de app-kant — zelfde user
+      // met meerdere sessies/tabs = één chip (laatste heartbeat
+      // wint de cursor).
+      const k = String(pt.user_id || pt.session_id || '')
+      if (k) this._participants.set(k, pt)
+    }
+    this._renderPresence()
+    this._renderBadge()
+  }
+
   async _pollPresence() {
     if (!this.connected) return
     let out
     try {
       out = await this.o.apiGet(`${this.base}/participants`)
     } catch { return }
-    const list = out?.participants || []
-    this._participants.clear()
-    for (const pt of list) {
-      const k = String(pt.session_id || pt.user_id || '')
-      if (k) this._participants.set(k, pt)
+    this._applyPresenceList(out?.participants || [])
+  }
+
+  // ------------------------------------------------------------ SSE events
+  // Events zijn hints (de ops-log is autoriteit): collab.ops → directe
+  // poll-puls, collab.presence → roster direct uit de event-payload,
+  // collab.cursor → cursor mergen zonder te pollen (~12Hz vloei).
+  // fetch-stream i.p.v. EventSource: SSE-header (wachtwoord) vereist.
+
+  _startEvents() {
+    const open = this.o.apiStream
+    if (typeof open !== 'function') return
+    const run = async () => {
+      while (!this._destroyed && this.connected) {
+        try {
+          const resp = await open.call(this.o,
+            `${this.base}/events?session_id=` +
+            `${encodeURIComponent(this.sessionId)}`)
+          if (!resp || !resp.ok || !resp.body) {
+            throw new Error('stream_unavailable')
+          }
+          this._sseLive = true
+          const reader = resp.body.getReader()
+          this._sseReader = reader
+          const dec = new TextDecoder()
+          let buf = ''
+          for (;;) {
+            const { done, value } = await reader.read()
+            if (done) break
+            buf += dec.decode(value, { stream: true })
+            let idx
+            while ((idx = buf.indexOf('\n\n')) >= 0) {
+              const chunk = buf.slice(0, idx)
+              buf = buf.slice(idx + 2)
+              for (const line of chunk.split('\n')) {
+                if (!line.startsWith('data:')) continue
+                try {
+                  this._onEvent(JSON.parse(line.slice(5).trim()))
+                } catch { /* negeren */ }
+              }
+            }
+          }
+        } catch { /* stream down → polling blijft lopen */ }
+        this._sseLive = false
+        this._sseReader = null
+        await new Promise((r) => setTimeout(r, 5000))
+      }
     }
-    this._renderPresence()
-    this._renderBadge()
+    run()
+  }
+
+  _onEvent(evt) {
+    const t = evt?.type
+    if (t === 'collab.ops') {
+      this._opsWanted = true
+      this._pumpOps()
+      return
+    }
+    if (t === 'collab.presence' && Array.isArray(evt.participants)) {
+      this._applyPresenceList(evt.participants)
+      return
+    }
+    if (t === 'collab.cursor') {
+      // cursor-events dragen de payload al — direct mergen in de
+      // presence-map i.p.v. pollen (~12Hz i.p.v. ~4Hz).
+      const sid = String(evt.session_id || '')
+      for (const pt of this._participants.values()) {
+        if (String(pt.session_id || '') === sid) {
+          pt.cursor = evt.cursor || null
+          pt.cursor_at = evt.cursor_at
+          if (evt.name) pt.name = evt.name
+          if (evt.color) pt.color = evt.color
+          break
+        }
+      }
+    }
+  }
+
+  _pumpOps() {
+    if (this._opsPolling || this._destroyed || !this.connected) return
+    this._opsPolling = true
+    ;(async () => {
+      try {
+        while (this._opsWanted && this.connected && !this._destroyed) {
+          this._opsWanted = false
+          try { await this._pollOps() } catch { /* negeren */ }
+        }
+      } finally {
+        this._opsPolling = false
+      }
+    })()
   }
 
   // Cursor alleen geldIG als 'ie nog op de actieve pagina wijst —
@@ -876,21 +1017,43 @@ export class GuestCollab {
       })
       this._cursorSent = cur
         ? JSON.stringify({ page: cur.page, x: cur.x, y: cur.y }) : null
+      // heartbeat stuurt de volle cursor — page-state meenemen
+      // zodat een volgende delta-cursor '{x,y}' de page niet verliest
+      this._cursorPageSent = cur ? cur.page : null
+      this._cursorClearedSent = !cur
     } catch { /* volgende heartbeat */ }
   }
 
-  // Cursor-vloei: ~8Hz zolang de muis beweegt. De backend-heartbeat
+  // Cursor-vloei: ~10Hz zolang de muis beweegt. De backend-heartbeat
   // heart alleen cursor bij (state=null) — zelfde endpoint, eigen
-  // rate-bucket per sessie.
+  // rate-bucket per sessie. Delta-semantiek: alleen gewijzigde
+  // velden ({x,y} afgerond, {page} alleen bij wissel), {} wist —
+  // de backend merged partiële cursors (collab_events.heartbeat).
   async _pushCursor() {
     if (!this.connected || !this.sessionId) return
     const c = this._liveCursor()
-    const j = c ? JSON.stringify({ page: c.page, x: c.x, y: c.y }) : null
+    let payload = null
+    if (c) {
+      this._cursorClearedSent = false
+      payload = {
+        x: Math.round(c.x * 10) / 10,
+        y: Math.round(c.y * 10) / 10,
+      }
+      if (this._cursorPageSent !== c.page) {
+        payload.page = c.page
+        this._cursorPageSent = c.page
+      }
+    } else if (!this._cursorClearedSent) {
+      payload = {}
+      this._cursorClearedSent = true
+      this._cursorPageSent = null
+    }
+    if (!payload) return
+    const j = JSON.stringify(payload)
     if (j === this._cursorSent) return
     try {
       await this.o.apiSend('POST', `${this.base}/heartbeat`, {
-        session_id: this.sessionId, state: null,
-        cursor: c ? { page: c.page, x: c.x, y: c.y } : {},
+        session_id: this.sessionId, state: null, cursor: payload,
       })
       this._cursorSent = j
     } catch { /* volgende tick */ }
