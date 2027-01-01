@@ -20,6 +20,7 @@ import { t } from './i18n.js'
 import {
   documentInstanceToCanonical, validateCanonical,
 } from './canonical.js'
+import { ensureFormulaImage } from '../math/formula.js'
 import { publishLesson } from './publishflow.js'
 
 const LS_KEY = 'wb_share_pubs_v1'
@@ -87,9 +88,31 @@ function b64encode(str) {
   return btoa(bin)
 }
 
+// Formule-rasters zijn async fire-and-forget (main._ensureFormulaCaches);
+// een net-gemaakte of net-geopende formule kan dus nog geen imgRef hebben
+// op het moment van exporteren. Zonder deze await belandt de wb.math in de
+// snapshot zónder wb.image — de viewer kan dan alleen de 'fx'-placeholder
+// tonen, want die heeft geen MathLive-rasterpad. ensureFormulaImage dedupet
+// lopende renders en cache-hitt op een geldige imgRef, dus dit is goedkoop.
+// Fouten sneuvelen hier bewust: publicatie mag nooit falen op één raster.
+async function ensureFormulaCaches(doc) {
+  const jobs = []
+  for (const p of doc?.pages || []) {
+    const objs = p?.extensions?.math?.objects
+    if (!Array.isArray(objs)) continue
+    for (const o of objs) {
+      if (o?.type === 'formule' && (o.props?.mathjson || o.props?.latex)) {
+        jobs.push(o)
+      }
+    }
+  }
+  await Promise.all(jobs.map((o) => ensureFormulaImage(o).catch(() => null)))
+}
+
 async function canonicalFor(docStore) {
   const doc = docStore?.doc
   if (!doc) throw new Error(t('whiteboard.share.err_no_doc'))
+  await ensureFormulaCaches(doc)
   const canonical = await documentInstanceToCanonical(doc)
   validateCanonical(canonical)
   return { canonical, json: JSON.stringify(canonical) }
