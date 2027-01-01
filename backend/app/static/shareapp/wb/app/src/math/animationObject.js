@@ -19,6 +19,7 @@ export function stopAnimationObject (o) { const s = session(o); s.stop(); o.prop
 export function seekAnimationObject (o, time) { const s = session(o); const state = s.seek(time); o.props.position_ms = s.position; return state }
 export function tickAnimationObject (o, elapsed) { const s = session(o); const state = s.tick(elapsed); o.props.position_ms = s.position; return state }
 export function hasPlayingAnimationObjects (objects = []) { return objects.some((o) => o?.type === 'animation' && sessions.get(o.id)?.playing) }
+export function animationPlaying (o) { return !!sessions.get(o?.id)?.playing }
 export function tickAnimationObjects (objects = [], elapsed) { for (const o of objects) if (o?.type === 'animation' && sessions.get(o.id)?.playing) tickAnimationObject(o, elapsed) }
 export function disposeAnimationObject (id) { const s = sessions.get(id); if (s) s.dispose(); sessions.delete(id) }
 export function disposeAnimationObjects (objects = []) { for (const o of objects) if (o?.type === 'animation') disposeAnimationObject(o.id) }
