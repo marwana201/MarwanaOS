@@ -423,17 +423,32 @@ def leave_session(db: DbSession, cdoc: CollabDocument, user: User,
 
 
 def heartbeat(db: DbSession, cdoc: CollabDocument, user: User,
-              session_id: str, state: str | None) -> dict:
-    """Touch presence AND re-validate access (revocation check)."""
+              session_id: str, state: str | None,
+              cursor: dict | None = None) -> dict:
+    """Touch presence AND re-validate access (revocation check).
+
+    ``cursor`` is an optional ephemeral pointer payload
+    ({page,x,y,zoom,select,tool}) — bounded, never persisted."""
     perm = permission_for(db, cdoc, user)
     if perm is None:
         collab_events.leave(cdoc.id, session_id)
         raise CollabError("access_revoked",
                           "Your access to this document was revoked.")
-    rec = collab_events.heartbeat(cdoc.id, session_id, state=state)
+    cur = None
+    if isinstance(cursor, dict):
+        try:
+            if len(json.dumps(cursor, ensure_ascii=False)
+                   .encode()) <= 2048:
+                cur = cursor
+        except (TypeError, ValueError):
+            cur = None
+    rec, cursor_changed = collab_events.heartbeat(
+        cdoc.id, session_id, state=state, cursor=cur)
     if rec is None:
         raise CollabError("session_expired",
                           "Collaboration session expired; rejoin.")
+    if cursor_changed and collab_events.emit_cursor_allowed(session_id):
+        emit_cursor(cdoc.id, rec)
     return {"ok": True, "permission": perm,
             "revision": cdoc.current_revision,
             "participants": collab_events.participants(cdoc.id)}
@@ -599,6 +614,18 @@ def _presence_recipients(doc_id: str) -> list[str]:
     """Presence goes only to users with live sessions on the doc."""
     return list({p["user_id"]
                  for p in collab_events.participants(doc_id)})
+
+
+def emit_cursor(doc_id: str, rec: dict) -> None:
+    """WP-COLLAB-A: cursor-update event naar presence-deelnemers.
+    Lightweight: geen full roster, alleen de bewogen cursor."""
+    collab_events.emit_to_users(_presence_recipients(doc_id), {
+        "type": "collab.cursor", "document_id": doc_id,
+        "session_id": rec.get("session_id"),
+        "user_id": rec.get("user_id"),
+        "name": rec.get("name"), "color": rec.get("color"),
+        "cursor": rec.get("cursor"),
+        "cursor_at": rec.get("cursor_at")})
 
 
 def emit_document(doc_id: str, revision: int, kind: str) -> None:

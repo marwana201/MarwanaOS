@@ -193,7 +193,8 @@ def heartbeat(doc_id: str, session_id: str, body: CollabHeartbeat,
               db: DbSession = Depends(get_db)):
     cdoc = _doc_or_404(db, doc_id)
     try:
-        return cs.heartbeat(db, cdoc, auth.user, session_id, body.state)
+        return cs.heartbeat(db, cdoc, auth.user, session_id, body.state,
+                            cursor=body.cursor)
     except cs.CollabError as e:
         _fail(e)
 

@@ -35,6 +35,9 @@ class CollabSessionJoin(BaseModel):
 
 class CollabHeartbeat(BaseModel):
     state: str | None = Field(default=None, max_length=16)
+    # WP-COLLAB-A: ephemeral cursor {page,x,y,zoom,select,tool} —
+    # max ~2KB na sanitizing in de service; nooit gepersisteerd.
+    cursor: dict[str, Any] | None = None
 
 
 class CollabVersionCreate(BaseModel):

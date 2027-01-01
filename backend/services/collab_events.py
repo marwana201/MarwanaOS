@@ -48,6 +48,35 @@ _presence_lock = threading.Lock()
 _presence_emit_at: dict[str, float] = {}
 PRESENCE_EMIT_MIN_INTERVAL = 2.0
 
+# --- cursors (WP-COLLAB-A) -----------------------------------------------------
+# Cursor-posities zijn ephemeral net als presence: ze leven alleen in
+# heartbeat/presence-events en worden nooit gepersisteerd. Elke sessie
+# krijgt een stabiele kleur (afgeleid van user_id) zodat cursors en
+# presence-kaartjes over alle clients identiek outbound.
+CURSOR_COLORS = (
+    "#e5534b", "#3e8ef7", "#30a46c", "#e5a13c", "#9a6ee8",
+    "#12a5b8", "#e35ba6", "#7c8a3f",
+)
+
+_cursor_emit_at: dict[str, float] = {}
+CURSOR_EMIT_MIN_INTERVAL = 0.08  # ~12 updates/sec per sessie
+
+
+def color_for(user_id: str) -> str:
+    """Deterministische cursor/presence-kleur per user."""
+    import hashlib
+    h = hashlib.sha256(str(user_id).encode()).digest()
+    return CURSOR_COLORS[int.from_bytes(h[:4], "big") % len(CURSOR_COLORS)]
+
+
+def _cursor_changed(rec: dict[str, Any], cursor: dict[str, Any]) -> bool:
+    old = rec.get("cursor")
+    if not isinstance(old, dict):
+        return True
+    # Vergelijk op de cursor-relevante velden; ts/meta-ruis negeren.
+    keys = ("page", "x", "y", "zoom", "select", "tool")
+    return any(old.get(k) != cursor.get(k) for k in keys)
+
 
 def subscribe(user_id: str) -> queue.Queue:
     q: queue.Queue = queue.Queue(maxsize=_MAX_EVENTS)
@@ -116,6 +145,7 @@ def join(doc_id: str, user_id: str, *, name: str, username: str,
         sessions[sid] = {
             "session_id": sid, "user_id": user_id, "name": name,
             "username": username, "state": state, "last_seen": now,
+            "color": color_for(user_id),
         }
     return sid
 
@@ -132,20 +162,32 @@ def leave(doc_id: str, session_id: str) -> bool:
 
 
 def heartbeat(doc_id: str, session_id: str, *,
-              state: str | None = None) -> dict[str, Any] | None:
-    """Touch a session; returns its record or None if expired/gone."""
+              state: str | None = None,
+              cursor: dict[str, Any] | None = None
+              ) -> tuple[dict[str, Any] | None, bool]:
+    """Touch a session; returns (record, cursor_changed).
+
+    ``cursor`` is an optional ephemeral pointer payload
+    ({page,x,y,zoom,select,tool}); it is stored on the session record
+    and broadcast via ``emit_cursor`` — never persisted, never an
+    access grant."""
     now = time.time()
+    cursor_changed = False
     with _presence_lock:
         sessions = _presence.get(doc_id)
         rec = sessions.get(session_id) if sessions else None
         if rec is None or rec["last_seen"] < now - PRESENCE_TTL_SECONDS * 4:
             if sessions and session_id in sessions:
                 sessions.pop(session_id, None)
-            return None
+            return None, False
         rec["last_seen"] = now
         if state in ("viewing", "editing"):
             rec["state"] = state
-        return dict(rec)
+        if isinstance(cursor, dict):
+            cursor_changed = _cursor_changed(rec, cursor)
+            rec["cursor"] = dict(cursor)
+            rec["cursor_at"] = now
+        return dict(rec), cursor_changed
 
 
 def participants(doc_id: str) -> list[dict[str, Any]]:
@@ -156,7 +198,9 @@ def participants(doc_id: str) -> list[dict[str, Any]]:
         out = [
             {"session_id": s["session_id"], "user_id": s["user_id"],
              "name": s["name"], "username": s["username"],
-             "state": s["state"], "last_seen": s["last_seen"]}
+             "state": s["state"], "last_seen": s["last_seen"],
+             "color": s.get("color") or color_for(s["user_id"]),
+             "cursor": s.get("cursor"), "cursor_at": s.get("cursor_at")}
             for s in sessions.values()
             if s["last_seen"] > now - PRESENCE_TTL_SECONDS
         ]
@@ -189,6 +233,17 @@ def maybe_emit_presence(doc_id: str) -> bool:
     return True
 
 
+def emit_cursor_allowed(session_id: str) -> bool:
+    """Per-sessie throttle voor cursor-events (~12/sec max)."""
+    now = time.time()
+    with _presence_lock:
+        last = _cursor_emit_at.get(session_id, 0.0)
+        if now - last < CURSOR_EMIT_MIN_INTERVAL:
+            return False
+        _cursor_emit_at[session_id] = now
+    return True
+
+
 def test_reset() -> None:
     """Clear all in-memory state (tests only)."""
     with _lock:
@@ -196,3 +251,4 @@ def test_reset() -> None:
     with _presence_lock:
         _presence.clear()
         _presence_emit_at.clear()
+        _cursor_emit_at.clear()

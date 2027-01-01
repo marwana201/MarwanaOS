@@ -507,6 +507,50 @@ def test_presence_join_heartbeat_leave(client, register_user):
     assert parts["participants"] == []
 
 
+def test_presence_cursor_heartbeat(client, register_user):
+    """WP-COLLAB-A: heartbeat cursor → participants+p cursor+color."""
+    h, u, uid, _ = make_user(client, register_user)
+    doc = share_doc(client, h)
+    cd = collab_create(client, h, resource_type="whiteboard",
+                       resource_id=doc["id"]).json()
+    sess = client.post(f"/api/v1/collaboration/documents/{cd['id']}"
+                       "/sessions", json={"state": "editing"},
+                       headers=h).json()
+    sid = sess["session_id"]
+    hb = f"/api/v1/collaboration/documents/{cd['id']}/sessions/{sid}/heartbeat"
+    cur = {"page": 0, "x": 10.5, "y": -3.25, "zoom": 1.0,
+           "tool": "draw"}
+    r = client.post(hb, json={"state": "editing", "cursor": cur},
+                    headers=h)
+    assert r.json()["ok"] is True
+    me = [p for p in r.json()["participants"]
+          if p["user_id"] == uid][0]
+    assert me["cursor"]["x"] == 10.5 and me["cursor"]["page"] == 0
+    assert me["color"]
+    # participants-endpoint toont dezelfde cursor
+    parts = client.get(f"/api/v1/collaboration/documents/{cd['id']}"
+                       "/participants", headers=h).json()
+    assert parts["participants"][0]["cursor"]["tool"] == "draw"
+    # cursor-verandering updatet
+    cur2 = dict(cur, x=99.0)
+    r = client.post(hb, json={"cursor": cur2}, headers=h)
+    me2 = [p for p in r.json()["participants"]
+           if p["user_id"] == uid][0]
+    assert me2["cursor"]["x"] == 99.0
+    # heartbeat zonder cursor behoudt de oude cursor
+    r = client.post(hb, json={"state": "editing"}, headers=h)
+    me3 = [p for p in r.json()["participants"]
+           if p["user_id"] == uid][0]
+    assert me3["cursor"]["x"] == 99.0
+    # >2KB cursor wordt genegeerd (cursor blijft ongewijzigd)
+    big = {"page": 0, "x": 1, "y": 1, "pad": "x" * 3000}
+    r = client.post(hb, json={"cursor": big}, headers=h)
+    assert r.json()["ok"] is True
+    me4 = [p for p in r.json()["participants"]
+           if p["user_id"] == uid][0]
+    assert me4["cursor"]["x"] == 99.0
+
+
 def test_ops_catchup_and_resync(client, register_user):
     h, u, uid, _ = make_user(client, register_user)
     doc = share_doc(client, h)

@@ -130,6 +130,15 @@ def _apply_wb(state: dict[str, Any], op_type: str,
                 if isinstance(page.get("objects"), list) else [],
                 "viewport": {},
             }
+            # WP-COLLAB-B: format/extensions reizen mee zodat een
+            #Canonical-pagina (paperformaat, geo/conceptmap-state)
+            # de collab-roundtrip heel overleeft. objects/math leven
+            # apart als wb.*-ops — extensions.Math.objects wordt
+            # client-side gestript voor het versturen.
+            if isinstance(page.get("format"), dict):
+                new_page["format"] = page["format"]
+            if isinstance(page.get("extensions"), dict):
+                new_page["extensions"] = page["extensions"]
             for o in new_page["objects"]:
                 _wb_check_object(o)
             pages.append(new_page)
@@ -140,6 +149,13 @@ def _apply_wb(state: dict[str, Any], op_type: str,
             "name") or "Pagina")[:120]
         if isinstance(page.get("background"), dict):
             existing["background"] = page["background"]
+        # WP-COLLAB-B: niet-object pagina velden zijn collaborative
+        # tot dese autoriteit — rename mag objects nooit clobberen,
+        # maar format/extensions zijn het wel document-state.
+        if isinstance(page.get("format"), dict):
+            existing["format"] = page["format"]
+        if isinstance(page.get("extensions"), dict):
+            existing["extensions"] = page["extensions"]
         return payload
 
     if op_type == "wb.page.delete":
