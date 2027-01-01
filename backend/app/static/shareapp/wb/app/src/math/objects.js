@@ -18,6 +18,7 @@ import {
   centroidOf, incenterOf, tangentFromPointLines,
   GEO_STATUS,
 } from './solve.js'
+import { FORMULA_VERSION } from './formula.js'
 
 export const OBJECT_TYPES = {
   animation: { label: 'Math Animation', cat: 'animatie', clicks: 0, minPts: 1 },
@@ -144,7 +145,7 @@ export function createObject(type, pts = [], extra = {}) {
     const aspect = Number.isFinite(extra.aspect) && extra.aspect > 0 ? extra.aspect : 3
     const h = Number.isFinite(extra.h) && extra.h > 0 ? extra.h : 0.9
     o.props = {
-      v: 1,
+      v: FORMULA_VERSION,
       mathjson: mj,
       latex,
       w: h * aspect,

@@ -70,6 +70,24 @@ ALLOWED_ABSENT = {
     "math/constructionGeometry.js": "alleen gebruikt door "
                                     "animationInteractions.js — "
                                     "preview-only construct-checks",
+    # J3-D: embed/preview-apps zijn editor-kant (animation-embed.html);
+    # de read-only viewer rendert via animationObject.js →
+    # AnimationRuntime/CanvasAnimationRenderer, niet via deze app-laag.
+    "math/animationEmbedApp.js": "embed/preview-app — editor-only, "
+                                 "viewer is read-only",
+    # Editor-kant whiteboard-UI: de read-only viewer rendert het
+    # snapshot en heeft geen documentmenu of easter-egg-detector.
+    "docmenu.js": "documentmenu-model — editor-only, viewer "
+                  "read-only",
+    "alert67.js": "easter-egg 67-detector — editor-only, "
+                  "viewer read-only",
+    "lesson-chip.js": "statusbalk-lesindicator — pollt "
+                      "/__wb_lesson_context (editor-API), "
+                      "geen documentinhoud",
+    "math/formulaBitmap.js": "animation-WIP (untracked) — "
+                             "bitmap-cache voor animatie-formules; "
+                             "wordt gesynced zodra de animatie-"
+                             "feature commit",
 }
 
 # Render-pockets die identiek moeten blijven (WP-SHARE-02-sync).

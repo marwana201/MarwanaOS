@@ -16,6 +16,8 @@ import { installBackground } from './wb/app/src/backgrounds.js'
 import {
   mathConfig, patternConflicts, mathObjects, mathPageBounds,
   mathViewportBounds, ensureFormulaImage,
+  playAnimationObject, tickAnimationObjects,
+  hasPlayingAnimationObjects, pruneAnimationSessions,
 } from './wb/app/src/math/index.js'
 import { pdfLayerFor, _resetImageStore, prefetchPdfImages }
   from './wb/app/src/pdf/images.js'
@@ -64,12 +66,14 @@ const KNOWN_SHAPE_TYPES = new Set(
 function showError(msg) {
   $('verror').hidden = false
   $('verror-msg').textContent = msg
+  const l = $('vloading'); if (l) l.hidden = true
 }
 function hideError() { $('verror').hidden = true }
 
 function showPassword() {
   $('vpass').hidden = false
   $('vpass-input').focus()
+  const l = $('vloading'); if (l) l.hidden = true
 }
 $('vpass-form').addEventListener('submit', (e) => {
   e.preventDefault()
@@ -189,6 +193,23 @@ function runtimePage(cpage) {
   return { rt, cpage, name: pj.page_name || cpage.name || '' }
 }
 
+// GeoGebra-overlay-items: extensions.geogebra.objects (shapeId → entry)
+// aan live shape-records koppelen voor de titel/badge-laag. De preview
+// zelf rendert als image-shape; interactie blijft uit (read-only).
+function geoOverlayItems(rt) {
+  const bag = rt?.extensions?.geogebra
+  const objects = bag?.objects
+  if (!objects || typeof objects !== 'object') return null
+  const items = []
+  for (const [shapeId, entry] of Object.entries(objects)) {
+    const shape = editor?.store?.get?.(shapeId) || null
+    if (shape && shape.typeName === 'shape') {
+      items.push({ shapeId, entry, shape })
+    }
+  }
+  return items.length ? items : null
+}
+
 function pageSnapshot(cpage) {
   return canonicalPageToPageJson(cpage).store_snapshot
 }
@@ -216,6 +237,7 @@ function applyPage(i) {
     // WP-SHARE-02: conceptmaps renderen read-only via dezelfde
     // _drawGrid-laag als math-objecten (backgrounds.js-hook).
     conceptmaps: rt.extensions?.conceptmap?.maps || [],
+    geogebra: geoOverlayItems(rt) || undefined,
   }
   currentBg = pg._wbBg
 
@@ -225,6 +247,9 @@ function applyPage(i) {
   } else {
     fitPage()
   }
+  // sessies van andere pagina's opruimen (ids leven per object)
+  pruneAnimationSessions(mathObjects(rt))
+  startPageAnimations()
   updatePageUI()
   updateZoomLabel()
 }
@@ -256,6 +281,46 @@ function fitPage() {
     ? { x: x0 - 24, y: y0 - 24, w: x2 - x0 + 48, h: y2 - y0 + 48 }
     : { x: -200, y: -200, w: 400, h: 400 }
   editor.setCamera(regionCamera(region, vw, vh), { animate: 160 })
+}
+
+// ---------- animatie-laag (read-only: autoplay + tick) -------------------------
+// De desktop-app tickt animaties alleen als de docent play indrukt; de
+// publieke viewer heeft geen transport-controls — animaties starten
+// daarom automatisch en lopen via dezelfde rAF-poll als op desktop.
+let _animRAF = 0
+let _animLast = 0
+
+function ensureAnimationFrame() {
+  if (_animRAF || !editor || !pages[pageIdx]) return
+  const objs = mathObjects(pages[pageIdx].rt)
+  if (!hasPlayingAnimationObjects(objs)) return
+  const frame = (now) => {
+    const elapsed = _animLast ? Math.min(100, now - _animLast) : 0
+    _animLast = now
+    const objects = mathObjects(pages[pageIdx]?.rt)
+    tickAnimationObjects(objects, elapsed)
+    editor?.requestRender?.()
+    if (hasPlayingAnimationObjects(objects)) {
+      _animRAF = requestAnimationFrame(frame)
+    } else {
+      _animRAF = 0
+      _animLast = 0
+    }
+  }
+  _animRAF = requestAnimationFrame(frame)
+}
+
+// Alle animatie-objecten op de actieve pagina autoplayen. Formules in
+// animatie-specs renderen via de tekst-fallback tot de bitmap-cache
+// warm is — de renderer hertekent vanzelf bij resolving.
+function startPageAnimations() {
+  const objs = mathObjects(pages[pageIdx]?.rt)
+  for (const o of objs) {
+    if (o?.type !== 'animation' || !o.props?.spec) continue
+    try { playAnimationObject(o) }
+    catch { /* kapotte spec → objectRender toont fallback */ }
+  }
+  ensureAnimationFrame()
 }
 
 function updatePageUI() {
@@ -453,6 +518,8 @@ function noteDrawErrors() {
 async function boot() {
   hideError()
   $('vpass').hidden = true
+  const _loadEl = $('vloading')
+  if (_loadEl) _loadEl.hidden = false
   if (!TOKEN) { showError('Geen les-token in deze link.'); return }
 
   let meta
@@ -489,6 +556,11 @@ async function boot() {
     showError('Dit documentformaat wordt niet ondersteund.')
     return
   }
+  const sub = $('vsubtitle')
+  if (sub) {
+    const author = canon?.metadata?.author
+    sub.textContent = author ? `Gedeeld door ${author}` : 'Gedeelde les'
+  }
 
   unsupportedReport(canon)
   await installImages(canon)
@@ -521,6 +593,7 @@ async function boot() {
     bindToolbar()
   }
   applyPage(0)
+  if (_loadEl) _loadEl.hidden = true
   // draw-fouten surface na de eerste render-frames
   setTimeout(noteDrawErrors, 600)
   setTimeout(noteDrawErrors, 2000)

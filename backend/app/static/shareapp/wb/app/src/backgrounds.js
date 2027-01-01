@@ -13,6 +13,7 @@ import { themeOf, FONTS } from '../../quickdraw/packages/core/src/index.js'
 import { renderMathLayer } from './math/index.js'
 import { renderMathObjects } from './math/objectRender.js'
 import { renderConceptMaps } from './conceptmap/render.js'
+import { renderGeoOverlay } from './geogebraOverlay.js'
 import { t } from './i18n.js'
 
 // canonieke patronen; 'blank' = geen raster
@@ -302,5 +303,8 @@ export function installBackground(editor, getBg) {
     // conceptmap-laag (WP-SHARE-02): read-only weergave van
     // extensions.conceptmap.maps — zelfde device-px pass als math.
     if (bg.conceptmaps?.length) renderConceptMaps(ctx, cam, W, H, dpr, bg.conceptmaps)
+    // GeoGebra-objecten: titel + badge-overlay; de preview zelf is een
+    // gewoon image-shape dat Quickdraw al rendert.
+    if (bg.geogebra?.length) renderGeoOverlay(ctx, cam, W, H, dpr, bg.geogebra)
   }
 }

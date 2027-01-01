@@ -334,6 +334,32 @@ function drawLabel(ctx, layout, color, w, h) {
   }
 }
 
+// A tap — or any stroke whose whole trail fits inside ~a screen pixel —
+// is a dot, not a line. The freehand outline of a single point is only a
+// few px wide and reads as "nothing happened" on a classroom display, so
+// degenerate strokes render as a filled disc sized to the pen instead.
+// Returns the dot's center in local coords, or null for real strokes.
+export function dotCenter(pts, zoom = 1) {
+  const n = Math.floor((pts?.length || 0) / 3)
+  if (!n) return null
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+  let sx = 0, sy = 0
+  for (let i = 0; i < n; i++) {
+    const x = pts[i * 3], y = pts[i * 3 + 1]
+    sx += x; sy += y
+    if (x < x0) x0 = x
+    if (x > x1) x1 = x
+    if (y < y0) y0 = y
+    if (y > y1) y1 = y
+  }
+  // ~1.25 screen px of trail still counts as a dot — judged in screen
+  // space so the verdict is zoom-independent. The margin covers the pen's
+  // sub-pixel move-merge tolerance (1 screen px in _extendDraw).
+  const eps = 1.25 / Math.max(0.05, zoom || 1)
+  return (x1 - x0 <= eps && y1 - y0 <= eps)
+    ? { x: sx / n, y: sy / n } : null
+}
+
 // the freehand outline as a Path2D, cached; live strokes (done !== true)
 // rebuild every frame so the ink grows under the pen
 function drawPath(shape) {
@@ -379,6 +405,16 @@ export function drawShape(ctx, shape, opts) {
 
   switch (shape.type) {
     case 'draw': {
+      const dot = dotCenter(p.pts, opts.zoom)
+      if (dot) {
+        // disc radius tracks the pen's line weight — a dot reads as the
+        // nib's own mark, bigger sizes stay proportional
+        ctx.fillStyle = col.stroke
+        ctx.beginPath()
+        ctx.arc(dot.x, dot.y, INK_SIZES[p.size] * 0.9, 0, Math.PI * 2)
+        ctx.fill()
+        break
+      }
       // 'draw' dash = pressure ink; solid/dashed/dotted render the same
       // smoothed centerline at an even width so the line style reads true
       if (p.dash && p.dash !== 'draw') {
