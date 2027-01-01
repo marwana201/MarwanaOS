@@ -457,8 +457,15 @@ function updateZoomLabel() {
 function bindCameraInput() {
   const pointers = new Map()
   let pinchDist = 0
+  // In bewerkmodus (@readonly:false) heeft de Editor zijn eigen
+  // pointer/wheel-handlers ( tekenen, pinch, pan via Hand-tool ).
+  // Deze camera-input is alleen voor de readonly-weergave —
+  // zonder guard zou een sleepbeweging BOTH pan'en én een stroke
+  // starten, en ctrl+wheel dubbel zoomen.
+  const camActive = () => !(editor && editor.readonly === false)
 
   board.addEventListener('wheel', (e) => {
+    if (!camActive()) return
     e.preventDefault()
     const r = board.getBoundingClientRect()
     const sx = e.clientX - r.left, sy = e.clientY - r.top
@@ -471,6 +478,7 @@ function bindCameraInput() {
   }, { passive: false })
 
   board.addEventListener('pointerdown', (e) => {
+    if (!camActive()) return
     board.setPointerCapture(e.pointerId)
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
     if (pointers.size === 2) {
@@ -479,7 +487,7 @@ function bindCameraInput() {
     }
   })
   board.addEventListener('pointermove', (e) => {
-    if (!pointers.has(e.pointerId)) return
+    if (!camActive() || !pointers.has(e.pointerId)) return
     const prev = pointers.get(e.pointerId)
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
     if (pointers.size === 1) {
@@ -498,7 +506,10 @@ function bindCameraInput() {
       pinchDist = d
     }
   })
-  const up = (e) => { pointers.delete(e.pointerId); pinchDist = 0 }
+  const up = (e) => {
+    if (!camActive()) { pointers.clear(); pinchDist = 0; return }
+    pointers.delete(e.pointerId); pinchDist = 0
+  }
   board.addEventListener('pointerup', up)
   board.addEventListener('pointercancel', up)
 }

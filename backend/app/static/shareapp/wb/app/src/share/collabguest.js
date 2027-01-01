@@ -290,7 +290,9 @@ export class GuestCollab {
       inp.style.cssText =
         'width:100%;box-sizing:border-box;background:rgba(255,255,255,.08);' +
         'border:1px solid rgba(255,255,255,.18);border-radius:10px;' +
-        'color:#e2e8f0;padding:9px 12px;font:14px system-ui,sans-serif;' +
+        'color:#e2e8f0;padding:9px 12px;font:16px system-ui,sans-serif;' +
+        /* 16px voorkomt dat iOS Safari de hele pagina auto-inzoomt
+           bij focus — dat zou de canvas-coördinaten breken */
         'margin-bottom:12px'
       const row = document.createElement('div')
       row.style.cssText = 'display:flex;gap:8px;justify-content:flex-end'
@@ -1114,7 +1116,14 @@ export class GuestCollab {
       'transform:translateY(-1px)}' +
       '.mwcg-pill{backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);' +
       'border:1px solid rgba(255,255,255,.28);' +
-      'box-shadow:0 2px 10px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.15)}'
+      'box-shadow:0 2px 10px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.15)}' +
+      /* telefoon: kleinere chips/badges zodat de toolbar en het bord
+         niet bedekt worden; cursor-pijlen blijven 22px */
+      '@media (max-width:640px){' +
+      '.mwcg-chip{font-size:11px!important;padding:3px 9px 3px 3px!important}' +
+      '.mwcg-chip>span:first-child{width:18px!important;height:18px!important;' +
+      'font-size:10px!important}' +
+      '.mwcg-badge{font-size:11px!important;padding:3px 10px!important}}'
     document.head.appendChild(st)
   }
 
@@ -1141,7 +1150,7 @@ export class GuestCollab {
     }
     if (!this._badge) {
       this._badge = document.createElement('div')
-      this._badge.id = 'collab-guest-badge'
+      this._badge.className = 'mwcg-badge'
       this._badge.style.cssText =
         'position:absolute;top:10px;left:12px;z-index:65;' +
         'display:inline-flex;align-items:center;gap:7px;' +

@@ -5,13 +5,19 @@ body {
   font-family: "DM Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   background: #0b0e14; color: #e8ecf1;
   overflow: hidden;
+  /* geen pull-to-refresh / rubber-band scroll op de telefoon
+     terwijl je op het bord tekent */
+  overscroll-behavior: none;
 }
 #viewer { display: flex; flex-direction: column; height: 100%; }
 
 /* ---------- header ---------- */
 #vbar {
   display: flex; align-items: center; gap: 14px;
-  padding: 10px 16px;
+  /* safe-area-insets: notch/home-bar op telefoons */
+  padding: calc(10px + env(safe-area-inset-top, 0px))
+           calc(16px + env(safe-area-inset-right, 0px))
+           10px calc(16px + env(safe-area-inset-left, 0px));
   background: rgba(13, 17, 24, .88);
   border-bottom: 1px solid rgba(255,255,255,.08);
   backdrop-filter: blur(14px);
@@ -42,6 +48,13 @@ body {
 .vsubtitle { font-size: 11px; color: #7d8b9d; letter-spacing: .04em; }
 
 .vpages { display: flex; align-items: center; gap: 4px; }
+/* touch-action:manipulation — geen 300ms tap-vertraging /
+   dubbele-tik-zoom op toolbar-elementen (het bord zelf heeft
+   touch-action:none zodat pinch/pan bij de editor blijven) */
+.vpages button, .vtools button, .vedit-tools button,
+.vsavebtn, .vbrand, .vfoot a, .vfoot-links a {
+  touch-action: manipulation;
+}
 .vpages button, .vtools button {
   background: rgba(255,255,255,.055); color: #dfe6ef;
   border: 1px solid rgba(255,255,255,.09); border-radius: 9px;
@@ -97,7 +110,10 @@ body {
 /* ---------- footer ---------- */
 #vfoot {
   flex: 0 0 auto; display: flex; align-items: center; gap: 14px;
-  padding: 6px 16px; font-size: 11.5px; color: #6d7b8d;
+  padding: 6px calc(16px + env(safe-area-inset-right, 0px))
+           calc(6px + env(safe-area-inset-bottom, 0px))
+           calc(16px + env(safe-area-inset-left, 0px));
+  font-size: 11.5px; color: #6d7b8d;
   background: rgba(11, 14, 20, .9); border-top: 1px solid rgba(255,255,255,.06);
 }
 #vfoot strong { color: #9db8d8; font-weight: 700; }
@@ -106,6 +122,32 @@ body {
 .vfoot-links a:hover { color: #b9cbe4; text-decoration: underline; }
 .vfoot-hint { color: #55647a; white-space: nowrap; }
 @media (max-width: 760px) { .vfoot-hint { display: none; } }
+
+/* ---------- telefoon: grotere touch-targets + scrollbare
+   bewerkbalk + inputs die iOS niet laten auto-zoomen ---------- */
+@media (max-width: 640px) {
+  .vpages button, .vtools button { min-width: 40px; height: 40px; }
+  .vtool-group button { min-width: 38px; height: 40px; }
+  .vpages select { height: 40px; }
+  #vzoom-in, #vzoom-out { font-size: 16px; }
+  .veditbar {
+    flex-wrap: nowrap; overflow-x: auto; gap: 8px;
+    padding: 6px calc(10px + env(safe-area-inset-right, 0px))
+             6px calc(10px + env(safe-area-inset-left, 0px));
+    scrollbar-width: none;
+  }
+  .veditbar::-webkit-scrollbar { display: none; }
+  .vedit-tools { flex: 0 0 auto; }
+  .vedit-tools button { height: 38px; padding: 0 12px; font-size: 13px; }
+  .vedit-save { flex: 0 0 auto; }
+  .vedit-tools button:first-child { min-width: 0; }
+  .vsavebtn { height: 36px; padding: 0 14px; }
+  /* iOS zoomt de pagina automatisch in op inputs <16px — dat
+     breekt de canvas-coördinaten; 16px is de grens. */
+  #vpass-input { font-size: 16px; }
+  .vunsupported { bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+  .vstatus { bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+}
 
 .vstatus {
   position: absolute; left: 16px; bottom: 16px; z-index: 20;
