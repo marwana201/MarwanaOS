@@ -19,11 +19,13 @@
 // loopt via store.put/remove met source 'remote' (geen undo-echo);
 // applyingRemote guard voorkomt dirty-marking.
 
-const POLL_MS = 600           // operations-poll
+const POLL_MS = 450          // operations-poll
 const PRESENCE_MS = 300       // participants-poll (cursor-vloei)
 const CURSOR_MS = 120         // eigen cursor-push (~8Hz bij beweging)
 const HEARTBEAT_MS = 4000     // sessie-keepalive + state
 const FLUSH_MS = 300
+const EDGE_MARGIN = 30        // edge-bubble afstand tot schermrand
+const CURSOR_LERP = 0.24      // frame-lerp voor vloeiende remote cursors
 const OPS_POSTS_PER_MIN = 105 // client-side budget < server 120/min
 const OPS_POST_WINDOW_MS = 60000
 const OPS_POST_COOLDOWN_MS = 8000
@@ -117,6 +119,8 @@ export class GuestCollab {
     this._cursor = null
     this._cursorSent = null   // json van laatst gepushte cursor
     this._selfKey = null
+    this._curAnim = new Map() // key -> {x,y,tx,ty,pg}screen-animatie
+    this._rafId = null
     this.applyingRemote = false
     this._destroyed = false
   }
@@ -165,7 +169,7 @@ export class GuestCollab {
     this._timers.push(setInterval(() => this._pollPresence(), PRESENCE_MS))
     this._timers.push(setInterval(() => this._heartbeat(), HEARTBEAT_MS))
     this._timers.push(setInterval(() => this._pushCursor(), CURSOR_MS))
-    this._timers.push(setInterval(() => this._renderCursors(), 300))
+    this._startCursorLoop()
     this._timers.push(setInterval(() => this._flushQueue(), FLUSH_MS))
     window.addEventListener('pagehide', this._onHide = () => {
       // beste effort — presence-TTL (45s) ruimt achterblijvers op
@@ -193,6 +197,11 @@ export class GuestCollab {
 
   _teardown() {
     this._destroyed = true
+    if (this._rafId != null) {
+      cancelAnimationFrame(this._rafId)
+      this._rafId = null
+    }
+    this._curAnim.clear()
     for (const t of this._timers) clearInterval(t)
     this._timers = []
     if (this._onHide) {
@@ -699,7 +708,9 @@ export class GuestCollab {
     try {
       await this.o.apiSend('POST', `${this.base}/heartbeat`, {
         session_id: this.sessionId, state,
-        cursor: cur ? { page: cur.page, x: cur.x, y: cur.y } : null,
+        // cursor:{} = actief wissen — null wordt door de backend
+        // genegeerd en zou een stale cursor bij anderen laten staan
+        cursor: cur ? { page: cur.page, x: cur.x, y: cur.y } : {},
       })
       this._cursorSent = cur
         ? JSON.stringify({ page: cur.page, x: cur.x, y: cur.y }) : null
@@ -717,7 +728,7 @@ export class GuestCollab {
     try {
       await this.o.apiSend('POST', `${this.base}/heartbeat`, {
         session_id: this.sessionId, state: null,
-        cursor: c ? { page: c.page, x: c.x, y: c.y } : null,
+        cursor: c ? { page: c.page, x: c.x, y: c.y } : {},
       })
       this._cursorSent = j
     } catch { /* volgende tick */ }
@@ -791,77 +802,237 @@ export class GuestCollab {
       document.createTextNode(`Live · ${Math.max(1, n)}`))
   }
 
+  // Pagina-label voor presence: cursor.page is een page_id — map
+  // terug naar index + naam via de viewer's pages[].
+  _pageInfo(pageId) {
+    const pages = this.o.getPages() || []
+    const i = pages.findIndex((p) => p?.cpage?.id === pageId)
+    if (i < 0) return null
+    const p = pages[i]
+    return { index: i, label: p.name || `p.${i + 1}` }
+  }
+
   _renderPresence() {
     const el = this._chipsEl
     if (!el) return
     el.textContent = ''
+    const activeId = this._activePageId()
     for (const [k, pt] of this._participants) {
       const name = String(
         pt.name || pt.display_name || 'Deelnemer').slice(0, 24)
       const color = pt.color || '#64748b'
+      const cur = pt.cursor
+      const pg = cur && cur.page ? this._pageInfo(cur.page) : null
+      const elsewhere = pg && cur.page !== activeId
       const chip = document.createElement('div')
       chip.style.cssText =
         'display:inline-flex;align-items:center;gap:6px;padding:3px 10px;' +
         'border-radius:999px;background:rgba(15,23,42,.72);color:#e2e8f0;' +
-        'font:600 12px/1.2 system-ui,sans-serif;backdrop-filter:blur(4px)'
+        'font:600 12px/1.2 system-ui,sans-serif;backdrop-filter:blur(4px)' +
+        (pg ? 'cursor:pointer' : '')
       const dot = document.createElement('span')
       dot.style.cssText =
         `width:8px;height:8px;border-radius:50%;background:${color};flex:none`
       const lbl = document.createElement('span')
-      lbl.textContent = name
+      lbl.textContent =
+        name + (k === this._selfKey ? ' (jij)' : '') +
+        (elsewhere ? ` · ${pg.label}` : '')
       chip.append(dot, lbl)
+      if (pg) {
+        chip.title = elsewhere
+          ? `${name} is op ${pg.label} — klik om te gaan`
+          : `${name} — klik om naar de cursor te gaan`
+        chip.onclick = () => this.o.goToPage?.(cur.page)
+      }
       el.appendChild(chip)
     }
+  }
+
+  // ------------------------------------------------------------ cursor-frames
+
+  // 60fps render-loop: cursors interpoleren vloeiend naar hun
+  // doel (presence-data komt ~3Hz binnen), en het canvas trackt
+  // zoom/pan direct omdat pageToScreen de live camera gebruikt.
+  _startCursorLoop() {
+    if (this._rafId != null) return
+    const loop = () => {
+      this._rafId = null
+      if (this._destroyed || !this.connected) return
+      try { this._renderCursors() } catch (e) {
+        console.warn('[collab-guest] cursor render', e)
+      }
+      this._rafId = requestAnimationFrame(loop)
+    }
+    this._rafId = requestAnimationFrame(loop)
   }
 
   _renderCursors() {
     const ov = this._overlayEl
     const ed = this.o.getEditor()
     const board = this.o.board
-    if (!ov || !ed || !board) return
+    if (!ov || !ed || !board || !ov.isConnected) return
     const activeId = this._activePageId()
-    const wanted = new Set()
+    const W = ov.clientWidth || board.clientWidth || 0
+    const H = ov.clientHeight || board.clientHeight || 0
+    if (!W || !H) return
+    const wantedCur = new Set()
+    const wantedEdge = new Set()
+    const seen = new Set()
+
     for (const [k, pt] of this._participants) {
       if (k === this._selfKey) continue
       const cur = pt.cursor
-      if (!cur || cur.page !== activeId) continue
-      wanted.add(k)
-      let tag = ov.querySelector(`[data-collab-user="${CSS.escape(k)}"]`)
-      if (!tag) {
-        tag = document.createElement('div')
-        tag.dataset.collabUser = k
-        tag.style.cssText =
-          'position:absolute;left:0;top:0;transform:translate(-2px,-2px);' +
-          'pointer-events:none;will-change:transform'
-        const pointer = document.createElement('div')
-        pointer.style.cssText =
-          'width:0;height:0;border-left:10px solid transparent;' +
-          'border-right:10px solid transparent;border-bottom:16px solid #64748b;' +
-          'filter:drop-shadow(0 1px 2px rgba(0,0,0,.4))'
-        const name = document.createElement('div')
-        name.style.cssText =
-          'margin-left:10px;margin-top:-2px;padding:1px 8px;' +
-          'border-radius:999px;background:#64748b;color:#fff;' +
-          'font:600 11px/1.4 system-ui,sans-serif;white-space:nowrap'
-        tag.append(pointer, name)
-        ov.appendChild(tag)
+      if (!cur || cur.page !== activeId ||
+          !Number.isFinite(cur.x) || !Number.isFinite(cur.y)) {
+        if (Number.isFinite(cur?.x) && cur?.page) seen.add(k)
+        continue
       }
+      seen.add(k)
+      const name = String(
+        pt.name || pt.display_name || 'Deelnemer').slice(0, 20)
       const color = pt.color || cur.color || '#64748b'
-      const pointer = tag.firstElementChild
-      if (pointer) pointer.style.borderBottomColor = color
-      const nameEl = tag.lastElementChild
-      if (nameEl) {
-        nameEl.textContent = String(
-          pt.name || pt.display_name || 'Deelnemer').slice(0, 20)
-        nameEl.style.background = color
+
+      let st = this._curAnim.get(k)
+      let sp = null
+      try { sp = ed.pageToScreen(cur.x, cur.y) } catch { sp = null }
+      if (!sp || !Number.isFinite(sp.x) || !Number.isFinite(sp.y)) {
+        this._curAnim.delete(k)
+        continue
       }
-      try {
-        const sp = ed.pageToScreen(cur.x, cur.y)
-        tag.style.transform = `translate(${sp.x}px,${sp.y}px)`
-      } catch { /* negeren */ }
+      if (!st || st.pg !== cur.page) {
+        // pagina-wissel of eersteSample: direct op doel zetten
+        st = { x: sp.x, y: sp.y, tx: sp.x, ty: sp.y, pg: cur.page }
+        this._curAnim.set(k, st)
+      }
+      st.tx = sp.x
+      st.ty = sp.y
+      st.x += (st.tx - st.x) * CURSOR_LERP
+      st.y += (st.ty - st.y) * CURSOR_LERP
+
+      const inside =
+        st.x >= 0 && st.x <= W && st.y >= 0 && st.y <= H
+      if (inside) {
+        wantedCur.add(k)
+        this._cursorTag(ov, k, name, color, st.x, st.y, W)
+      } else {
+        wantedEdge.add(k)
+        this._edgeTag(ov, k, name, color, st.x, st.y, W, H)
+      }
     }
+
+    // opruimen: cursors van vertrokken/op-pagina-gewisselde deelnemers
     for (const tag of [...ov.querySelectorAll('[data-collab-user]')]) {
-      if (!wanted.has(tag.dataset.collabUser)) tag.remove()
+      if (!wantedCur.has(tag.dataset.collabUser)) tag.remove()
+    }
+    for (const tag of [...ov.querySelectorAll('[data-collab-edge]')]) {
+      if (!wantedEdge.has(tag.dataset.collabEdge)) tag.remove()
+    }
+    for (const k of [...this._curAnim.keys()]) {
+      if (!seen.has(k)) this._curAnim.delete(k)
+    }
+  }
+
+  _cursorTag(ov, k, name, color, x, y, W) {
+    let tag = ov.querySelector(`[data-collab-user="${CSS.escape(k)}"]`)
+    if (!tag) {
+      tag = document.createElement('div')
+      tag.dataset.collabUser = k
+      tag.style.cssText =
+        'position:absolute;left:0;top:0;width:0;height:0;' +
+        'pointer-events:none;will-change:transform'
+      const pointer = document.createElement('div')
+      pointer.style.cssText =
+        'position:absolute;left:-2px;top:-2px;width:0;height:0;' +
+        'border-left:10px solid transparent;' +
+        'border-right:10px solid transparent;' +
+        'border-bottom:16px solid #64748b;' +
+        'filter:drop-shadow(0 1px 2px rgba(0,0,0,.4))'
+      const nameEl = document.createElement('div')
+      nameEl.style.cssText =
+        'position:absolute;left:13px;top:0;padding:1px 8px;' +
+        'border-radius:999px;background:#64748b;color:#fff;' +
+        'font:600 11px/1.4 system-ui,sans-serif;white-space:nowrap'
+      tag.append(pointer, nameEl)
+      ov.appendChild(tag)
+    }
+    tag.style.transform = `translate(${x}px,${y}px)`
+    const pointer = tag.firstElementChild
+    if (pointer) pointer.style.borderBottomColor = color
+    const nameEl = tag.lastElementChild
+    if (nameEl) {
+      if (nameEl.textContent !== name) {
+        nameEl.textContent = name
+        nameEl._w = 0 // her-meten bij volgende flip-check
+      }
+      nameEl.style.background = color
+      // label aan de linkerkant van de cursor wennen bij de
+      // rechterrand — anders wordt 'ie half weggeschoven
+      if (!nameEl._w) nameEl._w = nameEl.offsetWidth || 90
+      const flip = x + 13 + nameEl._w > W - 8
+      if (flip) {
+        nameEl.style.left = 'auto'
+        nameEl.style.right = '13px'
+      } else {
+        nameEl.style.left = '13px'
+        nameEl.style.right = 'auto'
+      }
+    }
+  }
+
+  // Edge-bubble: collaborator is op deze pagina maar buiten het
+  // zichtbare vlak (uitgezoomd/versout) — toon een pijltje + naam
+  // op de dichtstbijzijnde schermrand, gericht naar de cursor.
+  _edgeTag(ov, k, name, color, x, y, W, H) {
+    let tag = ov.querySelector(`[data-collab-edge="${CSS.escape(k)}"]`)
+    if (!tag) {
+      tag = document.createElement('div')
+      tag.dataset.collabEdge = k
+      tag.style.cssText =
+        'position:absolute;left:0;top:0;width:0;height:0;' +
+        'pointer-events:none;will-change:transform'
+      const caret = document.createElement('div')
+      caret.style.cssText =
+        'position:absolute;left:-5px;top:-5px;width:0;height:0;' +
+        'border-left:5px solid transparent;' +
+        'border-right:5px solid transparent;' +
+        'border-bottom:9px solid #64748b'
+      const lbl = document.createElement('div')
+      lbl.style.cssText =
+        'position:absolute;transform:translate(-50%,-50%);' +
+        'padding:1px 8px;border-radius:999px;background:#64748b;' +
+        'color:#fff;font:600 11px/1.4 system-ui,sans-serif;' +
+        'white-space:nowrap'
+      tag.append(caret, lbl)
+      ov.appendChild(tag)
+    }
+    // punt op de rand via straal vanuit het midden door (x,y)
+    const cx = W / 2, cy = H / 2
+    const dx = x - cx, dy = y - cy
+    let ex = cx, ey = cy
+    if (dx || dy) {
+      const sx = dx > 0 ? (W - EDGE_MARGIN - cx) / dx
+        : dx < 0 ? (EDGE_MARGIN - cx) / dx : Infinity
+      const sy = dy > 0 ? (H - EDGE_MARGIN - cy) / dy
+        : dy < 0 ? (EDGE_MARGIN - cy) / dy : Infinity
+      const t = Math.min(sx, sy)
+      ex = cx + dx * t
+      ey = cy + dy * t
+    }
+    tag.style.transform = `translate(${ex}px,${ey}px)`
+    const caret = tag.firstElementChild
+    const lbl = tag.lastElementChild
+    if (caret) {
+      const deg = Math.atan2(dy, dx) * 180 / Math.PI
+      caret.style.transform = `rotate(${deg + 90}deg)`
+      caret.style.borderBottomColor = color
+    }
+    if (lbl) {
+      if (lbl.textContent !== name) lbl.textContent = name
+      lbl.style.background = color
+      // label iets naar binnen schuiven, van de rand af
+      const il = Math.hypot(cx - ex, cy - ey) || 1
+      lbl.style.left = `${((cx - ex) / il) * 24}px`
+      lbl.style.top = `${((cy - ey) / il) * 24}px`
     }
   }
 

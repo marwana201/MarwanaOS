@@ -903,6 +903,10 @@ async function boot() {
         if (el) el.textContent = t
       },
       refreshChrome: () => { if (pages[pageIdx]) applyPage(pageIdx) },
+      goToPage: (pageId) => {
+        const i = pages.findIndex((p) => p?.cpage?.id === pageId)
+        if (i >= 0 && i !== pageIdx) applyPage(i)
+      },
       onStructureChanged: (activePg) => {
         // Remote paginawijziging: pages[] is al gemuteerd; pageIdx
         // bijstellen naar de index van de voorheen actieve pagina
