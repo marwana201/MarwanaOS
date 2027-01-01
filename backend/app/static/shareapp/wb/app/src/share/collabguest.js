@@ -19,11 +19,12 @@
 // loopt via store.put/remove met source 'remote' (geen undo-echo);
 // applyingRemote guard voorkomt dirty-marking.
 
-const POLL_MS = 450          // operations-poll
-const PRESENCE_MS = 300       // participants-poll (cursor-vloei)
-const CURSOR_MS = 120         // eigen cursor-push (~8Hz bij beweging)
+const POLL_MS = 450          // operations-poll (idle)
+const POLL_BUSY_MS = 250     // operations-poll bij lopende sync
+const PRESENCE_MS = 250       // participants-poll (cursor-vloei)
+const CURSOR_MS = 100         // eigen cursor-push (~10Hz bij beweging)
 const HEARTBEAT_MS = 4000     // sessie-keepalive + state
-const FLUSH_MS = 300
+const FLUSH_MS = 200
 const EDGE_MARGIN = 30        // edge-bubble afstand tot schermrand
 const CURSOR_LERP = 0.24      // frame-lerp voor vloeiende remote cursors
 const OPS_POSTS_PER_MIN = 105 // client-side budget < server 120/min
@@ -115,6 +116,7 @@ export class GuestCollab {
     this._opsPosts = []         // timestamps van recente ops-POSTs
     this._opsCooldownUntil = 0
     this._posting = false       // serialiseer ops-POSTs (volgorde!)
+    this._opsTimer = null       // adaptieve ops-poll timeout
     this._pending = []          // {pageId, diff}
     this._queue = []            // ops wachtend op POST
     this._timers = []
@@ -124,6 +126,7 @@ export class GuestCollab {
     this._curAnim = new Map() // key -> {x,y,tx,ty,pg}screen-animatie
     this._rafId = null
     this._presenceSig = null
+    this._mathDirty = new Set() // pageId's met remote math-wijziging
     this.applyingRemote = false
     this._destroyed = false
   }
@@ -168,8 +171,8 @@ export class GuestCollab {
     this._wirePointer()
     // baseline voor de reeds-actieve pagina (overlay is nog leeg)
     this.afterPageActivated(this._activePageId())
-    this._timers.push(setInterval(() => this._pollOps(), POLL_MS))
     this._timers.push(setInterval(() => this._pollPresence(), PRESENCE_MS))
+    this._startOpsPoll()
     this._timers.push(setInterval(() => this._heartbeat(), HEARTBEAT_MS))
     this._timers.push(setInterval(() => this._pushCursor(), CURSOR_MS))
     this._startCursorLoop()
@@ -178,7 +181,7 @@ export class GuestCollab {
       // beste effort — presence-TTL (45s) ruimt achterblijvers op
       this.leave().catch(() => {})
     })
-    this._pollOps()
+    this._pollOps().catch(() => {})
     this._pollPresence()
     this.o.onStatus?.(`Live samenwerking actief (${name})`)
     this.o.onConnected?.()
@@ -205,6 +208,10 @@ export class GuestCollab {
       this._rafId = null
     }
     this._curAnim.clear()
+    if (this._opsTimer != null) {
+      clearTimeout(this._opsTimer)
+      this._opsTimer = null
+    }
     for (const t of this._timers) clearInterval(t)
     this._timers = []
     if (this._onHide) {
@@ -492,14 +499,28 @@ export class GuestCollab {
 
   // ------------------------------------------------------------ poll: ops
 
+  // Adaptieve poll: idle → POLL_MS, bij binnenstromende ops →
+  // POLL_BUSY_MS. Dragende sessies krijgen dus een merkbaar
+  // snellere stroke-flow zonder extra serverload in stille tijd.
+  _startOpsPoll() {
+    const tick = async () => {
+      this._opsTimer = null
+      if (this._destroyed || !this.connected) return
+      let n = 0
+      try { n = await this._pollOps() } catch { /* negeren */ }
+      this._opsTimer = setTimeout(tick, n ? POLL_BUSY_MS : POLL_MS)
+    }
+    this._opsTimer = setTimeout(tick, POLL_MS)
+  }
+
   async _pollOps() {
-    if (!this.connected) return
+    if (!this.connected) return 0
     let out
     try {
       out = await this.o.apiGet(
         `${this.base}/operations?after_seq=${this.lastSeq}`)
-    } catch { return }
-    if (out?.resync_required) { this._resync(); return }
+    } catch { return 0 }
+    if (out?.resync_required) { this._resync(); return 0 }
     const ops = Array.isArray(out?.ops) ? out.ops : []
     for (const op of ops) {
       // lastSeq pas ná het toepassen aan — een kapotte op mag de rest
@@ -512,7 +533,18 @@ export class GuestCollab {
       this.lastSeq = Math.max(this.lastSeq, Number(op.seq) || 0)
     }
     this._flushStaged()
+    // math-wijzigingen: één chrome-refresh per poll i.p.v. per op.
+    // Pas ná _flushStaged zodat de store-snapshot die applyPage
+    // opslaat de remote objecten al bevat.
+    if (this._mathDirty.size) {
+      const dirty = this._mathDirty
+      this._mathDirty = new Set()
+      if (dirty.has(this._activePageId())) {
+        try { this.o.refreshChrome?.() } catch { /* negeren */ }
+      }
+    }
     if (Number.isFinite(out?.revision)) this.revision = out.revision
+    return ops.length
   }
 
   async _resync() {
@@ -569,14 +601,14 @@ export class GuestCollab {
     const t = op.op_type
     if (t === 'wb.object.upsert') {
       const pageId = String(p.page_id || '')
-      const rec = objectToRecord(p.object)
-      if (!pageId || !rec) {
-        if (p.object?.kind === KIND_MATH) {
-          // math-objecten syncen (nog) niet in de viewer — gelogd.
-          console.info('[collab] math-op overgeslagen', op.seq)
-        }
+      // wb.math-objecten leven in page.extensions.math.objects
+      // (niet in de store) — aparte apply + batched refresh
+      if (p.object?.kind === KIND_MATH) {
+        this._applyMathUpsert(pageId, p.object.object)
         return
       }
+      const rec = objectToRecord(p.object)
+      if (!pageId || !rec) return
       const oid = String(rec.id)
       // Eigen echo: de canon komt exact overeen met wat we zelf
       // postten — de live store is dan vaak al NIEUWER (tekening
@@ -596,6 +628,9 @@ export class GuestCollab {
       if (pageId === this._activePageId()) {
         this._stageRemote(pageId, id, null)
       }
+      // delete is ambigu: store-record óf math-object — beide
+      // idempotent toepassen (remove van nonexistent = no-op)
+      this._applyMathDelete(pageId, id)
       return
     }
     if (t === 'wb.page.upsert') {
@@ -632,6 +667,51 @@ export class GuestCollab {
       (pg) => pg?.cpage?.id === pageId) || null
   }
 
+  // ------------------------------------------------------------ math-objecten
+  // wb.math-ops muteren page.extensions.math.objects — die leven
+  // in BEIDE representaties (rt = render-laag, cpage = canoniek).
+  // Refresh van de math-laag batchen we tot na de poll zodat een
+  // streak van math-ops niet per op herlaadt.
+
+  _mathArrays(pg) {
+    const out = []
+    for (const holder of [pg?.rt, pg?.cpage]) {
+      if (!holder || typeof holder !== 'object') continue
+      const ext = holder.extensions && typeof holder.extensions === 'object'
+        ? holder.extensions : (holder.extensions = {})
+      const math = ext.math && typeof ext.math === 'object'
+        ? ext.math : (ext.math = {})
+      if (!Array.isArray(math.objects)) math.objects = []
+      out.push(math.objects)
+    }
+    return out
+  }
+
+  _applyMathUpsert(pageId, mo) {
+    const pg = this._findPage(pageId)
+    if (!pg || !mo || mo.id == null) return
+    const clean = clone(mo)
+    // Set-dedup: rt.extensions en cpage.extensions kunnen dezelfde
+    // array-referentie delen —anders dubbele push
+    for (const arr of new Set(this._mathArrays(pg))) {
+      const i = arr.findIndex((o) => String(o?.id) === String(mo.id))
+      if (i >= 0) arr[i] = clean
+      else arr.push(clean)
+    }
+    this._mathDirty.add(pageId)
+  }
+
+  _applyMathDelete(pageId, oid) {
+    const pg = this._findPage(pageId)
+    if (!pg) return
+    let changed = false
+    for (const arr of new Set(this._mathArrays(pg))) {
+      const i = arr.findIndex((o) => String(o?.id) === String(oid))
+      if (i >= 0) { arr.splice(i, 1); changed = true }
+    }
+    if (changed) this._mathDirty.add(pageId)
+  }
+
   _applyPageUpsert(page) {
     const pid = String(page.id || '')
     if (!pid) return
@@ -654,8 +734,22 @@ export class GuestCollab {
       pg.cpage.format = clone(page.format)
     }
     if (page.extensions && typeof page.extensions === 'object') {
+      // math.objects blijven authoritative tot de wb.math-ops ze
+      // bijwerken — een page.upsert kan verouderde objects meebreng
+      // en mag de live array niet clobberen (zelfde regel als app)
+      const keepRt = pg.rt?.extensions?.math?.objects
+      const keepC = pg.cpage?.extensions?.math?.objects
       pg.rt.extensions = clone(page.extensions)
       pg.cpage.extensions = clone(page.extensions)
+      const restore = (holder, arr) => {
+        if (!Array.isArray(arr)) return
+        const ext = holder.extensions
+        const math = ext.math && typeof ext.math === 'object'
+          ? ext.math : (ext.math = {})
+        math.objects = arr
+      }
+      restore(pg.rt, keepRt)
+      restore(pg.cpage, keepC)
     }
     const pages = this.o.getPages()
     const activePg = pages?.[this.o.getPageIdx()] || null
@@ -715,9 +809,19 @@ export class GuestCollab {
     this._renderBadge()
   }
 
+  // Cursor alleen geldIG als 'ie nog op de actieve pagina wijst —
+  // na een paginawissel blijft _cursor.page anders stale tot de
+  // volgende pointermove (iemand anders ziet je dan op de foute
+  // pagina).
+  _liveCursor() {
+    const c = this._cursor
+    if (!c) return null
+    return c.page === this._activePageId() ? c : null
+  }
+
   async _heartbeat() {
     if (!this.connected || !this.sessionId) return
-    const cur = this._cursor
+    const cur = this._liveCursor()
     const state = this._canWrite() ? 'editing' : 'viewing'
     try {
       await this.o.apiSend('POST', `${this.base}/heartbeat`, {
@@ -736,7 +840,7 @@ export class GuestCollab {
   // rate-bucket per sessie.
   async _pushCursor() {
     if (!this.connected || !this.sessionId) return
-    const c = this._cursor
+    const c = this._liveCursor()
     const j = c ? JSON.stringify({ page: c.page, x: c.x, y: c.y }) : null
     if (j === this._cursorSent) return
     try {
