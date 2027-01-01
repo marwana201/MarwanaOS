@@ -619,6 +619,14 @@ function updateSaveState() {
   const el = $('veditsave-state')
   const save = $('vsave')
   if (!el || !save) return
+  // WP-COLLAB-D: bij live-samenwerking is Opslaan overbodig én fout
+  // (collab-docs weigeren whole-document saves — ops zijn het pad).
+  if (guestCollab?.connected) {
+    el.textContent = 'Live — wijzigingen syncen automatisch'
+    el.classList.remove('dirty')
+    save.disabled = true
+    return
+  }
   if (saving) { el.textContent = 'Opslaan…'; save.disabled = true; return }
   save.disabled = false
   el.textContent = dirty ? 'Niet-opgeslagen wijzigingen' : 'Opgeslagen'
@@ -910,6 +918,7 @@ async function boot() {
         }
       },
       onStatus: (s) => setStatus(s),
+      onConnected: () => updateSaveState(),
     })
     guestCollab.probe().then((ok) => { if (ok) guestCollab.start() })
   } catch (e) {

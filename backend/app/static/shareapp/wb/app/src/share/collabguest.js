@@ -131,6 +131,7 @@ export class GuestCollab {
     this._pollOps()
     this._pollPresence()
     this.o.onStatus?.(`Live samenwerking actief (${name})`)
+    this.o.onConnected?.()
   }
 
   async leave() {
