@@ -74,6 +74,20 @@ body {
   font-size: 12px; color: #9aa7b5; min-width: 40px; text-align: center;
   font-variant-numeric: tabular-nums;
 }
+/* WP-SHARE-25: 'Open in app'-deep-link — accent uitgelicht t.o.v. de
+   neutrale toolbar-knoppen. */
+.vopenapp {
+  background: linear-gradient(135deg, #3f6fb5, #4f8fdd) !important;
+  border-color: rgba(255,255,255,.22) !important; color: #fff !important;
+  font-weight: 700; font-size: 12.5px; letter-spacing: .01em;
+}
+.vopenapp:hover {
+  background: linear-gradient(135deg, #4774c4, #5a9ae6) !important;
+  border-color: rgba(255,255,255,.3) !important;
+}
+@media (max-width: 640px) {
+  .vopenapp { padding: 0 9px; font-size: 12px; }
+}
 
 /* ---------- canvas ---------- */
 #vstage { flex: 1; position: relative; min-height: 0; }

@@ -444,6 +444,17 @@ function bindToolbar() {
     editor.zoomAt(w / 2, h / 2, 0.8); updateZoomLabel()
   }
   $('vfit').onclick = fitPage
+  // WP-SHARE-25: deep-link marwanos://share?token=… — de desktop-app
+  // registreert het protocol (HKCU) en levert het canonieke doc via
+  // zijn whiteboard-host. Wachtwoord gaat mee als de bezoeker 'm
+  // al invulde; anders vraagt de app erom.
+  const openApp = $('vopenapp')
+  if (openApp) openApp.onclick = () => {
+    const u = new URL('marwanos://share')
+    u.searchParams.set('token', TOKEN)
+    if (password) u.searchParams.set('password', password)
+    location.href = u.toString()
+  }
   $('vfull').onclick = () => {
     if (document.fullscreenElement) document.exitFullscreen()
     else document.documentElement.requestFullscreen?.()
