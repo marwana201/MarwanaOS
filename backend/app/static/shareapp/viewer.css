@@ -269,6 +269,7 @@ body {
   border-bottom: 1px solid rgba(255,255,255,.08);
   backdrop-filter: blur(10px);
 }
+.veditbar.qd-dock-mode .vedit-tools { display: none; }
 .veditbar[hidden] { display: none; }
 .vedit-tools { display: flex; align-items: center; gap: 5px; }
 .vedit-tools button {
@@ -555,62 +556,4 @@ body {
   .vfoot-links { display: none; }
 }
 
-/* WP-SHARE-03: waiver voor niet-ondersteunde objecten */
-.vunsupported {
-  position: absolute; left: 16px; bottom: 16px; z-index: 30;
-  display: flex; align-items: center; gap: 8px; max-width: min(480px, 90vw);
-  padding: 9px 14px; border-radius: 12px;
-  background: rgba(30, 34, 44, 0.92); color: #f0d9b5;
-  border: 1px solid rgba(224, 160, 90, 0.45);
-  font: 12.5px/1.45 "DM Sans", system-ui, sans-serif;
-  backdrop-filter: blur(8px);
-  box-shadow: 0 10px 30px rgba(0,0,0,.4);
-}
-.vunsupported[hidden] { display: none; }
-.vunsupported-text { flex: 1; }
-.vunsupported-x {
-  border: 0; background: transparent; color: inherit; cursor: pointer;
-  font-size: 13px; padding: 2px 6px; border-radius: 6px; opacity: .8;
-}
-.vunsupported-x:hover { opacity: 1; background: rgba(255,255,255,.08); }
 
-/* ---------- WP-SHARE-26: bewerkbalk (editor-permissie) ---------- */
-.veditbar {
-  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
-  padding: 7px 14px;
-  background: rgba(20, 24, 33, 0.92);
-  border-bottom: 1px solid rgba(255,255,255,.08);
-  backdrop-filter: blur(10px);
-}
-.veditbar[hidden] { display: none; }
-.vedit-tools { display: flex; align-items: center; gap: 5px; }
-.vedit-tools button {
-  background: rgba(255,255,255,.055); color: #dfe6ef;
-  border: 1px solid rgba(255,255,255,.09); border-radius: 9px;
-  height: 30px; padding: 0 10px; cursor: pointer;
-  font: 600 12.5px/1 "DM Sans", system-ui, sans-serif;
-  transition: background .15s ease, border-color .15s ease;
-}
-.vedit-tools button:hover { background: rgba(255,255,255,.11); }
-.vedit-tools button.active {
-  background: rgba(86, 140, 220, .28);
-  border-color: rgba(120, 170, 255, .55); color: #cfe0ff;
-}
-.vedit-tools button:disabled { opacity: .35; cursor: default; }
-.vedit-save { margin-left: auto; display: flex; align-items: center; gap: 10px; }
-.vedit-state { font: 12px/1 "DM Sans", system-ui, sans-serif; color: #8b98a8; }
-.vedit-state.dirty { color: #f0c987; }
-.vsavebtn {
-  background: linear-gradient(135deg, #3f6fb5, #4f8fdd);
-  border: 1px solid rgba(255,255,255,.22); color: #fff;
-  border-radius: 9px; height: 30px; padding: 0 16px; cursor: pointer;
-  font: 700 12.5px/1 "DM Sans", system-ui, sans-serif;
-}
-.vsavebtn:hover { background: linear-gradient(135deg, #4774c4, #5a9ae6); }
-.vsavebtn:disabled { opacity: .5; cursor: default; }
-.verror-actions { display: flex; gap: 10px; justify-content: center; margin: 14px 0 4px; }
-.verror-btn-ghost {
-  background: transparent !important; color: #9fb0c3 !important;
-  border: 1px solid rgba(255,255,255,.18) !important;
-}
-.verror-btn-ghost:hover { background: rgba(255,255,255,.07) !important; }

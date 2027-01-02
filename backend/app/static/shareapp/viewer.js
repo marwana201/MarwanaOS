@@ -11,7 +11,7 @@
 // requests gedaan (afbeeldingen zijn data-URL's in het document zelf),
 // en de API is de anonieme public-share endpoint (token = credential).
 
-import { Editor } from './wb/quickdraw/packages/core/src/index.js'
+import { Editor, buildUI } from './wb/quickdraw/packages/core/src/index.js'
 import { installBackground } from './wb/app/src/backgrounds.js'
 import {
   mathConfig, patternConflicts, mathObjects, mathPageBounds,
@@ -571,6 +571,11 @@ function enableEditMode() {
   editor.setReadonly(false)
   const bar = $('veditbar')
   if (bar) bar.hidden = false
+  // De échte Quickdraw-dock — identiek aan de MarwanaOS-app
+  // (tools, styles-popover, more-flyout, undo/redo, menu).
+  // De zelfgebouwde tool-knoppen hieronder zijn dan overbodig.
+  buildUI(editor, { themeToggle: false, gridControl: false })
+  bar?.classList.add('qd-dock-mode')
   // tool-knoppen
   bar?.querySelectorAll('[data-tool]')?.forEach((b) => {
     b.onclick = () => {
