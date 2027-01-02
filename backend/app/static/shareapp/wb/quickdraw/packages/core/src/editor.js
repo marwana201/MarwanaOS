@@ -1462,7 +1462,9 @@ export class Editor {
 
   // ---- keyboard ------------------------------------------------------------
   _keyDown(e) {
-    if (this.readonly || this.editing) return
+    // inputs/textareas binnen het bord (naam-prompt, dialogs) typen
+    // gewoon — spatie is anders de pan-toets en wordt ge-preventDefault'd
+    if (this.readonly || this.editing || isTextField(e.target)) return
     const meta = e.metaKey || e.ctrlKey
     const k = e.key.toLowerCase()
     if (k === ' ') {
