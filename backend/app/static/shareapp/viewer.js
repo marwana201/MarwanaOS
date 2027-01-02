@@ -623,8 +623,8 @@ function syncToolButtons() {
 // paneel komen ze op telefoon alsnog binnen handbereik. Alles wat hier
 // staat gaat gewoon door dezelfde store → collab-ops syncen mee.
 const MORE_TOOLS = [
-  ['laser', 'Laser'], ['arrow', 'Pijl'], ['line', 'Lijn'],
-  ['geo', 'Vormen'], ['note', 'Notitie'],
+  ['laser', 'Laser', '✦'], ['arrow', 'Pijl', '➤'], ['line', 'Lijn', '╱'],
+  ['geo', 'Vormen', '◆'], ['note', 'Notitie', '▤'],
 ]
 const MORE_SIZES = [['s', 'S'], ['m', 'M'], ['l', 'L'], ['xl', 'XL']]
 const MORE_DASHES = [
@@ -649,20 +649,19 @@ function buildMorePanel() {
     return s
   }
 
-  // extra tools — zelfde setTool-pad als de basisbalk
+  // extra tools — doc-menu-item rijen zoals de app-≡-menu's
   const tools = section('Tools')
-  const trow = document.createElement('div')
-  trow.className = 'vmore-row'
-  for (const [tool, label] of MORE_TOOLS) {
+  for (const [tool, label, icon] of MORE_TOOLS) {
     const b = document.createElement('button')
     b.type = 'button'
     b.dataset.tool = tool
-    b.textContent = label
-    b.className = 'vmore-btn'
+    b.className = 'vmore-item'
+    b.innerHTML =
+      '<span class="vmore-ic">' + icon + '</span>' +
+      '<span class="vmore-tx">' + label + '</span>'
     b.onclick = () => { editor.setTool(tool); syncToolButtons() }
-    trow.appendChild(b)
+    tools.appendChild(b)
   }
-  tools.appendChild(trow)
   panel.appendChild(tools)
 
   // kleur — 12 named colors uit de engine-palette
@@ -687,44 +686,45 @@ function buildMorePanel() {
   colors.appendChild(crow)
   panel.appendChild(colors)
 
-  // dikte
+  // dikte — doc-menu-item rijen met een stroke-voorbeeld
   const sizes = section('Dikte')
-  const srow = document.createElement('div')
-  srow.className = 'vmore-row'
   for (const [id, label] of MORE_SIZES) {
     const b = document.createElement('button')
     b.type = 'button'
-    b.className = 'vmore-btn'
+    b.className = 'vmore-item'
     b.dataset.size = id
-    b.textContent = label
+    const px = { s: 2, m: 4, l: 7, xl: 11 }[id] || 4
+    b.innerHTML =
+      '<span class="vmore-ic"><span class="vmore-bar" style="height:' +
+      px + 'px"></span></span>' +
+      '<span class="vmore-tx">' + label + '</span>'
     b.onclick = () => {
       editor.setStyle('size', id)
-      srow.querySelectorAll('.vmore-btn').forEach((x) =>
+      sizes.querySelectorAll('.vmore-item').forEach((x) =>
         x.classList.toggle('active', x === b))
     }
-    srow.appendChild(b)
+    sizes.appendChild(b)
   }
-  sizes.appendChild(srow)
   panel.appendChild(sizes)
 
-  // streep
+  // streep — doc-menu-item rijen met streep-voorbeeld
   const dash = section('Streep')
-  const drow = document.createElement('div')
-  drow.className = 'vmore-row'
   for (const [id, label] of MORE_DASHES) {
     const b = document.createElement('button')
     b.type = 'button'
-    b.className = 'vmore-btn'
+    b.className = 'vmore-item'
     b.dataset.dash = id
-    b.textContent = label
+    b.innerHTML =
+      '<span class="vmore-ic"><span class="vmore-dash vmore-dash-' +
+      id + '"></span></span>' +
+      '<span class="vmore-tx">' + label + '</span>'
     b.onclick = () => {
       editor.setStyle('dash', id)
-      drow.querySelectorAll('.vmore-btn').forEach((x) =>
+      dash.querySelectorAll('.vmore-item').forEach((x) =>
         x.classList.toggle('active', x === b))
     }
-    drow.appendChild(b)
+    dash.appendChild(b)
   }
-  dash.appendChild(drow)
   panel.appendChild(dash)
 
   // huidige stijl reflecteren bij openen

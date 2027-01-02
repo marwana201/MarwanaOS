@@ -339,19 +339,51 @@ body {
   gap: 4px;
   padding: 2px 4px 6px;
 }
-.vmore-btn {
-  flex: 1 1 auto;
+/* doc-menu-item lookalike: volle breedte, hover #2c313b,
+   actief = accent — identiek aan de app-≡-menu's */
+.vmore-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
   min-height: 34px;
-  padding: 0 10px;
+  padding: 6px 9px;
   border: 0;
   border-radius: 4px;
   background: transparent;
   color: #c7cdd6;
-  font: 600 12px/1 "DM Sans", system-ui, sans-serif;
+  font: 12px/1.3 "DM Sans", system-ui, sans-serif;
+  text-align: left;
   cursor: pointer;
 }
-.vmore-btn:hover { background: #2c313b }
-.vmore-btn.active { background: #2c313b; color: #7ea6e8 }
+.vmore-item:hover { background: #2c313b }
+.vmore-item.active { background: #2c313b; color: #7ea6e8 }
+.vmore-ic {
+  width: 22px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #8b93a1;
+  font-size: 13px;
+}
+.vmore-item.active .vmore-ic { color: #7ea6e8 }
+.vmore-bar {
+  display: block;
+  width: 18px;
+  border-radius: 2px;
+  background: currentColor;
+}
+.vmore-dash {
+  display: block;
+  width: 18px;
+  border-top: 2px solid currentColor;
+}
+.vmore-dash-dashed { border-top-style: dashed }
+.vmore-dash-dotted {
+  border-top-style: dotted;
+  border-top-width: 3px;
+}
 .vmore-colors { gap: 6px }
 .vmore-swatch {
   width: 28px;
