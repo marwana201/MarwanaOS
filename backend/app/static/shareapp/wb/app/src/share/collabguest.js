@@ -49,6 +49,28 @@ const utf8len = (s) => {
 
 const clone = (v) => JSON.parse(JSON.stringify(v))
 
+// Laser-trail voor cursor-payloads: max ~48 punten, decimated als de
+// stroke langer is, afgerond op 0.1 — houdt de cursor onder de
+// 2KB payload-grens. Format [[x,y],..] (compact).
+const LASER_MAX_PTS = 48
+function packLaserTrail(points) {
+  const pts = (points || []).filter(
+    (p) => Number.isFinite(p?.x) && Number.isFinite(p?.y))
+  if (pts.length < 2) return null
+  const step = Math.max(1, Math.ceil(pts.length / LASER_MAX_PTS))
+  const out = []
+  for (let i = 0; i < pts.length; i += step) {
+    out.push([Math.round(pts[i].x * 10) / 10,
+              Math.round(pts[i].y * 10) / 10])
+  }
+  const last = pts[pts.length - 1]
+  const tail = [Math.round(last.x * 10) / 10,
+                Math.round(last.y * 10) / 10]
+  if (out.length && (out[out.length - 1][0] !== tail[0] ||
+                     out[out.length - 1][1] !== tail[1])) out.push(tail)
+  return out.length >= 2 ? out : null
+}
+
 // Canonieke JSON: gesorteerde keys — immun voor JSONB-key-volgorde op
 // de server. Gebruikt voor sent-baselines én echo-detectie.
 function canon(v) {
@@ -134,6 +156,9 @@ export class GuestCollab {
     this._queue = []            // ops wachtend op POST
     this._timers = []
     this._cursor = null
+    this._laserTrail = null      // [[x,y],..] terwijl laser actief
+    this._laserGhosts = new Map() // key -> {tr, at} naslag-fade
+    this._laserSyncAt = 0
     this._cursorSent = null   // json van laatst gepushte cursor-delta
     this._cursorPageSent = null // pagezat al in de gesendelta
     this._cursorClearedSent = false
@@ -1041,7 +1066,9 @@ export class GuestCollab {
         session_id: this.sessionId, state,
         // cursor:{} = actief wissen — null wordt door de backend
         // genegeerd en zou een stale cursor bij anderen laten staan
-        cursor: cur ? { page: cur.page, x: cur.x, y: cur.y } : {},
+        cursor: cur
+          ? { page: cur.page, x: cur.x, y: cur.y, laser: this._laserTrail }
+          : {},
       })
       this._cursorSent = cur
         ? JSON.stringify({ page: cur.page, x: cur.x, y: cur.y }) : null
@@ -1066,6 +1093,10 @@ export class GuestCollab {
       payload = {
         x: Math.round(c.x * 10) / 10,
         y: Math.round(c.y * 10) / 10,
+        // laser:null wis't de trail bij anderen; array = live punttrail.
+        // Altijd meesturen — de backend merged partiële cursors,
+        // dus een ontbrekende key zou een stale trail laten staan.
+        laser: this._laserTrail,
       }
       if (this._cursorPageSent !== c.page) {
         payload.page = c.page
@@ -1103,6 +1134,57 @@ export class GuestCollab {
     }, { passive: true })
     board.addEventListener('pointerleave', () => { this._cursor = null })
     board.addEventListener('pointercancel', () => { this._cursor = null })
+    // laser-trail: ephemeral, reist mee in de cursor-payload
+    if (!ed._collabLaserBound) {
+      ed._collabLaserBound = true
+      ed.on?.('scribbles', () => this._onScribbles())
+    }
+  }
+
+  _onScribbles() {
+    const ed = this.o.getEditor?.()
+    const st = ed?.session
+    if (st?.type === 'lasering' && st.stroke) {
+      this._laserTrail = packLaserTrail(st.stroke.points)
+    } else if (this._laserTrail) {
+      // sessie beeindigd: null mosturen zodat remotes uitfaden
+      this._laserTrail = null
+      this._pushCursor()
+    }
+  }
+
+  // Remote-lasers: cursors van andere deelnemers → setRemoteScribbles.
+  // Ghosts laten een beeindigde trail ~900ms uitfaden (zelfde gevoel
+  // als de lokale 850ms-fade). Gedreund op ~8Hz in de raf-loop.
+  _syncRemoteLasers(ed, activeId) {
+    const now = performance.now()
+    if (now - this._laserSyncAt < 120) return
+    this._laserSyncAt = now
+    const list = []
+    const fresh = new Set()
+    for (const [k, pt] of this._participants) {
+      if (k === this._selfKey) continue
+      const cur = pt?.cursor
+      const tr = cur?.laser
+      if (cur?.page !== activeId || !Array.isArray(tr) || tr.length < 2) {
+        continue
+      }
+      fresh.add(k)
+      this._laserGhosts.set(k, { tr, at: now })
+      list.push({
+        points: tr.map((p) => ({ x: p[0], y: p[1] })), opacity: 1,
+      })
+    }
+    for (const [k, g] of this._laserGhosts) {
+      if (fresh.has(k)) continue
+      const age = now - g.at
+      if (age > 900) { this._laserGhosts.delete(k); continue }
+      list.push({
+        points: g.tr.map((p) => ({ x: p[0], y: p[1] })),
+        opacity: Math.max(0, 1 - age / 900),
+      })
+    }
+    try { ed.setRemoteScribbles?.(list) } catch { /* negeren */ }
   }
 
   // ------------------------------------------------------------ overlay UI
@@ -1315,6 +1397,7 @@ export class GuestCollab {
     const W = ov.clientWidth || board.clientWidth || 0
     const H = ov.clientHeight || board.clientHeight || 0
     if (!W || !H) return
+    this._syncRemoteLasers(ed, activeId)
     const wantedCur = new Set()
     const wantedEdge = new Set()
     const seen = new Set()

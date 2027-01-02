@@ -302,12 +302,14 @@ body {
 }
 .verror-btn-ghost:hover { background: rgba(255,255,255,.07) !important; }
 
-/* ---------- ⋯-menu (meer tools + stijlen) ---------- */
+/* ---------- ⋯-menu (meer tools + stijlen) — app-menu-stijl ---------
+   Zelfde visuele taal als de MarwanaOS-app-menu's: panel-2 achtergrond,
+   hairline border, 7px radius, doc-menu-cap sectiekoppen, hover op
+   --border, accent #5b8dd9 voor de actieve keuze. */
 #vmore { display: none }
 @media (pointer: coarse), (max-width: 820px) {
   #vmore { display: inline-flex }
 }
-
 #vmorepanel {
   position: fixed;
   left: 50%;
@@ -316,54 +318,58 @@ body {
   z-index: 6;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  width: min(92vw, 380px);
+  width: min(92vw, 320px);
   max-height: 52vh;
   overflow-y: auto;
-  background: rgba(20, 24, 32, 0.96);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 14px;
-  padding: 10px 12px;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+  background: #21252d;
+  border: 1px solid #2c313b;
+  border-radius: 7px;
+  padding: 4px;
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.5);
 }
-.vmore-sec { display: flex; flex-direction: column; gap: 6px }
+.vmore-sec { display: flex; flex-direction: column }
 .vmore-label {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
   text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.45);
+  color: #8b93a1;
+  padding: 7px 9px 3px;
 }
-.vmore-row { display: flex; flex-wrap: wrap; gap: 6px }
+.vmore-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 2px 4px 6px;
+}
 .vmore-btn {
   flex: 1 1 auto;
   min-height: 34px;
-  padding: 0 12px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 9px;
-  background: rgba(255, 255, 255, 0.06);
-  color: #fff;
-  font-size: 13px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #c7cdd6;
+  font: 600 12px/1 "DM Sans", system-ui, sans-serif;
   cursor: pointer;
 }
-.vmore-btn.active {
-  background: #2f6fed;
-  border-color: #2f6fed;
-}
-.vmore-colors { gap: 7px }
+.vmore-btn:hover { background: #2c313b }
+.vmore-btn.active { background: #2c313b; color: #7ea6e8 }
+.vmore-colors { gap: 6px }
 .vmore-swatch {
   width: 28px;
   height: 28px;
-  min-height: 30px;
+  min-height: 28px;
   padding: 0;
   border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.25);
+  border: 2px solid #2c313b;
   cursor: pointer;
   flex: 0 0 auto;
 }
+.vmore-swatch:hover { border-color: #5b8dd9 }
 .vmore-swatch.active {
   border-color: #fff;
-  box-shadow: 0 0 0 2px rgba(47, 111, 237, 0.8);
+  box-shadow: 0 0 0 2px #5b8dd9;
 }
 @media (max-width: 640px) {
   #vmorepanel { bottom: calc(env(safe-area-inset-bottom, 0px) + 76px) }

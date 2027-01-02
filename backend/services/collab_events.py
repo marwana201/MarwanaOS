@@ -74,7 +74,10 @@ def _cursor_changed(rec: dict[str, Any], cursor: dict[str, Any]) -> bool:
     if not isinstance(old, dict):
         return True
     # Vergelijk op de cursor-relevante velden; ts/meta-ruis negeren.
-    keys = ("page", "x", "y", "zoom", "select", "tool")
+    # Vergelijk op de cursor-relevante velden; ts/meta-ruis negeren.
+    # ``laser`` is de ephemeral punttrail van de laser-pointer —
+    # clients sturen 'm (of null) mee in elke cursor-push.
+    keys = ("page", "x", "y", "zoom", "select", "tool", "laser")
     return any(old.get(k) != cursor.get(k) for k in keys)
 
 
