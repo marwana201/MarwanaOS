@@ -30,6 +30,7 @@ import {
 } from './wb/app/src/share/canonical.js'
 import { withRetry, isTransientError } from './wb/app/src/share/fetchretry.js'
 import { GuestCollab } from './wb/app/src/share/collabguest.js'
+import { COLOR_IDS } from './wb/quickdraw/packages/core/src/palette.js'
 
 const $ = (id) => document.getElementById(id)
 const board = $('vboard')
@@ -594,6 +595,7 @@ function enableEditMode() {
   syncToolButtons()
   updateHistoryButtons()
   updateSaveState()
+  buildMorePanel()
   // Ctrl/Cmd+S opslaan; beforeunload-waarschuwing bij dirty state
   document.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
@@ -610,8 +612,142 @@ function enableEditMode() {
 
 function syncToolButtons() {
   const bar = $('veditbar')
-  bar?.querySelectorAll('[data-tool]')?.forEach((x) =>
-    x.classList.toggle('active', x.dataset.tool === editor?.tool))
+  // basisbalk + ⋯-paneel: beide[data-tool]-sets actief houden
+  document.querySelectorAll('#veditbar [data-tool], #vmorepanel [data-tool]')
+    .forEach((x) =>
+      x.classList.toggle('active', x.dataset.tool === editor?.tool))
+}
+
+// ---------- ⋯-menu: extra tools + stijlen (voor touch) -------------------
+// De editor kent tools/stijlen die de basisbalk niet toont — via dit
+// paneel komen ze op telefoon alsnog binnen handbereik. Alles wat hier
+// staat gaat gewoon door dezelfde store → collab-ops syncen mee.
+const MORE_TOOLS = [
+  ['laser', 'Laser'], ['arrow', 'Pijl'], ['line', 'Lijn'],
+  ['geo', 'Vormen'], ['note', 'Notitie'],
+]
+const MORE_SIZES = [['s', 'S'], ['m', 'M'], ['l', 'L'], ['xl', 'XL']]
+const MORE_DASHES = [
+  ['draw', 'Doorgetrokken'], ['dashed', 'Gestreept'], ['dotted', 'Gestippeld'],
+]
+
+function buildMorePanel() {
+  const btn = $('vmore')
+  if (!btn || btn._wired) return
+  btn._wired = true
+  const panel = document.createElement('div')
+  panel.id = 'vmorepanel'
+  panel.hidden = true
+
+  const section = (label) => {
+    const s = document.createElement('div')
+    s.className = 'vmore-sec'
+    const l = document.createElement('div')
+    l.className = 'vmore-label'
+    l.textContent = label
+    s.appendChild(l)
+    return s
+  }
+
+  // extra tools — zelfde setTool-pad als de basisbalk
+  const tools = section('Tools')
+  const trow = document.createElement('div')
+  trow.className = 'vmore-row'
+  for (const [tool, label] of MORE_TOOLS) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.dataset.tool = tool
+    b.textContent = label
+    b.className = 'vmore-btn'
+    b.onclick = () => { editor.setTool(tool); syncToolButtons() }
+    trow.appendChild(b)
+  }
+  tools.appendChild(trow)
+  panel.appendChild(tools)
+
+  // kleur — 12 named colors uit de engine-palette
+  const colors = section('Kleur')
+  const crow = document.createElement('div')
+  crow.className = 'vmore-row vmore-colors'
+  for (const id of COLOR_IDS) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'vmore-swatch'
+    b.dataset.color = id
+    b.title = id
+    b.style.background =
+      editor.theme?.colors?.[id]?.stroke || '#888'
+    b.onclick = () => {
+      editor.setStyle('color', id)
+      crow.querySelectorAll('.vmore-swatch').forEach((x) =>
+        x.classList.toggle('active', x === b))
+    }
+    crow.appendChild(b)
+  }
+  colors.appendChild(crow)
+  panel.appendChild(colors)
+
+  // dikte
+  const sizes = section('Dikte')
+  const srow = document.createElement('div')
+  srow.className = 'vmore-row'
+  for (const [id, label] of MORE_SIZES) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'vmore-btn'
+    b.dataset.size = id
+    b.textContent = label
+    b.onclick = () => {
+      editor.setStyle('size', id)
+      srow.querySelectorAll('.vmore-btn').forEach((x) =>
+        x.classList.toggle('active', x === b))
+    }
+    srow.appendChild(b)
+  }
+  sizes.appendChild(srow)
+  panel.appendChild(sizes)
+
+  // streep
+  const dash = section('Streep')
+  const drow = document.createElement('div')
+  drow.className = 'vmore-row'
+  for (const [id, label] of MORE_DASHES) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'vmore-btn'
+    b.dataset.dash = id
+    b.textContent = label
+    b.onclick = () => {
+      editor.setStyle('dash', id)
+      drow.querySelectorAll('.vmore-btn').forEach((x) =>
+        x.classList.toggle('active', x === b))
+    }
+    drow.appendChild(b)
+  }
+  dash.appendChild(drow)
+  panel.appendChild(dash)
+
+  // huidige stijl reflecteren bij openen
+  const reflect = () => {
+    const st = editor.styles || {}
+    panel.querySelectorAll('.vmore-swatch').forEach((x) =>
+      x.classList.toggle('active', x.dataset.color === st.color))
+    panel.querySelectorAll('[data-size]').forEach((x) =>
+      x.classList.toggle('active', x.dataset.size === st.size))
+    panel.querySelectorAll('[data-dash]').forEach((x) =>
+      x.classList.toggle('active', x.dataset.dash === st.dash))
+  }
+
+  btn.onclick = (e) => {
+    e.stopPropagation()
+    panel.hidden = !panel.hidden
+    if (!panel.hidden) reflect()
+  }
+  document.addEventListener('pointerdown', (e) => {
+    if (panel.hidden) return
+    if (!panel.contains(e.target) && e.target !== btn) panel.hidden = true
+  })
+  document.body.appendChild(panel)
 }
 
 function updateHistoryButtons() {
