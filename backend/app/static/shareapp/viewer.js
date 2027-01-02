@@ -818,11 +818,27 @@ async function saveDoc() {
     if (editor && pages[pageIdx]) {
       pages[pageIdx]._liveSnap = editor.store.getSnapshot()
     }
+    // open collab-queue eerst flushen — pending ops horen in de save
+    try { guestCollab?._flushQueue?.() } catch { /* negeren */ }
     const canon = await buildCanonicalForSave()
+    // Collab-managed docs: élke geaccepteerde op bump't
+    // current_revision — docVersion (load-time) is dan vrijwel
+    // altijd stale en elke save zou 409-conflicteren. De verse
+    // revision halen we via de operations-endpoint met een
+    // onmogelijke after_seq: licht (geen state-payload), alleen
+    // {revision, ops:[]} terug. unmanaged → collab_unavailable →
+    // docVersion blijft de base.
+    let base = Math.max(1, docVersion)
+    try {
+      const probe = await apiGet(
+        `/public/share/${encodeURIComponent(TOKEN)}` +
+        '/collab/operations?after_seq=2147483647')
+      if (Number.isFinite(probe?.revision)) base = probe.revision
+    } catch { /* unmanaged of offline → docVersion */ }
     const out = await apiSend(
       'PUT', `/public/share/${encodeURIComponent(TOKEN)}/content`,
       { content_base64: textToB64(JSON.stringify(canon)),
-        base_version: Math.max(1, docVersion) })
+        base_version: base })
     if (Number.isFinite(out?.version)) docVersion = out.version
     dirty = false
     updateSaveState()
