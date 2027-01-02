@@ -306,10 +306,7 @@ body {
    Zelfde visuele taal als de MarwanaOS-app-menu's: panel-2 achtergrond,
    hairline border, 7px radius, doc-menu-cap sectiekoppen, hover op
    --border, accent #5b8dd9 voor de actieve keuze. */
-#vmore { display: none }
-@media (pointer: coarse), (max-width: 820px) {
-  #vmore { display: inline-flex }
-}
+#vmorepanel[hidden] { display: none }
 #vmorepanel {
   position: fixed;
   left: 50%;
