@@ -722,6 +722,14 @@ export class GuestCollab {
     }
     if (t === 'wb.doc.update') {
       if (typeof p.title === 'string') this.o.setTitle?.(p.title)
+      return
+    }
+    if (t === 'wb.doc.replace') {
+      // Whole-state overwrite van een app-editor — de viewer kan de
+      // state niet finer granular mergen; eerlijke reload is de
+      // correcte weg (zeldzame event).
+      this._resync()
+      return
     }
   }
 
