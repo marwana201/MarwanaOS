@@ -204,6 +204,9 @@ export class GuestCollab {
     }
     this.sessionId = jr.session_id
     this.permission = jr.permission || 'viewer'
+    // De server kan de naam gesuffixed hebben ("Joris 2") — dat is
+    // de naam waaronder wefeitelijk in de sessie staan.
+    const assigned = jr.name || name
     this._sentCanons = new Map()   // echo-set opnieuw opbouwen per sessie
     this.connected = true
     // presence keyed op user_id (consistent met de app-kant:
@@ -236,7 +239,11 @@ export class GuestCollab {
     })
     this._pollOps().catch(() => {})
     this._pollPresence()
-    this.o.onStatus?.(`Live samenwerking actief (${name})`)
+    this.o.onStatus?.(
+      assigned !== name
+        ? `Live samenwerking actief — je staat erin als "${assigned}" ` +
+          '(die naam was al in gebruik)'
+        : `Live samenwerking actief (${assigned})`)
     this.o.onConnected?.()
   }
 

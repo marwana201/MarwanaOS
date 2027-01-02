@@ -133,6 +133,29 @@ def active_session_count() -> int:
 # Document presence — bounded, ephemeral, TTL-swept.
 # ---------------------------------------------------------------------------
 
+def _unique_display_name(sessions: dict, user_id: str,
+                         name: str) -> str:
+    """Geen twee *andere* deelnemers met dezelfde naam in één doc.
+
+    Botsing → numeric suffix ("Joris 2") i.p.v. rejecten: een rejoin
+    of refresh mag nooit falen._sessions van hetzelfde user_id
+    tellen niet mee — twee tabs van dezelfde persoon zijn nog
+    steeds één naam."""
+    taken = {
+        str(s.get("name") or "").strip().lower()
+        for s in sessions.values()
+        if s.get("user_id") != user_id
+    }
+    base = (name or "").strip() or "Deelnemer"
+    if base.lower() not in taken:
+        return base
+    for i in range(2, 1000):
+        cand = f"{base} {i}"
+        if cand.lower() not in taken:
+            return cand
+    return f"{base} {uuid.uuid4().hex[:4]}"
+
+
 def join(doc_id: str, user_id: str, *, name: str, username: str,
          state: str = "viewing") -> str:
     """Register a session; returns the session id."""
@@ -146,7 +169,8 @@ def join(doc_id: str, user_id: str, *, name: str, username: str,
                       if v["last_seen"] < now - PRESENCE_TTL_SECONDS]:
                 sessions.pop(k, None)
         sessions[sid] = {
-            "session_id": sid, "user_id": user_id, "name": name,
+            "session_id": sid, "user_id": user_id,
+            "name": _unique_display_name(sessions, user_id, name),
             "username": username, "state": state, "last_seen": now,
             "color": color_for(user_id),
         }

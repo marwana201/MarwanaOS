@@ -111,7 +111,11 @@ def guest_join(db: DbSession, cdoc: CollabDocument,
         cdoc.id, uid, name=name, username=name, state=eff)
     if collab_events.maybe_emit_presence(cdoc.id):
         emit_presence(cdoc.id)
+    # De toegewezen (eventueel gesuffixede) naam teruggeven — de
+    # client toont 'm zodat "Joris 2" geen verrassing is.
+    rec = collab_events.session_record(cdoc.id, sid)
     return {"session_id": sid, "revision": cdoc.current_revision,
+            "name": (rec or {}).get("name") or name,
             "participants": collab_events.participants(cdoc.id)}
 
 

@@ -454,8 +454,11 @@ def join_session(db: DbSession, cdoc: CollabDocument, user: User,
         username=user.username, state=state)
     if collab_events.maybe_emit_presence(cdoc.id):
         emit_presence(cdoc.id)
+    rec = collab_events.session_record(cdoc.id, sid)
     return {"session_id": sid, "permission": perm,
             "revision": cdoc.current_revision,
+            "name": (rec or {}).get("name")
+                    or user.display_name or user.username,
             "participants": collab_events.participants(cdoc.id)}
 
 
