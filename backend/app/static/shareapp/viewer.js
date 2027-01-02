@@ -574,7 +574,10 @@ function enableEditMode() {
   // De échte Quickdraw-dock — identiek aan de MarwanaOS-app
   // (tools, styles-popover, more-flyout, undo/redo, menu).
   // De zelfgebouwde tool-knoppen hieronder zijn dan overbodig.
-  buildUI(editor, { themeToggle: false, gridControl: false })
+  // 앱과 identieke dock-opties: themeToggle staat aan in de app
+  // (menu krijgt de Theme light/dark-keuze); gridControl uit —
+  // de app heeft een eigen rasterselector, de viewer idem.
+  buildUI(editor, { gridControl: false })
   bar?.classList.add('qd-dock-mode')
   // tool-knoppen
   bar?.querySelectorAll('[data-tool]')?.forEach((b) => {
@@ -1060,6 +1063,11 @@ async function boot() {
       container: board, theme: 'dark', grid: 'none', readonly: true,
     })
     installBackground(editor, () => currentBg)
+    // dock-theme-toggle: grid/assen/math-kleuren leven in
+    // currentBg.theme (object-ref van paginawissel) — mee verversen
+    // zodat de Theme-keuze in het dock-menu direct zichtbaar is.
+    // Paginawissel reset naar het documentthema (wordt niet weggesturd).
+    editor.on('theme', () => { if (currentBg) currentBg.theme = editor.theme })
     editor.on('camera', updateZoomLabel)
     bindCameraInput()
     bindToolbar()
