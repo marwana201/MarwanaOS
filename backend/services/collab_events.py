@@ -46,7 +46,7 @@ _presence_lock = threading.Lock()
 
 # Throttle presence-change broadcasts per document.
 _presence_emit_at: dict[str, float] = {}
-PRESENCE_EMIT_MIN_INTERVAL = 2.0
+PRESENCE_EMIT_MIN_INTERVAL = 1.0
 
 # --- cursors (WP-COLLAB-A) -----------------------------------------------------
 # Cursor-posities zijn ephemeral net als presence: ze leven alleen in
@@ -59,7 +59,7 @@ CURSOR_COLORS = (
 )
 
 _cursor_emit_at: dict[str, float] = {}
-CURSOR_EMIT_MIN_INTERVAL = 0.08  # ~12 updates/sec per sessie
+CURSOR_EMIT_MIN_INTERVAL = 0.066  # ~15 updates/sec per sessie
 
 
 def color_for(user_id: str) -> str:

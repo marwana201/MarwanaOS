@@ -282,7 +282,7 @@ def guest_collab_heartbeat(token: str, body: GuestHeartbeat,
                            request: Request,
                            x_share_password: str | None = Header(None),
                            db: DbSession = Depends(get_db)):
-    _collab_session_rl(request, body.session_id, "collabhb", 700)
+    _collab_session_rl(request, body.session_id, "collabhb", 900)
     cdoc, _link, perm = _guest_doc(db, token, x_share_password, request)
     try:
         return guest_heartbeat(db, cdoc, body.session_id, body.state,

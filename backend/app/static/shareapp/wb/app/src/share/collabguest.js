@@ -20,18 +20,18 @@
 // applyingRemote guard voorkomt dirty-marking.
 
 const POLL_MS = 450          // operations-poll (idle)
-const POLL_BUSY_MS = 200     // operations-poll bij lopende sync
+const POLL_BUSY_MS = 150     // operations-poll bij lopende sync
 const PRESENCE_MS = 250       // participants-poll (cursor-vloei)
-const CURSOR_MS = 100         // eigen cursor-push (~10Hz bij beweging)
+const CURSOR_MS = 80          // eigen cursor-push (~12.5Hz bij beweging)
 const HEARTBEAT_MS = 4000     // sessie-keepalive + state
-const FLUSH_MS = 120
+const FLUSH_MS = 90
 const EDGE_MARGIN = 30        // edge-bubble afstand tot schermrand
-const CURSOR_LERP = 0.3      // frame-lerp voor vloeiende remote cursors
+const CURSOR_LERP = 0.36     // frame-lerp voor vloeiende remote cursors
 const OPS_POSTS_PER_MIN = 115 // client-side budget < server 120/min
 const OPS_POST_WINDOW_MS = 60000
 const OPS_POST_COOLDOWN_MS = 8000
 const OPS_NET_COOLDOWN_MS = 2500  // backoff bij network/server-fouten
-const SSE_IDLE_MS = 2000        // tragere safety-polls als SSE loopt
+const SSE_IDLE_MS = 1500        // tragere safety-polls als SSE loopt
 const SSE_PRESENCE_MS = 2000
 const SENT_CANON_MAX = 12     // echo-herkenning: hoe ver terugkijken
 const NAME_KEY = 'mw_collab_guest_name'
@@ -995,7 +995,7 @@ export class GuestCollab {
         } catch { /* stream down → polling blijft lopen */ }
         this._sseLive = false
         this._sseReader = null
-        await new Promise((r) => setTimeout(r, 5000))
+        await new Promise((r) => setTimeout(r, 2500))
       }
     }
     run()
@@ -1167,7 +1167,7 @@ export class GuestCollab {
   // als de lokale 850ms-fade). Gedreund op ~8Hz in de raf-loop.
   _syncRemoteLasers(ed, activeId) {
     const now = performance.now()
-    if (now - this._laserSyncAt < 120) return
+    if (now - this._laserSyncAt < 80) return
     this._laserSyncAt = now
     const list = []
     const fresh = new Set()
