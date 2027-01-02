@@ -329,14 +329,68 @@ class SaveConflict(ShareError):
         self.current_version = current_version
 
 
+def _save_via_collab(db: Session, doc: SharedDocument,
+                     cdoc: Any, content: bytes, *,
+                     base_version: int, actor: str):
+    """Whole-doc save voor een collaboration-managed whiteboard.
+
+    Ops zijn het live pad, maar zonder sessie was Opslaan structureel
+    onmogelijk (409 collaboration_managed). Deze route doet wat
+    collab_service.restore_version doet: canonieke state wordt de
+    nieuwe collab-state (snapshot + revision-bump + marker-op voor
+    catch-up clients + prune), zodat ops-based clients daarna gewoon
+    verder werken. Concurrentie loopt op cdoc.current_revision —
+    dezelfde waarde die read_content als share-version rapporteert.
+    """
+    from models.collab import CollabOperation, CollabSnapshotKind
+    from services import collab_state
+
+    validate_content(doc.doc_type, content)  # size/format-gate
+    try:
+        state = json.loads(content.decode("utf-8"))
+    except Exception:
+        raise ShareError("invalid_content",
+                         "Document is not valid JSON.") from None
+    if not isinstance(state, dict) \
+            or not isinstance(state.get("pages"), list):
+        raise ShareError("invalid_content",
+                         "Not a valid whiteboard document.")
+    if base_version != cdoc.current_revision:
+        _event(db, doc.id, DocumentEventType.SAVE_CONFLICT,
+               detail={"base": base_version,
+                       "current": cdoc.current_revision})
+        db.flush()
+        raise SaveConflict(cdoc.current_revision)
+    cdoc.current_revision += 1
+    rev = cdoc.current_revision
+    collab_state._cache[cdoc.id] = {"state": state, "revision": rev}  # noqa: SLF001
+    db.add(CollabOperation(
+        document_id=cdoc.id, seq=rev,
+        client_op_id=f"share-save-{uuid.uuid4().hex[:20]}",
+        actor_user_id=None, actor_label=actor,
+        op_type="wb.doc.replace", payload={"state": state},
+        base_revision=None))
+    collab_state.write_snapshot(
+        db, cdoc, CollabSnapshotKind.AUTO.value, None)
+    collab_state.prune_old_ops(db, cdoc)
+    _event(db, doc.id, DocumentEventType.DOCUMENT_UPDATED,
+           detail={"version": rev, "actor": actor, "via": "collab"})
+    # Live sessies krijgen de replace als op-event → clients replacen
+    # hun state (collab.js/collabguest.js behandelen wb.doc.replace).
+    try:
+        from services import collab_service as _cs
+        _cs.emit_ops(db, cdoc.id, rev, [{
+            "seq": rev, "op_type": "wb.doc.replace",
+            "payload": {"state": state}, "actor_label": actor}])
+    except Exception:
+        pass  # emit is best-effort; de state is al persistent
+    from types import SimpleNamespace
+    return SimpleNamespace(version_no=rev, size_bytes=len(content))
+
+
 def save_content(db: Session, doc: SharedDocument, content: bytes, *,
                  base_version: int, actor: str) -> DocumentVersion:
     """Optimistic-concurrency save. Raises SaveConflict on stale base."""
-    if _collab_for(db, doc) is not None:
-        raise ShareError(
-            "collaboration_managed",
-            "This document is collaboration-managed; edit it through "
-            "the collaboration session instead of a whole-document save.")
     # WP-SHARE-02C: een momentopname is per definitie onveranderlijk —
     # de link moet altijd dezelfde versie blijven tonen. Live-publicaties
     # (en legacy docs zonder modus) mogen wel nieuwe versies krijgen.
@@ -345,6 +399,10 @@ def save_content(db: Session, doc: SharedDocument, content: bytes, *,
             "snapshot_immutable",
             "Snapshot publications are immutable; publish a new "
             "snapshot for a new version.")
+    cdoc = _collab_for(db, doc)
+    if cdoc is not None:
+        return _save_via_collab(db, doc, cdoc, content,
+                                base_version=base_version, actor=actor)
     if doc.current_version != base_version:
         _event(db, doc.id, DocumentEventType.SAVE_CONFLICT,
                detail={"base": base_version,
