@@ -1349,7 +1349,7 @@ export class GuestCollab {
         chip.title = elsewhere
           ? `${name} is op ${pg.label} — klik om naar diens positie te gaan`
           : `${name} — klik om naar de cursor te gaan`
-        chip.onclick = () => this._jumpToParticipant(pt)
+        chip.onclick = () => this._jumpToParticipant(k)
       }
       el.appendChild(chip)
     }
@@ -1358,11 +1358,14 @@ export class GuestCollab {
   // Chip-klik: spring naar de pagina én centreer de camera op
   // diens cursor (page-coördinaten). Zoom blijft staan — de
   // gebruiker bepaalt die zelf.
-  _jumpToParticipant(pt) {
+  _jumpToParticipant(k) {
+    // verse cursor opzoeken: chips rebuilden niet bij
+    // cursor-beweging — een closure zou een verouderde positie pakt
+    const pt = this._participants.get(k)
     const cur = pt?.cursor
     if (!cur?.page) return
     // eigen chip: geen camera-spring — je bent alhier
-    if (pt === this._participants.get(this._selfKey)) return
+    if (k === this._selfKey) return
     if (cur.page !== this._activePageId()) {
       this.o.goToPage?.(cur.page)
     }
