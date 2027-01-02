@@ -612,19 +612,24 @@ function enableEditMode() {
 
 function syncToolButtons() {
   const bar = $('veditbar')
-  // basisbalk + ⋯-paneel: beide[data-tool]-sets actief houden
-  document.querySelectorAll('#veditbar [data-tool], #vmorepanel [data-tool]')
+  // basisbalk = .active, ⋯-paneel = .current (app-menu conventie)
+  document.querySelectorAll('#veditbar [data-tool]')
     .forEach((x) =>
       x.classList.toggle('active', x.dataset.tool === editor?.tool))
+  document.querySelectorAll('#vmorepanel [data-tool]')
+    .forEach((x) =>
+      x.classList.toggle('current', x.dataset.tool === editor?.tool))
 }
 
-// ---------- ⋯-menu: extra tools + stijlen (voor touch) -------------------
-// De editor kent tools/stijlen die de basisbalk niet toont — via dit
-// paneel komen ze op telefoon alsnog binnen handbereik. Alles wat hier
-// staat gaat gewoon door dezelfde store → collab-ops syncen mee.
+// ---------- ⋯-menu: exact de MarwanaOS-app-≡-menu-taal -------------------
+// De basisbalk dekt alleen de veelgebruikte tools; hier komen laser,
+// pijl, lijn, vormen, notitie + kleur/dikte/streep in exact dezelfde
+// menu-stijl als de app-≡-menu's (.doc-menu-cap / .doc-menu-item /
+// .doc-menu-key / <i>-separators / .current). Alles gaat door dezelfde
+// store → collab-ops syncen mee.
 const MORE_TOOLS = [
-  ['laser', 'Laser', '✦'], ['arrow', 'Pijl', '➤'], ['line', 'Lijn', '╱'],
-  ['geo', 'Vormen', '◆'], ['note', 'Notitie', '▤'],
+  ['laser', 'Laser'], ['arrow', 'Pijl'], ['line', 'Lijn'],
+  ['geo', 'Vormen'], ['note', 'Notitie'],
 ]
 const MORE_SIZES = [['s', 'S'], ['m', 'M'], ['l', 'L'], ['xl', 'XL']]
 const MORE_DASHES = [
@@ -639,35 +644,46 @@ function buildMorePanel() {
   panel.id = 'vmorepanel'
   panel.hidden = true
 
-  const section = (label) => {
-    const s = document.createElement('div')
-    s.className = 'vmore-sec'
-    const l = document.createElement('div')
-    l.className = 'vmore-label'
-    l.textContent = label
-    s.appendChild(l)
-    return s
+  // app-menu structuren: cap = sectiekop, item = volle-breedte rij met
+  // optionele right-hint, <i> = separator, .current = actieve keuze
+  const cap = (text) => {
+    const c = document.createElement('div')
+    c.className = 'doc-menu-cap'
+    c.textContent = text
+    return c
   }
-
-  // extra tools — doc-menu-item rijen zoals de app-≡-menu's
-  const tools = section('Tools')
-  for (const [tool, label, icon] of MORE_TOOLS) {
+  const sep = () => document.createElement('i')
+  const item = (label, keyHtml, onClick, dataset) => {
     const b = document.createElement('button')
     b.type = 'button'
-    b.dataset.tool = tool
-    b.className = 'vmore-item'
-    b.innerHTML =
-      '<span class="vmore-ic">' + icon + '</span>' +
-      '<span class="vmore-tx">' + label + '</span>'
-    b.onclick = () => { editor.setTool(tool); syncToolButtons() }
-    tools.appendChild(b)
+    b.className = 'doc-menu-item'
+    const s = document.createElement('span')
+    s.className = 'doc-menu-name'
+    s.textContent = label
+    b.appendChild(s)
+    if (keyHtml != null) {
+      const k = document.createElement('span')
+      k.className = 'doc-menu-key'
+      k.innerHTML = keyHtml
+      b.appendChild(k)
+    }
+    if (dataset) Object.assign(b.dataset, dataset)
+    b.onclick = onClick
+    return b
   }
-  panel.appendChild(tools)
 
-  // kleur — 12 named colors uit de engine-palette
-  const colors = section('Kleur')
+  // Tools
+  panel.appendChild(cap('Tools'))
+  for (const [tool, label] of MORE_TOOLS) {
+    panel.appendChild(item(label, null,
+      () => { editor.setTool(tool); syncToolButtons() }, { tool }))
+  }
+  panel.appendChild(sep())
+
+  // Kleur — swatch-grid (compact palette-equivalent)
+  panel.appendChild(cap('Kleur'))
   const crow = document.createElement('div')
-  crow.className = 'vmore-row vmore-colors'
+  crow.className = 'vmore-colors'
   for (const id of COLOR_IDS) {
     const b = document.createElement('button')
     b.type = 'button'
@@ -683,59 +699,38 @@ function buildMorePanel() {
     }
     crow.appendChild(b)
   }
-  colors.appendChild(crow)
-  panel.appendChild(colors)
+  panel.appendChild(crow)
+  panel.appendChild(sep())
 
-  // dikte — doc-menu-item rijen met een stroke-voorbeeld
-  const sizes = section('Dikte')
+  // Dikte — stroke-voorbeeld in de hint-slot (rechts), zoals de
+  // app-menu's hun shortcuts rechts tonen
+  panel.appendChild(cap('Dikte'))
   for (const [id, label] of MORE_SIZES) {
-    const b = document.createElement('button')
-    b.type = 'button'
-    b.className = 'vmore-item'
-    b.dataset.size = id
     const px = { s: 2, m: 4, l: 7, xl: 11 }[id] || 4
-    b.innerHTML =
-      '<span class="vmore-ic"><span class="vmore-bar" style="height:' +
-      px + 'px"></span></span>' +
-      '<span class="vmore-tx">' + label + '</span>'
-    b.onclick = () => {
-      editor.setStyle('size', id)
-      sizes.querySelectorAll('.vmore-item').forEach((x) =>
-        x.classList.toggle('active', x === b))
-    }
-    sizes.appendChild(b)
+    panel.appendChild(item(label,
+      '<span class="vmore-bar" style="height:' + px + 'px"></span>',
+      () => { editor.setStyle('size', id); reflect() }, { size: id }))
   }
-  panel.appendChild(sizes)
+  panel.appendChild(sep())
 
-  // streep — doc-menu-item rijen met streep-voorbeeld
-  const dash = section('Streep')
+  // Streep — idem met streep-voorbeeld
+  panel.appendChild(cap('Streep'))
   for (const [id, label] of MORE_DASHES) {
-    const b = document.createElement('button')
-    b.type = 'button'
-    b.className = 'vmore-item'
-    b.dataset.dash = id
-    b.innerHTML =
-      '<span class="vmore-ic"><span class="vmore-dash vmore-dash-' +
-      id + '"></span></span>' +
-      '<span class="vmore-tx">' + label + '</span>'
-    b.onclick = () => {
-      editor.setStyle('dash', id)
-      dash.querySelectorAll('.vmore-item').forEach((x) =>
-        x.classList.toggle('active', x === b))
-    }
-    dash.appendChild(b)
+    panel.appendChild(item(label,
+      '<span class="vmore-dash vmore-dash-' + id + '"></span>',
+      () => { editor.setStyle('dash', id); reflect() }, { dash: id }))
   }
-  panel.appendChild(dash)
 
   // huidige stijl reflecteren bij openen
   const reflect = () => {
     const st = editor.styles || {}
+    syncToolButtons()
     panel.querySelectorAll('.vmore-swatch').forEach((x) =>
       x.classList.toggle('active', x.dataset.color === st.color))
     panel.querySelectorAll('[data-size]').forEach((x) =>
-      x.classList.toggle('active', x.dataset.size === st.size))
+      x.classList.toggle('current', x.dataset.size === st.size))
     panel.querySelectorAll('[data-dash]').forEach((x) =>
-      x.classList.toggle('active', x.dataset.dash === st.dash))
+      x.classList.toggle('current', x.dataset.dash === st.dash))
   }
 
   btn.onclick = (e) => {
