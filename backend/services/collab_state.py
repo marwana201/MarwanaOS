@@ -43,6 +43,7 @@ from services import share_storage
 
 MAX_OPS_PER_BATCH = 50
 MAX_OP_PAYLOAD_BYTES = 300_000      # serialized single op
+WB_REPLACE_MAX_BYTES = 1_200_000    # wb.doc.replace mag groter (hele state)
 MAX_BATCH_BYTES = 1_500_000
 MAX_STATE_BYTES = 8_000_000         # serialized canonical state
 AUTO_SNAPSHOT_OPS = 200             # compaction cadence
@@ -58,7 +59,7 @@ NOTE_MAX_TITLE_CHARS = 200
 WB_OP_TYPES = {
     "wb.object.upsert", "wb.object.delete",
     "wb.page.upsert", "wb.page.delete", "wb.page.move",
-    "wb.doc.update",
+    "wb.doc.update", "wb.doc.replace",
 }
 NOTE_OP_TYPES = {
     "note.title.set", "note.block.insert", "note.block.update",
@@ -238,6 +239,16 @@ def apply_batch(db: DbSession, cdoc: CollabDocument, user_id: str | None,
                              "message": f"Unknown operation '{op_type}'."})
             continue
 
+        # wb.doc.replace is een whole-state overwrite — alleen voor
+        # signed-in editors (user_id=None = anonieme guest).Guests
+        # synchroniseren feingranular via hun eigen ops.
+        if op_type == "wb.doc.replace" and user_id is None:
+            rejected.append({"client_op_id": client_op_id,
+                             "code": "forbidden",
+                             "message": "Whole-document replace is "
+                                        "limited to signed-in editors."})
+            continue
+
         try:
             size = len(json.dumps(payload, ensure_ascii=False).encode())
         except (TypeError, ValueError):
@@ -245,7 +256,10 @@ def apply_batch(db: DbSession, cdoc: CollabDocument, user_id: str | None,
                              "code": "invalid_op",
                              "message": "payload is not JSON-serializable."})
             continue
-        if size > MAX_OP_PAYLOAD_BYTES:
+        op_limit = (WB_REPLACE_MAX_BYTES
+                    if op_type == "wb.doc.replace"
+                    else MAX_OP_PAYLOAD_BYTES)
+        if size > op_limit:
             rejected.append({"client_op_id": client_op_id,
                              "code": "payload_too_large",
                              "message": "Operation payload too large."})

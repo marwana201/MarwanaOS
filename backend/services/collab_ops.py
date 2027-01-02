@@ -15,6 +15,7 @@ block-granular — the documented Notes editing granularity.
 
 from __future__ import annotations
 
+import copy
 import json
 import uuid
 from typing import Any
@@ -190,6 +191,37 @@ def _apply_wb(state: dict[str, Any], op_type: str,
         if isinstance(payload.get("title"), str):
             meta["title"] = payload["title"][:200]
         return payload
+
+    if op_type == "wb.doc.replace":
+        # Whole-state overwrite — het recovery-pad voor een app die
+        # offline bewerkte terwijl het doc collaboration-managed is
+        # (whole-doc PUT /content is dan geblokkeerd). Alleen
+        # signed-in editors (afgedwongen in apply_batch); guests
+        # synchroniseren feingranular. Last-writer-wins: de aanroeper
+        # dient de_volledige canonieke state aan te leveren.
+        new = payload.get("state")
+        if not isinstance(new, dict):
+            raise OpReject("invalid_op", "state must be an object.")
+        pages = new.get("pages")
+        if not isinstance(pages, list) \
+                or len(pages) > WB_MAX_PAGES:
+            raise OpReject(
+                "invalid_op",
+                "state.pages must be a list within the page limit.")
+        for p in pages:
+            if not isinstance(p, dict) \
+                    or not isinstance(p.get("id"), str) \
+                    or not (1 <= len(p["id"]) <= 64):
+                raise OpReject(
+                    "invalid_op", "Each page needs a string id <= 64.")
+        # State krijgt een deepcopy: de op-row payload en de live
+        # state mogen niet dezelfde objecten delen (latere ops
+        # muteren page-objecten — die mutaties mogen de persisted
+        # payload niet vervuilen).
+        resolved = {"state": new}
+        state.clear()
+        state.update(copy.deepcopy(new))
+        return resolved
 
     raise OpReject("unsupported_op", f"Unknown op '{op_type}'.")
 
