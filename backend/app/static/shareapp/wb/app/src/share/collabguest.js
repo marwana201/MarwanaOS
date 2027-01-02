@@ -1248,12 +1248,36 @@ export class GuestCollab {
       }
       if (pg) {
         chip.title = elsewhere
-          ? `${name} is op ${pg.label} — klik om te gaan`
+          ? `${name} is op ${pg.label} — klik om naar diens positie te gaan`
           : `${name} — klik om naar de cursor te gaan`
-        chip.onclick = () => this.o.goToPage?.(cur.page)
+        chip.onclick = () => this._jumpToParticipant(pt)
       }
       el.appendChild(chip)
     }
+  }
+
+  // Chip-klik: spring naar de pagina én centreer de camera op
+  // diens cursor (page-coördinaten). Zoom blijft staan — de
+  // gebruiker bepaalt die zelf.
+  _jumpToParticipant(pt) {
+    const cur = pt?.cursor
+    if (!cur?.page) return
+    // eigen chip: geen camera-spring — je bent alhier
+    if (pt === this._participants.get(this._selfKey)) return
+    if (cur.page !== this._activePageId()) {
+      this.o.goToPage?.(cur.page)
+    }
+    const ed = this.o.getEditor?.()
+    if (!ed || cur.x == null || cur.y == null) return
+    try {
+      const { w, h } = ed.viewSize()
+      const z = ed.camera?.z || 1
+      // camera-model: pageX = sx/z - cam.x → centrum van het
+      // scherm (w/2,h/2) op cur.(x,y) zetten
+      ed.setCamera(
+        { z, x: w / 2 / z - cur.x, y: h / 2 / z - cur.y },
+        { animate: 280 })
+    } catch { /* camera-optie niet beschikbaar — paginawissel volstaat */ }
   }
 
   // ------------------------------------------------------------ cursor-frames
