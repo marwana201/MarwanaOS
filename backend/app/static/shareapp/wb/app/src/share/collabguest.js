@@ -1132,8 +1132,10 @@ export class GuestCollab {
         this._cursor = { page: pageId, x: p.x, y: p.y }
       } catch { /* negeren */ }
     }, { passive: true })
-    board.addEventListener('pointerleave', () => { this._cursor = null })
-    board.addEventListener('pointercancel', () => { this._cursor = null })
+    // Geen pointerleave/pointercancel-clear: de cursor mag niet
+    // verdwijnen als de pointer de board verlaat of stilstaat —
+    // de heartbeat houdt 'm live. `_liveCursor` wist 'm alsnog
+    // als de pagina wisselt of de sessie eindigt.
     // laser-trail: ephemeral, reist mee in de cursor-payload
     if (!ed._collabLaserBound) {
       ed._collabLaserBound = true
