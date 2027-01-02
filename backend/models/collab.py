@@ -97,6 +97,11 @@ class CollabDocument(TimestampMixin, Base):
 
     id: Mapped[str] = mapped_column(
         String(36), primary_key=True, default=new_uuid)
+    # WP-COLLAB-E: korte, typbare join-code ("K7F2QM9X") — deelbaar in
+    # de klas zonder UUID te typen. Resolution: collaboration
+    # ._doc_or_404 herkent zowel id als code.
+    join_code: Mapped[str | None] = mapped_column(
+        String(12), unique=True, index=True, nullable=True)
     resource_type: Mapped[str] = mapped_column(String(24), nullable=False)
     # whiteboard -> shared_documents.id ; note -> client-supplied uuid
     resource_id: Mapped[str] = mapped_column(String(64), nullable=False)

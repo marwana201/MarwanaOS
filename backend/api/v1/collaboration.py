@@ -65,7 +65,9 @@ def _fail(e: cs.CollabError) -> None:
 
 
 def _doc_or_404(db: DbSession, doc_id: str):
-    cdoc = cs.get_document(db, doc_id)
+    # WP-COLLAB-E: doc_id mag de UUID of de korte join-code zijn —
+    # de code is het deelbare artefact in de klas.
+    cdoc = cs.get_document_by_ref(db, doc_id)
     if cdoc is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND,
                             detail={"code": "not_found"})
@@ -154,7 +156,9 @@ def submit_operations(doc_id: str, body: CollabOpsSubmit,
         db.rollback()
         _fail(e)
     if result["accepted"]:
-        cs.emit_ops(db, doc_id, result["revision"],
+        # cdoc.id — niet de raw ref: doc_id mag een join-code zijn
+        # en emit_ops doet db.get(CollabDocument, …).
+        cs.emit_ops(db, cdoc.id, result["revision"],
                     [{**o, "actor_user_id": auth.user.id}
                      for o in result["accepted"]])
     return result
@@ -259,7 +263,7 @@ def restore_version(doc_id: str, version_id: str,
     except cs.CollabError as e:
         db.rollback()
         _fail(e)
-    cs.emit_document(doc_id, result["revision"], "restored")
+    cs.emit_document(cdoc.id, result["revision"], "restored")
     return result
 
 
@@ -278,7 +282,7 @@ def archive_document(doc_id: str,
     except cs.CollabError as e:
         db.rollback()
         _fail(e)
-    cs.emit_document(doc_id, cdoc.current_revision, "archived")
+    cs.emit_document(cdoc.id, cdoc.current_revision, "archived")
     return {"status": cdoc.status}
 
 
@@ -293,7 +297,7 @@ def restore_document(doc_id: str,
     except cs.CollabError as e:
         db.rollback()
         _fail(e)
-    cs.emit_document(doc_id, cdoc.current_revision, "active")
+    cs.emit_document(cdoc.id, cdoc.current_revision, "active")
     return {"status": cdoc.status}
 
 

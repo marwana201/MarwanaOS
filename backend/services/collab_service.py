@@ -25,6 +25,7 @@ next REST/heartbeat call.
 from __future__ import annotations
 
 import json
+import secrets
 from typing import Any
 
 from sqlalchemy import func, select
@@ -71,6 +72,46 @@ def _check_account(user: User) -> None:
 
 def get_document(db: DbSession, doc_id: str) -> CollabDocument | None:
     return db.get(CollabDocument, doc_id)
+
+
+_JOIN_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # geen 0/O/1/I/L
+
+
+def _gen_join_code(db: DbSession) -> str:
+    """Unieke 8-char code ("K7F2QM9X") — ~40 bits, typbaar in een klas."""
+    for _ in range(20):
+        code = "".join(secrets.choice(_JOIN_ALPHABET)
+                       for _ in range(8))
+        exists = db.execute(
+            select(CollabDocument.id).where(
+                CollabDocument.join_code == code)).first()
+        if exists is None:
+            return code
+    raise CollabError("error", "Could not allocate a join code.")
+
+
+def get_document_by_ref(db: DbSession, ref: str) -> CollabDocument | None:
+    """Doc-id of join-code → document. De code is hoofdletter-ongevoelig
+    en '-'/' '-vrij (K7F2-QM9X == k7f2qm9x)."""
+    cdoc = get_document(db, ref)
+    if cdoc is not None:
+        return cdoc
+    code = "".join(ch for ch in str(ref or "").upper()
+                   if ch.isalnum())
+    if not code:
+        return None
+    return db.execute(
+        select(CollabDocument).where(
+            func.upper(CollabDocument.join_code) == code)
+    ).scalar_one_or_none()
+
+
+def _ensure_join_code(db: DbSession, cdoc: CollabDocument) -> None:
+    """Lazy backfill voor docs die vóór de feature zijn aangemaakt
+    (shouldn't happen post-migratie, maar defensief)."""
+    if cdoc.join_code:
+        return
+    cdoc.join_code = _gen_join_code(db)
 
 
 def _wb_permission(db: DbSession, cdoc: CollabDocument,
@@ -228,6 +269,7 @@ def create_document(db: DbSession, user: User, *,
             resource_type=resource_type, resource_id=resource_id,
             workspace_id=workspace_id, project_id=project_id,
             title=title or shared.display_name,
+            join_code=_gen_join_code(db),
             created_by_user_id=user.id)
         db.add(cdoc)
         db.flush()
@@ -263,7 +305,8 @@ def create_document(db: DbSession, user: User, *,
     cdoc = CollabDocument(
         resource_type=resource_type, resource_id=rid,
         workspace_id=workspace_id, project_id=project_id,
-        title=(title or "")[:200], created_by_user_id=user.id)
+        title=(title or "")[:200], join_code=_gen_join_code(db),
+        created_by_user_id=user.id)
     db.add(cdoc)
     db.flush()
     collab_state._cache[cdoc.id] = {"state": state, "revision": 0}  # noqa
@@ -298,8 +341,10 @@ def document_dict(db: DbSession, cdoc: CollabDocument,
     if cdoc.workspace_id:
         ws = db.get(Workspace, cdoc.workspace_id)
         ws_name = ws.name if ws else None
+    _ensure_join_code(db, cdoc)
     return {
-        "id": cdoc.id, "resource_type": cdoc.resource_type,
+        "id": cdoc.id, "join_code": cdoc.join_code,
+        "resource_type": cdoc.resource_type,
         "resource_id": cdoc.resource_id,
         "workspace_id": cdoc.workspace_id, "workspace_name": ws_name,
         "project_id": cdoc.project_id, "title": cdoc.title,

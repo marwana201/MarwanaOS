@@ -135,6 +135,32 @@ def test_wb_create_and_state(client, register_user):
     assert st["state"]["pages"][0]["id"] == "p0"
 
 
+def test_join_code_resolves_like_doc_id(client, register_user):
+    """WP-COLLAB-E: de korte join-code werkt overal waar doc_id werkt —
+    hoofdletter-ongevoelig en '-'-vrij."""
+    h, u, uid, _ = make_user(client, register_user)
+    doc = share_doc(client, h)
+    cd = collab_create(client, h, resource_type="whiteboard",
+                       resource_id=doc["id"]).json()
+    code = cd.get("join_code")
+    assert code and len(code) == 8
+    # state via code (ook lowercase + streepje-tussen blocked)
+    st = state(client, h, code.lower())
+    assert st["document"]["id"] == cd["id"]
+    # ops posten via code — de emit-pad moet cdoc.id gebruiken
+    r = ops(client, h, code, [op("c1", "wb.object.upsert",
+                              {"page_id": "p0",
+                               "object": {"id": "o1", "kind": "rect",
+                                          "x": 1, "y": 2,
+                                          "width": 3, "height": 4}})],
+            base_revision=0)
+    assert r.status_code == 200, r.text
+    # participants via code
+    r = client.get(f"/api/v1/collaboration/documents/{code}"
+                   "/participants", headers=h)
+    assert r.status_code == 200, r.text
+
+
 def test_wb_object_ops_apply_and_order(client, register_user):
     h, u, uid, _ = make_user(client, register_user)
     doc = share_doc(client, h)
