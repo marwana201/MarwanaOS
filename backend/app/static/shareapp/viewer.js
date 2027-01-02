@@ -736,7 +736,20 @@ function buildMorePanel() {
   btn.onclick = (e) => {
     e.stopPropagation()
     panel.hidden = !panel.hidden
-    if (!panel.hidden) reflect()
+    if (!panel.hidden) {
+      reflect()
+      // app-≡-menu positionering: dropdown verankerd aan de knop,
+      // linkerrand uitgelijnd, in viewport geklemd — opent hier
+      // omhoog omdat de toolbar onderin staat
+      const r = btn.getBoundingClientRect()
+      const mw = panel.offsetWidth, mh = panel.offsetHeight
+      panel.style.left =
+        Math.max(8, Math.min(r.right - mw,
+          window.innerWidth - mw - 8)) + 'px'
+      panel.style.top =
+        Math.max(8, Math.min(r.bottom + 6,
+          window.innerHeight - mh - 8)) + 'px'
+    }
   }
   document.addEventListener('pointerdown', (e) => {
     if (panel.hidden) return
@@ -848,8 +861,11 @@ async function saveDoc() {
     if (e?.status === 409 || e?.message === 'conflict') {
       showConflict()
     } else {
-      setStatus('Opslaan mislukt — probeer opnieuw')
-      setTimeout(() => setStatus(''), 4000)
+      // echte fout tonen — 'Opslaan mislukt' alleen was ontraceerbaar
+      const msg = String(e?.message || e?.code || e || '')
+        .replace(/\s+/g, ' ').slice(0, 80)
+      setStatus('Opslaan mislukt' + (msg ? ' — ' + msg : ''))
+      setTimeout(() => setStatus(''), 6000)
     }
   } finally {
     saving = false

@@ -315,21 +315,20 @@ body {
   --text: #c7cdd6;
   --text-dim: #8b93a1;
   --accent: #5b8dd9;
+  /* app-≡-menu positionering: fixed, JS zet left/top uit de
+     anchor-rect (linkerrand uitgelijnd, klamp in viewport) */
   position: fixed;
-  left: 50%;
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 62px);
-  transform: translateX(-50%);
   z-index: 6;
   min-width: 200px;
-  max-width: min(92vw, 320px);
-  max-height: 56vh;
+  max-width: min(92vw, 340px);
+  max-height: 60vh;
   overflow-y: auto;
   background: var(--panel-2);
   border: 1px solid var(--border);
   border-radius: 7px;
   padding: 4px;
   box-shadow: 0 10px 32px rgba(0, 0, 0, 0.5);
-  font: 12px/1.4 "DM Sans", system-ui, sans-serif;
+  font: 12px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 #vmorepanel .doc-menu-cap {
   font-size: 10px;
@@ -345,7 +344,6 @@ body {
   justify-content: space-between;
   gap: 12px;
   width: 100%;
-  min-height: 34px;
   border: 0;
   background: transparent;
   color: var(--text);
@@ -410,8 +408,10 @@ body {
   border-color: #fff;
   box-shadow: 0 0 0 2px #5b8dd9;
 }
-@media (max-width: 640px) {
-  #vmorepanel { bottom: calc(env(safe-area-inset-bottom, 0px) + 76px) }
+/* zelfde coarse-pointer bump als de app-menu's (styles.css:
+   .doc-menu-item min-height 42px / font 13px) */
+@media (pointer: coarse) {
+  #vmorepanel .doc-menu-item { min-height: 42px; font-size: 13px }
   .vmore-swatch { width: 34px; height: 34px }
 }
 
