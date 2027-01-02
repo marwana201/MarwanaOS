@@ -514,7 +514,40 @@ export class GuestCollab {
     }
   }
 
+  // Object-sleutel voor queue-coalescing: hetzelfde object dat
+  // herhaaldelijk upsert/verwijderd wordt vóór de volgende flush
+  // (freehand-strokes updaten per pointermove, elke upsert draagt
+  // dan álle punten → kwadratische bandwidth). Alleen de nieuwste
+  // staatÓÓK nog in de queue.
+  _objKey(op) {
+    const p = op.payload || {}
+    if (op.type === 'wb.object.upsert') {
+      const oid = p.object?.record?.id ?? p.object?.id
+      if (oid == null) return null
+      return { kind: 'up', page: String(p.page_id), id: String(oid) }
+    }
+    if (op.type === 'wb.object.delete') {
+      if (p.object_id == null) return null
+      return { kind: 'del', page: String(p.page_id), id: String(p.object_id) }
+    }
+    return null
+  }
+  _sameObj(q, k) {
+    return q && (q.type === 'wb.object.upsert' || q.type === 'wb.object.delete') &&
+      String(q.payload?.page_id) === k.page &&
+      String(q.type === 'wb.object.upsert'
+        ? (q.payload?.object?.record?.id ?? q.payload?.object?.id)
+        : q.payload?.object_id) === k.id
+  }
+
   _enqueue(op) {
+    const k = this._objKey(op)
+    if (k) {
+      // upsert-of-delete van hetzelfde object die al in de queue
+      // staat is per definitie verouderd — de nieuwe op wint
+      // (upsert-na-delete = object bestaat; delete-na-upsert = weg).
+      this._queue = this._queue.filter((q) => !this._sameObj(q, k))
+    }
     const wire = {
       client_op_id: opId(), type: op.type, payload: op.payload,
     }
